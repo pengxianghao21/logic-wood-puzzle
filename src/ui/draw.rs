@@ -1,0 +1,352 @@
+// UI 绘制子模块：Liquid Glass 风格渲染函数
+
+use iced::widget::canvas;
+use iced::{Color, Point, Size};
+
+use crate::block::Block;
+use crate::board::Board;
+use crate::game::{GameState, HintHighlight, I18n};
+
+use super::{
+    cjk_font, compute_tray_layout, CanvasState, BG_BOTTOM, BG_TOP, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_EMPTY_COLOR,
+    CELL_SIZE, GRID_COLOR, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, PANEL_BG, PANEL_BORDER, SHADOW_COLOR, TRAY_CELL_SIZE,
+};
+
+/// Liquid Glass 风格积木单元格：渐变填充 + 高光 + 阴影 + 内发光
+pub fn draw_glass_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
+    let inset = 1.0;
+    let ix = x + inset;
+    let iy = y + inset;
+    let is = size - inset * 2.0;
+
+    // 底色填充（稍暗，作为阴影层）
+    let darker = Color::from_rgba(
+        (base_color.r * 0.75).min(1.0),
+        (base_color.g * 0.75).min(1.0),
+        (base_color.b * 0.75).min(1.0),
+        base_color.a,
+    );
+    frame.fill_rectangle(Point::new(ix, iy), Size::new(is, is), darker);
+
+    // 主体渐变模拟：上半部分亮，下半部分暗
+    let top_half = is * 0.55;
+    let lighter = Color::from_rgba(
+        (base_color.r * 1.1 + 0.08).min(1.0),
+        (base_color.g * 1.1 + 0.08).min(1.0),
+        (base_color.b * 1.1 + 0.08).min(1.0),
+        base_color.a,
+    );
+    frame.fill_rectangle(Point::new(ix, iy), Size::new(is, top_half), lighter);
+
+    // 顶部高光条（玻璃反射效果）
+    let highlight = Color::from_rgba(1.0, 1.0, 1.0, 0.45);
+    frame.fill_rectangle(Point::new(ix + 2.0, iy + 1.5), Size::new(is - 4.0, 3.0), highlight);
+
+    // 左上高光边
+    let hl_stroke = canvas::Stroke::default()
+        .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.5))
+        .with_width(1.0);
+    frame.stroke(
+        &canvas::Path::line(Point::new(ix, iy), Point::new(ix + is, iy)),
+        hl_stroke,
+    );
+    frame.stroke(
+        &canvas::Path::line(Point::new(ix, iy), Point::new(ix, iy + is)),
+        hl_stroke,
+    );
+
+    // 右下阴影边
+    let sh_stroke = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.2))
+        .with_width(1.0);
+    frame.stroke(
+        &canvas::Path::line(Point::new(ix, iy + is), Point::new(ix + is, iy + is)),
+        sh_stroke,
+    );
+    frame.stroke(
+        &canvas::Path::line(Point::new(ix + is, iy), Point::new(ix + is, iy + is)),
+        sh_stroke,
+    );
+
+    // 内部微妙光泽线（模拟玻璃折射）
+    let gloss = Color::from_rgba(1.0, 1.0, 1.0, 0.12);
+    let gloss_stroke = canvas::Stroke::default().with_color(gloss).with_width(0.5);
+    frame.stroke(
+        &canvas::Path::line(
+            Point::new(ix + 3.0, iy + is * 0.6),
+            Point::new(ix + is - 3.0, iy + is * 0.6),
+        ),
+        gloss_stroke,
+    );
+}
+
+/// 绘制 Liquid Glass 背景：柔和渐变 + 微妙纹理
+pub fn draw_glass_background(frame: &mut canvas::Frame, width: f32, height: f32) {
+    let steps = 40;
+    let band_h = height / steps as f32;
+    for i in 0..steps {
+        let t = i as f32 / steps as f32;
+        let color = Color::from_rgb(
+            BG_TOP.r + (BG_BOTTOM.r - BG_TOP.r) * t,
+            BG_TOP.g + (BG_BOTTOM.g - BG_TOP.g) * t,
+            BG_TOP.b + (BG_BOTTOM.b - BG_TOP.b) * t,
+        );
+        frame.fill_rectangle(
+            Point::new(0.0, i as f32 * band_h),
+            Size::new(width, band_h + 1.0),
+            color,
+        );
+    }
+
+    // 微妙的噪点纹理
+    let dot_color = Color::from_rgba(1.0, 1.0, 1.0, 0.03);
+    let mut seed: u32 = 42;
+    for _ in 0..80 {
+        seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+        let dx = (seed % (width as u32).max(1)) as f32;
+        seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+        let dy = (seed % (height as u32).max(1)) as f32;
+        frame.fill_rectangle(Point::new(dx, dy), Size::new(2.0, 2.0), dot_color);
+    }
+}
+
+/// 绘制毛玻璃面板（底盘背景）
+pub fn draw_glass_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32) {
+    let pad = 6.0;
+    frame.fill_rectangle(
+        Point::new(x - pad + 2.0, y - pad + 2.0),
+        Size::new(w + pad * 2.0, h + pad * 2.0),
+        SHADOW_COLOR,
+    );
+    frame.fill_rectangle(
+        Point::new(x - pad, y - pad),
+        Size::new(w + pad * 2.0, h + pad * 2.0),
+        PANEL_BG,
+    );
+    let border_stroke = canvas::Stroke::default().with_color(PANEL_BORDER).with_width(1.5);
+    frame.stroke_rectangle(
+        Point::new(x - pad, y - pad),
+        Size::new(w + pad * 2.0, h + pad * 2.0),
+        border_stroke,
+    );
+}
+
+/// 绘制底盘格子（已放置积木 + 空格）
+pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
+    for r in 0..board.rows {
+        for c in 0..board.active_cols {
+            let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+            let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+            match board.grid[r][c] {
+                Some(block_id) => {
+                    if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) {
+                        let color = Block::color(pb.block.block_type);
+                        draw_glass_cell(frame, x, y, CELL_SIZE, color);
+                    }
+                }
+                None => {
+                    frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), CELL_EMPTY_COLOR);
+                }
+            }
+        }
+    }
+}
+
+/// 绘制网格线
+pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
+    let board_w = board.active_cols as f32 * CELL_SIZE;
+    let board_h = board.rows as f32 * CELL_SIZE;
+    let stroke = canvas::Stroke::default()
+        .with_color(GRID_COLOR)
+        .with_width(GRID_LINE_WIDTH);
+    for r in 0..=board.rows {
+        let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+        frame.stroke(
+            &canvas::Path::line(Point::new(BOARD_OFFSET_X, y), Point::new(BOARD_OFFSET_X + board_w, y)),
+            stroke,
+        );
+    }
+    for c in 0..=board.active_cols {
+        let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+        frame.stroke(
+            &canvas::Path::line(Point::new(x, BOARD_OFFSET_Y), Point::new(x, BOARD_OFFSET_Y + board_h)),
+            stroke,
+        );
+    }
+}
+
+/// 绘制无效放置闪烁效果
+pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &CanvasState, board: &Board) {
+    if state.invalid_flash_remaining > 0 {
+        let alpha = (state.invalid_flash_remaining as f32 / INVALID_FLASH_FRAMES as f32) * 0.4;
+        let flash_color = Color::from_rgba(1.0, 0.15, 0.15, alpha);
+        for &(r, c) in &state.invalid_cells {
+            if r < board.rows && c < board.active_cols {
+                let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+                let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+                frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), flash_color);
+            }
+        }
+    }
+}
+
+/// 绘制提示高亮
+pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
+    let base_color = Block::color(hint.block.block_type);
+    let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
+    let hint_border = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
+        .with_width(2.0);
+    for &(dr, dc) in &hint.block.cells {
+        let r = hint.origin.row as i8 + dr;
+        let c = hint.origin.col as i8 + dc;
+        if r >= 0 && c >= 0 {
+            let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+            let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+            frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_color);
+            frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_border);
+        }
+    }
+}
+
+/// 绘制拖拽预览和跟随鼠标的积木
+pub fn draw_drag_preview(frame: &mut canvas::Frame, game: &GameState) {
+    if let Some(ref drag) = game.dragging {
+        // 吸附预览
+        if let Some(snap) = drag.snap_pos {
+            let valid = game.board.is_valid_placement(&drag.block, snap);
+            let preview_color = if valid {
+                let base = Block::color(drag.block.block_type);
+                Color::from_rgba(base.r, base.g, base.b, 0.35)
+            } else {
+                Color::from_rgba(1.0, 0.2, 0.2, 0.3)
+            };
+            for &(dr, dc) in &drag.block.cells {
+                let r = snap.row as i8 + dr;
+                let c = snap.col as i8 + dc;
+                if r >= 0 && c >= 0 {
+                    let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+                    let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+                    frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), preview_color);
+                }
+            }
+        }
+
+        // 跟随鼠标的积木（半透明玻璃质感 + 投影）
+        let block_color = Block::color(drag.block.block_type);
+        let drag_color = Color::from_rgba(block_color.r, block_color.g, block_color.b, 0.75);
+        let min_r = drag.block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
+        let max_r = drag.block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+        let min_c = drag.block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
+        let max_c = drag.block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
+        let bw = (max_c - min_c + 1.0) * CELL_SIZE;
+        let bh = (max_r - min_r + 1.0) * CELL_SIZE;
+        let base_x = drag.cursor_pos.0 - bw / 2.0;
+        let base_y = drag.cursor_pos.1 - bh / 2.0;
+
+        // 投影
+        let shadow_offset = 3.0;
+        let shadow_color = Color::from_rgba(0.0, 0.0, 0.0, 0.15);
+        for &(dr, dc) in &drag.block.cells {
+            let x = base_x + (dc as f32 - min_c) * CELL_SIZE + shadow_offset;
+            let y = base_y + (dr as f32 - min_r) * CELL_SIZE + shadow_offset;
+            frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), shadow_color);
+        }
+        // 积木本体
+        for &(dr, dc) in &drag.block.cells {
+            let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
+            let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
+            draw_glass_cell(frame, x, y, CELL_SIZE, drag_color);
+        }
+    }
+}
+
+/// 绘制托盘（多列布局）
+pub fn draw_tray(frame: &mut canvas::Frame, game: &GameState, tray_start_x: f32) {
+    frame.fill_text(canvas::Text {
+        content: I18n::t(&game.language, "tray").to_string(),
+        position: Point::new(tray_start_x, BOARD_OFFSET_Y - 2.0),
+        color: Color::from_rgb(0.4, 0.42, 0.48),
+        size: iced::Pixels(13.0),
+        font: cjk_font(game.cjk_available),
+        ..canvas::Text::default()
+    });
+
+    let layout = compute_tray_layout(&game.tray_blocks, tray_start_x);
+    for (id, bx, by) in &layout {
+        if let Some((_, block)) = game.tray_blocks.iter().find(|(bid, _)| bid == id) {
+            let color = Block::color(block.block_type);
+            for &(r, c) in &block.cells {
+                let x = bx + c as f32 * TRAY_CELL_SIZE;
+                let y = by + r as f32 * TRAY_CELL_SIZE;
+                draw_glass_cell(frame, x, y, TRAY_CELL_SIZE, color);
+            }
+        }
+    }
+}
+
+/// 绘制创意模式图案轮廓（目标区域高亮）
+pub fn draw_creative_pattern(frame: &mut canvas::Frame, game: &GameState) {
+    if let Some(ref pattern) = game.creative_pattern {
+        let targets = pattern.target_cells();
+        let border_color = Color::from_rgba(0.3, 0.7, 0.9, 0.35);
+        let border_stroke = canvas::Stroke::default()
+            .with_color(Color::from_rgba(0.3, 0.6, 0.85, 0.5))
+            .with_width(1.5);
+        for &(r, c) in &targets {
+            if r < 6 && c < 11 {
+                let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+                let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+                // 只高亮空格子（未被积木占据的目标格）
+                if game.board.grid[r][c].is_none() {
+                    frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), border_color);
+                    frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), border_stroke);
+                }
+            }
+        }
+    }
+}
+
+/// 绘制放置成功微弹动画（缩放效果）
+pub fn draw_place_animation(frame: &mut canvas::Frame, game: &GameState) {
+    if let Some(ref anim) = game.place_anim {
+        if let Some(pb) = game.board.placed_blocks.iter().find(|pb| pb.block_id == anim.block_id) {
+            // 弹性缩放：从 1.08 缩回 1.0
+            let progress = 1.0 - (anim.frames_remaining as f32 / 8.0);
+            let scale = 1.0 + 0.08 * (1.0 - progress) * (std::f32::consts::PI * progress).sin();
+            let glow_alpha = 0.3 * (1.0 - progress);
+            let color = Block::color(pb.block.block_type);
+            let glow = Color::from_rgba(color.r, color.g, color.b, glow_alpha);
+
+            for &(dr, dc) in &pb.block.cells {
+                let r = pb.origin.row as i8 + dr;
+                let c = pb.origin.col as i8 + dc;
+                if r >= 0 && c >= 0 {
+                    let cx = BOARD_OFFSET_X + c as f32 * CELL_SIZE + CELL_SIZE / 2.0;
+                    let cy = BOARD_OFFSET_Y + r as f32 * CELL_SIZE + CELL_SIZE / 2.0;
+                    let s = CELL_SIZE * scale;
+                    let x = cx - s / 2.0;
+                    let y = cy - s / 2.0;
+                    // 发光层
+                    frame.fill_rectangle(Point::new(x - 2.0, y - 2.0), Size::new(s + 4.0, s + 4.0), glow);
+                }
+            }
+        }
+    }
+}
+
+/// 绘制胜利粒子效果
+pub fn draw_win_particles(frame: &mut canvas::Frame, game: &GameState) {
+    if let Some(ref anim) = game.win_anim {
+        for p in &anim.particles {
+            let alpha = p.life.max(0.0);
+            let size = 3.0 + 4.0 * alpha;
+            let color = Color::from_rgba(p.color.r, p.color.g, p.color.b, alpha * 0.9);
+            frame.fill_rectangle(
+                Point::new(p.x - size / 2.0, p.y - size / 2.0),
+                Size::new(size, size),
+                color,
+            );
+        }
+    }
+}

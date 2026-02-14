@@ -1,0 +1,271 @@
+// Block module: 积木形状定义、旋转翻转变换
+
+use iced::Color;
+use serde::{Deserialize, Serialize};
+
+/// 积木形状的单元格偏移量 (row, col)
+pub type CellOffset = (i8, i8);
+
+/// 积木类型枚举
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BlockType {
+    A,      // I-3 长条 1×3, 红色
+    B,      // I-4 长条 1×4, 橙色
+    C,      // O 方块 2×2, 黄色
+    D,      // 小L型 3格, 绿色
+    E,      // 大L型 4格, 青色
+    F,      // T型 4格, 蓝色
+    G,      // Z型 4格, 紫色
+    H,      // 小凸型 4格, 粉色
+    I,      // I-2 短条 1×2, 原木色
+    J,      // U型 5格, 深蓝
+    Filler, // 单格 1×1, 白色
+}
+
+/// 积木实例（含变换状态）
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub block_type: BlockType,
+    pub cells: Vec<CellOffset>,
+    pub rotation: u8, // 0, 1, 2, 3 (×90°)
+    pub flipped: bool,
+}
+
+impl Block {
+    /// 创建一个新的积木实例
+    pub fn new(block_type: BlockType) -> Self {
+        let cells = Self::base_shape(block_type);
+        Block {
+            block_type,
+            cells,
+            rotation: 0,
+            flipped: false,
+        }
+    }
+
+    /// 获取指定积木类型的基础形状
+    pub fn base_shape(block_type: BlockType) -> Vec<CellOffset> {
+        match block_type {
+            BlockType::A => vec![(0, 0), (0, 1), (0, 2)],
+            BlockType::B => vec![(0, 0), (0, 1), (0, 2), (0, 3)],
+            BlockType::C => vec![(0, 0), (0, 1), (1, 0), (1, 1)],
+            BlockType::D => vec![(0, 0), (0, 1), (1, 0)],
+            BlockType::E => vec![(0, 0), (1, 0), (2, 0), (2, 1)],
+            BlockType::F => vec![(0, 0), (0, 1), (0, 2), (1, 1)],
+            BlockType::G => vec![(0, 0), (0, 1), (1, 1), (1, 2)],
+            BlockType::H => vec![(0, 1), (1, 0), (1, 1), (1, 2)],
+            BlockType::I => vec![(0, 0), (0, 1)],
+            BlockType::J => vec![(0, 0), (0, 2), (1, 0), (1, 1), (1, 2)],
+            BlockType::Filler => vec![(0, 0)],
+        }
+    }
+
+    /// 获取积木颜色
+    pub fn color(block_type: BlockType) -> Color {
+        match block_type {
+            BlockType::A => Color::from_rgb(0.85, 0.25, 0.25),      // 红色
+            BlockType::B => Color::from_rgb(0.90, 0.55, 0.20),      // 橙色
+            BlockType::C => Color::from_rgb(0.90, 0.80, 0.30),      // 黄色
+            BlockType::D => Color::from_rgb(0.40, 0.75, 0.40),      // 绿色
+            BlockType::E => Color::from_rgb(0.30, 0.75, 0.75),      // 青色
+            BlockType::F => Color::from_rgb(0.30, 0.45, 0.80),      // 蓝色
+            BlockType::G => Color::from_rgb(0.60, 0.35, 0.75),      // 紫色
+            BlockType::H => Color::from_rgb(0.90, 0.55, 0.70),      // 粉色
+            BlockType::I => Color::from_rgb(0.75, 0.60, 0.40),      // 原木色
+            BlockType::J => Color::from_rgb(0.15, 0.25, 0.55),      // 深蓝
+            BlockType::Filler => Color::from_rgb(0.90, 0.90, 0.88), // 白色
+        }
+    }
+
+    /// 生成 19 块积木的完整清单（按产品说明书配置）
+    /// A×2, B×2, C×2, D×4, E×2, F×1, G×1, H×2, I×1, J×1, Filler×1 = 19, 总面积=66
+    pub fn create_inventory() -> Vec<Block> {
+        let counts = [
+            (BlockType::A, 2),
+            (BlockType::B, 2),
+            (BlockType::C, 2),
+            (BlockType::D, 4),
+            (BlockType::E, 2),
+            (BlockType::F, 1),
+            (BlockType::G, 1),
+            (BlockType::H, 2),
+            (BlockType::I, 1),
+            (BlockType::J, 1),
+            (BlockType::Filler, 1),
+        ];
+        let mut inventory = Vec::new();
+        for (bt, count) in &counts {
+            for _ in 0..*count {
+                inventory.push(Block::new(*bt));
+            }
+        }
+        inventory
+    }
+
+    /// 顺时针旋转 90°：(r, c) → (c, -r) + 归一化
+    pub fn rotate_cw(&mut self) {
+        self.rotation = (self.rotation + 1) % 4;
+        self.cells = self.cells.iter().map(|&(r, c)| (c, -r)).collect();
+        Self::normalize(&mut self.cells);
+    }
+
+    /// 水平翻转：(r, c) → (r, -c) + 归一化
+    pub fn flip_horizontal(&mut self) {
+        self.flipped = !self.flipped;
+        self.cells = self.cells.iter().map(|&(r, c)| (r, -c)).collect();
+        Self::normalize(&mut self.cells);
+    }
+
+    /// 根据 rotation 和 flipped 状态从基础形状重新计算 cells
+    pub fn apply_transform(&mut self) {
+        let mut cells = Self::base_shape(self.block_type);
+        if self.flipped {
+            cells = cells.iter().map(|&(r, c)| (r, -c)).collect();
+            Self::normalize(&mut cells);
+        }
+        for _ in 0..self.rotation {
+            cells = cells.iter().map(|&(r, c)| (c, -r)).collect();
+            Self::normalize(&mut cells);
+        }
+        self.cells = cells;
+    }
+
+    /// 将偏移量归一化（最小坐标归零）
+    pub fn normalize(cells: &mut [CellOffset]) {
+        if cells.is_empty() {
+            return;
+        }
+        let min_r = cells.iter().map(|c| c.0).min().unwrap();
+        let min_c = cells.iter().map(|c| c.1).min().unwrap();
+        for cell in cells.iter_mut() {
+            cell.0 -= min_r;
+            cell.1 -= min_c;
+        }
+    }
+
+    /// 返回排序后的 cells 用于比较
+    pub fn sorted_cells(&self) -> Vec<CellOffset> {
+        let mut cells = self.cells.clone();
+        cells.sort();
+        cells
+    }
+}
+
+/// 所有积木类型的列表（用于测试遍历）
+#[cfg(test)]
+pub const ALL_BLOCK_TYPES: [BlockType; 11] = [
+    BlockType::A,
+    BlockType::B,
+    BlockType::C,
+    BlockType::D,
+    BlockType::E,
+    BlockType::F,
+    BlockType::G,
+    BlockType::H,
+    BlockType::I,
+    BlockType::J,
+    BlockType::Filler,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_block_type() -> impl Strategy<Value = BlockType> {
+        (0usize..11).prop_map(|i| ALL_BLOCK_TYPES[i])
+    }
+
+    // Property 1: Transform Round-Trip
+    // 4 次顺时针旋转回到原始形状
+    // **Validates: Requirements 2.4, 2.5**
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        #[test]
+        fn prop_four_rotations_round_trip(bt in arb_block_type()) {
+            let original = Block::new(bt);
+            let mut block = original.clone();
+            for _ in 0..4 {
+                block.rotate_cw();
+            }
+            prop_assert_eq!(block.sorted_cells(), original.sorted_cells());
+        }
+
+        #[test]
+        fn prop_two_flips_round_trip(bt in arb_block_type()) {
+            let original = Block::new(bt);
+            let mut block = original.clone();
+            block.flip_horizontal();
+            block.flip_horizontal();
+            prop_assert_eq!(block.sorted_cells(), original.sorted_cells());
+        }
+    }
+
+    // === Unit Tests ===
+    // **Validates: Requirements 2.1, 2.2, 2.3**
+
+    #[test]
+    fn test_base_shapes_correct() {
+        // Verify each block type has the expected number of cells
+        assert_eq!(Block::base_shape(BlockType::A).len(), 3);
+        assert_eq!(Block::base_shape(BlockType::B).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::C).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::D).len(), 3);
+        assert_eq!(Block::base_shape(BlockType::E).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::F).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::G).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::H).len(), 4);
+        assert_eq!(Block::base_shape(BlockType::I).len(), 2);
+        assert_eq!(Block::base_shape(BlockType::J).len(), 5);
+        assert_eq!(Block::base_shape(BlockType::Filler).len(), 1);
+    }
+
+    #[test]
+    fn test_color_mapping() {
+        // Each block type should return a distinct non-default color
+        let colors: Vec<Color> = ALL_BLOCK_TYPES.iter().map(|&bt| Block::color(bt)).collect();
+        // All colors should be valid (non-zero RGB for non-white blocks)
+        for (i, c) in colors.iter().enumerate() {
+            assert!(
+                c.r > 0.0 || c.g > 0.0 || c.b > 0.0,
+                "Block type {:?} has zero color",
+                ALL_BLOCK_TYPES[i]
+            );
+        }
+    }
+
+    #[test]
+    fn test_inventory_count_and_area() {
+        let inventory = Block::create_inventory();
+        assert_eq!(inventory.len(), 19, "Total blocks should be 19");
+        let total_area: usize = inventory.iter().map(|b| b.cells.len()).sum();
+        assert_eq!(total_area, 66, "Total area should be 66 cells (6×11)");
+    }
+
+    // Property 2: Rotation Transform Correctness
+    // 旋转变换产生数学正确的坐标: (r, c) → (c, -r) + normalize
+    // **Validates: Requirements 2.6**
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        #[test]
+        fn prop_rotation_transform_correctness(bt in arb_block_type()) {
+            let block = Block::new(bt);
+            let original_cells = block.cells.clone();
+
+            // Manually compute expected rotation: (r, c) → (c, -r) then normalize
+            let mut expected: Vec<CellOffset> = original_cells.iter().map(|&(r, c)| (c, -r)).collect();
+            Block::normalize(&mut expected);
+            expected.sort();
+
+            // Apply rotate_cw and compare
+            let mut rotated = block.clone();
+            rotated.rotate_cw();
+            let mut actual = rotated.cells.clone();
+            actual.sort();
+
+            prop_assert_eq!(actual, expected);
+        }
+    }
+}

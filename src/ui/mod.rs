@@ -1,0 +1,959 @@
+// UI module: iced View 层，Canvas 绘制、事件处理
+// 设计风格：macOS Liquid Glass — 半透明毛玻璃、柔和渐变、圆角、微妙光影
+
+mod draw;
+mod event;
+
+use iced::widget::{button, canvas, column, container, row, text, Canvas};
+use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
+
+use crate::block::Block;
+use crate::board::BoardPos;
+use crate::game::{
+    CreativePattern, DragState, GameMode, GamePhase, GameState, HintHighlight, I18n, LadderLevel, PlaceAnimation,
+    SolutionAnimation, UndoAction,
+};
+use crate::solver::Solver;
+use crate::sound::{self, SoundEffect};
+
+/// 单元格像素大小
+pub(super) const CELL_SIZE: f32 = 45.0;
+/// 网格线宽度
+pub(super) const GRID_LINE_WIDTH: f32 = 0.5;
+/// 底盘左上角偏移（在 canvas 内部坐标中）
+pub(super) const BOARD_OFFSET_X: f32 = 24.0;
+pub(super) const BOARD_OFFSET_Y: f32 = 14.0;
+/// 托盘区域偏移（底盘右侧）
+const TRAY_OFFSET_X: f32 = 36.0;
+/// 托盘中积木间距
+const TRAY_BLOCK_SPACING: f32 = 8.0;
+/// 托盘中积木单元格大小
+pub(super) const TRAY_CELL_SIZE: f32 = 22.0;
+/// 无效放置闪烁持续帧数
+pub(super) const INVALID_FLASH_FRAMES: u32 = 20;
+/// 托盘列数
+const TRAY_COLUMNS: usize = 3;
+/// 托盘每列宽度
+const TRAY_COL_WIDTH: f32 = 120.0;
+
+// === Liquid Glass 配色 ===
+/// 背景渐变起始色（浅灰蓝）
+pub(super) const BG_TOP: Color = Color {
+    r: 0.92,
+    g: 0.93,
+    b: 0.96,
+    a: 1.0,
+};
+/// 背景渐变结束色（暖灰）
+pub(super) const BG_BOTTOM: Color = Color {
+    r: 0.85,
+    g: 0.86,
+    b: 0.90,
+    a: 1.0,
+};
+/// 底盘面板背景（半透明白）
+pub(super) const PANEL_BG: Color = Color {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 0.55,
+};
+/// 底盘面板边框
+pub(super) const PANEL_BORDER: Color = Color {
+    r: 1.0,
+    g: 1.0,
+    b: 1.0,
+    a: 0.7,
+};
+/// 空格子颜色（极浅灰，带透明）
+pub(super) const CELL_EMPTY_COLOR: Color = Color {
+    r: 0.96,
+    g: 0.96,
+    b: 0.97,
+    a: 0.6,
+};
+/// 网格线颜色
+pub(super) const GRID_COLOR: Color = Color {
+    r: 0.82,
+    g: 0.83,
+    b: 0.86,
+    a: 0.5,
+};
+/// 面板阴影色
+pub(super) const SHADOW_COLOR: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.08,
+};
+
+/// CJK 字体（用于 canvas 文本）— 当 CJK 不可用时回退到默认字体
+pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
+    if !cjk_available {
+        return iced::Font::DEFAULT;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        iced::Font {
+            family: iced::font::Family::Name("PingFang SC"),
+            ..iced::Font::DEFAULT
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        iced::Font {
+            family: iced::font::Family::Name("Microsoft YaHei"),
+            ..iced::Font::DEFAULT
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        iced::Font {
+            family: iced::font::Family::Name("Noto Sans CJK SC"),
+            ..iced::Font::DEFAULT
+        }
+    }
+}
+
+/// iced 消息类型
+#[derive(Debug, Clone)]
+pub enum Message {
+    SelectMode(GameMode),
+    StartDrag(usize),
+    DragMove(f32, f32),
+    EndDrag,
+    RotateBlock,
+    FlipBlock,
+    Reset,
+    NewGame,
+    RequestHint,
+    RequestSolution,
+    NextLevel,
+    PickUpBlock(usize),
+    ReturnBlockToTray(usize),
+    RotateHovered(usize),
+    FlipHovered(usize),
+    InvalidFlashTick,
+    SolutionAnimTick,
+    Undo,
+    Redo,
+    ToggleLanguage,
+    ToggleSound,
+    ToggleHelp,
+    SaveGame,
+    LoadGame,
+    TimerTick,
+    SelectCreativePattern(crate::game::CreativePattern),
+    ShowPatternSelect,
+    BackFromPatternSelect,
+    AnimTick,
+}
+
+/// Canvas 交互状态
+#[derive(Debug, Default)]
+pub struct CanvasState {
+    pub(super) invalid_flash_remaining: u32,
+    pub(super) invalid_cells: Vec<(usize, usize)>,
+    hover_pos: Option<(f32, f32)>,
+}
+
+/// 应用状态
+#[derive(Debug)]
+pub struct PuzzleApp {
+    pub game: GameState,
+    pub pattern_select: bool,
+}
+
+impl PuzzleApp {
+    pub fn new() -> (Self, Task<Message>) {
+        (
+            PuzzleApp {
+                game: GameState::new(),
+                pattern_select: false,
+            },
+            Task::none(),
+        )
+    }
+
+    pub fn title(&self) -> String {
+        String::from("益智木质拼图 - Logic Wood Puzzle")
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SelectMode(mode) => {
+                self.game.start_game(mode);
+            }
+            Message::Reset => {
+                self.game.reset();
+            }
+            Message::NewGame => {
+                self.game.save_game();
+                self.game.new_game();
+            }
+            Message::Undo => {
+                self.game.undo();
+            }
+            Message::Redo => {
+                self.game.redo();
+            }
+            Message::ToggleLanguage => {
+                self.game.toggle_language();
+            }
+            Message::ToggleSound => {
+                self.game.sound_enabled = !self.game.sound_enabled;
+            }
+            Message::ToggleHelp => {
+                self.game.show_help = !self.game.show_help;
+            }
+            Message::SaveGame => {
+                self.game.save_game();
+            }
+            Message::LoadGame => {
+                self.game.load_game();
+            }
+            Message::TimerTick => {
+                self.game.tick_timer();
+            }
+            Message::ShowPatternSelect => {
+                self.pattern_select = true;
+            }
+            Message::BackFromPatternSelect => {
+                self.pattern_select = false;
+            }
+            Message::SelectCreativePattern(pattern) => {
+                self.pattern_select = false;
+                self.game.start_creative(pattern);
+            }
+            Message::AnimTick => {
+                // 放置微弹动画
+                if let Some(ref mut anim) = self.game.place_anim {
+                    anim.frames_remaining = anim.frames_remaining.saturating_sub(1);
+                    if anim.frames_remaining == 0 {
+                        self.game.place_anim = None;
+                    }
+                }
+                // 胜利粒子动画
+                self.game.tick_win_anim();
+            }
+            Message::NextLevel => {
+                if let GameMode::Ladder(ref level) = self.game.mode {
+                    let next = match level {
+                        LadderLevel::Level1 => Some(LadderLevel::Level2),
+                        LadderLevel::Level2 => Some(LadderLevel::Level3),
+                        LadderLevel::Level3 => Some(LadderLevel::Level4),
+                        LadderLevel::Level4 => Some(LadderLevel::Level5),
+                        LadderLevel::Level5 => None,
+                    };
+                    if let Some(next_level) = next {
+                        self.game.start_game(GameMode::Ladder(next_level));
+                    }
+                }
+            }
+            Message::StartDrag(block_id) => {
+                self.game.hint_highlight = None;
+                self.game.status_message = None;
+                if let Some(idx) = self.game.tray_blocks.iter().position(|(id, _)| *id == block_id) {
+                    let (id, block) = self.game.tray_blocks.remove(idx);
+                    self.game.dragging = Some(DragState {
+                        block_id: id,
+                        block,
+                        cursor_pos: (0.0, 0.0),
+                        snap_pos: None,
+                        from_board: false,
+                        tray_index: Some(idx),
+                    });
+                }
+            }
+            Message::PickUpBlock(block_id) => {
+                self.game.hint_highlight = None;
+                self.game.status_message = None;
+                if let Some(placed) = self.game.board.remove_block(block_id) {
+                    // 记录移除操作到撤销栈
+                    self.game.undo_stack.push(UndoAction::Remove {
+                        block_id: placed.block_id,
+                        block: placed.block.clone(),
+                        origin: placed.origin,
+                    });
+                    self.game.redo_stack.clear();
+                    self.game.dragging = Some(DragState {
+                        block_id: placed.block_id,
+                        block: placed.block,
+                        cursor_pos: (0.0, 0.0),
+                        snap_pos: None,
+                        from_board: true,
+                        tray_index: None,
+                    });
+                }
+            }
+            Message::ReturnBlockToTray(block_id) => {
+                if let Some(placed) = self.game.board.remove_block(block_id) {
+                    // 记录移除操作到撤销栈
+                    self.game.undo_stack.push(UndoAction::Remove {
+                        block_id: placed.block_id,
+                        block: placed.block.clone(),
+                        origin: placed.origin,
+                    });
+                    self.game.redo_stack.clear();
+                    self.game.tray_blocks.push((placed.block_id, placed.block));
+                }
+            }
+            Message::DragMove(x, y) => {
+                if let Some(ref mut drag) = self.game.dragging {
+                    drag.cursor_pos = (x, y);
+                    let min_r = drag.block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
+                    let max_r = drag.block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+                    let min_c = drag.block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
+                    let max_c = drag.block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
+                    let half_w = (max_c - min_c + 1.0) * CELL_SIZE / 2.0;
+                    let half_h = (max_r - min_r + 1.0) * CELL_SIZE / 2.0;
+                    let bx = x - BOARD_OFFSET_X - half_w + CELL_SIZE / 2.0;
+                    let by = y - BOARD_OFFSET_Y - half_h + CELL_SIZE / 2.0;
+                    let board_w = self.game.board.active_cols as f32 * CELL_SIZE;
+                    let board_h = self.game.board.rows as f32 * CELL_SIZE;
+                    if bx >= -CELL_SIZE && by >= -CELL_SIZE && bx < board_w && by < board_h {
+                        let snap = snap_to_grid(
+                            bx.max(0.0),
+                            by.max(0.0),
+                            CELL_SIZE,
+                            self.game.board.rows,
+                            self.game.board.active_cols,
+                        );
+                        drag.snap_pos = Some(snap);
+                    } else {
+                        drag.snap_pos = None;
+                    }
+                }
+            }
+            Message::EndDrag => {
+                if let Some(drag) = self.game.dragging.take() {
+                    if let Some(snap) = drag.snap_pos {
+                        if self.game.board.try_place(drag.block_id, &drag.block, snap) {
+                            // 记录放置操作到撤销栈
+                            self.game.undo_stack.push(UndoAction::Place {
+                                block_id: drag.block_id,
+                                block: drag.block.clone(),
+                                origin: snap,
+                                tray_index: drag.tray_index.unwrap_or(self.game.tray_blocks.len()),
+                            });
+                            self.game.redo_stack.clear();
+                            self.game.attempt_count += 1;
+                            // 放置成功微弹动画
+                            self.game.place_anim = Some(PlaceAnimation {
+                                block_id: drag.block_id,
+                                frames_remaining: 8,
+                            });
+                            let is_win = if self.game.creative_pattern.is_some() {
+                                self.game.check_creative_complete()
+                            } else {
+                                self.game.mode != GameMode::FreePlay && self.game.board.is_full()
+                            };
+                            if is_win {
+                                self.game.record_completion();
+                                self.game.phase = GamePhase::Won;
+                                self.game.spawn_win_particles();
+                                if self.game.sound_enabled {
+                                    sound::play(SoundEffect::Win);
+                                }
+                            } else if self.game.sound_enabled {
+                                sound::play(SoundEffect::Place);
+                            }
+                        } else {
+                            self.game.attempt_count += 1;
+                            if self.game.sound_enabled {
+                                sound::play(SoundEffect::Error);
+                            }
+                            let idx = drag.tray_index.unwrap_or(self.game.tray_blocks.len());
+                            let idx = idx.min(self.game.tray_blocks.len());
+                            self.game.tray_blocks.insert(idx, (drag.block_id, drag.block));
+                        }
+                    } else {
+                        let idx = drag.tray_index.unwrap_or(self.game.tray_blocks.len());
+                        let idx = idx.min(self.game.tray_blocks.len());
+                        self.game.tray_blocks.insert(idx, (drag.block_id, drag.block));
+                    }
+                }
+            }
+            Message::RotateBlock => {
+                if let Some(ref mut drag) = self.game.dragging {
+                    drag.block.rotate_cw();
+                }
+            }
+            Message::FlipBlock => {
+                if let Some(ref mut drag) = self.game.dragging {
+                    drag.block.flip_horizontal();
+                }
+            }
+            Message::RotateHovered(block_id) => {
+                if let Some(placed) = self.game.board.remove_block(block_id) {
+                    let mut block = placed.block;
+                    block.rotate_cw();
+                    let origin = placed.origin;
+                    if self.game.board.is_valid_placement(&block, origin) {
+                        self.game.board.try_place(placed.block_id, &block, origin);
+                    } else {
+                        block.rotate_cw();
+                        block.rotate_cw();
+                        block.rotate_cw();
+                        self.game.board.try_place(placed.block_id, &block, origin);
+                    }
+                }
+            }
+            Message::FlipHovered(block_id) => {
+                if let Some(placed) = self.game.board.remove_block(block_id) {
+                    let mut block = placed.block;
+                    block.flip_horizontal();
+                    let origin = placed.origin;
+                    if self.game.board.is_valid_placement(&block, origin) {
+                        self.game.board.try_place(placed.block_id, &block, origin);
+                    } else {
+                        block.flip_horizontal();
+                        self.game.board.try_place(placed.block_id, &block, origin);
+                    }
+                }
+            }
+            Message::InvalidFlashTick => {}
+            Message::RequestHint => {
+                self.game.hint_highlight = None;
+                self.game.solution_anim = None;
+                self.game.status_message = None;
+                self.game.hint_count += 1;
+                let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
+                match Solver::hint(&self.game.board, &remaining) {
+                    Some((block_id, pos, block)) => {
+                        self.game.hint_highlight = Some(HintHighlight {
+                            block_id,
+                            block,
+                            origin: pos,
+                        });
+                    }
+                    None => {
+                        self.game.status_message = Some(I18n::t(&self.game.language, "no_solution").to_string());
+                    }
+                }
+            }
+            Message::RequestSolution => {
+                self.game.hint_highlight = None;
+                self.game.solution_anim = None;
+                self.game.status_message = None;
+                let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
+                match Solver::solve(&self.game.board, &remaining) {
+                    Some(steps) => {
+                        if steps.is_empty() {
+                            self.game.status_message = Some(I18n::t(&self.game.language, "board_full").to_string());
+                        } else {
+                            self.game.solution_anim = Some(SolutionAnimation { steps, current_step: 0 });
+                            return Task::done(Message::SolutionAnimTick);
+                        }
+                    }
+                    None => {
+                        self.game.status_message = Some(I18n::t(&self.game.language, "no_solution").to_string());
+                    }
+                }
+            }
+            Message::SolutionAnimTick => {
+                if let Some(ref mut anim) = self.game.solution_anim {
+                    if anim.current_step < anim.steps.len() {
+                        let (block_id, pos, block) = anim.steps[anim.current_step].clone();
+                        self.game.board.try_place(block_id, &block, pos);
+                        if let Some(idx) = self.game.tray_blocks.iter().position(|(id, _)| *id == block_id) {
+                            self.game.tray_blocks.remove(idx);
+                        }
+                        anim.current_step += 1;
+                        if anim.current_step < anim.steps.len() {
+                            return Task::done(Message::SolutionAnimTick);
+                        } else {
+                            self.game.solution_anim = None;
+                            if self.game.mode != GameMode::FreePlay && self.game.board.is_full() {
+                                self.game.record_completion();
+                                self.game.phase = GamePhase::Won;
+                                self.game.spawn_win_particles();
+                                if self.game.sound_enabled {
+                                    sound::play(SoundEffect::Win);
+                                }
+                                // subscription 会驱动 AnimTick 来更新粒子
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    pub fn view(&self) -> Element<Message> {
+        if self.pattern_select {
+            return self.view_pattern_select();
+        }
+        match self.game.phase {
+            GamePhase::ModeSelection => self.view_mode_selection(),
+            GamePhase::Playing => self.view_playing(),
+            GamePhase::Won => self.view_won(),
+        }
+    }
+
+    fn view_mode_selection(&self) -> Element<Message> {
+        let lang = &self.game.language;
+        let has_save = crate::game::GameState::data_dir_has_save();
+
+        let btn_full = button(text(I18n::t(lang, "full_board")).size(16))
+            .padding([10, 24])
+            .on_press(Message::SelectMode(GameMode::FullBoard));
+        let btn_ladder = button(text(I18n::t(lang, "ladder")).size(16))
+            .padding([10, 24])
+            .on_press(Message::SelectMode(GameMode::Ladder(LadderLevel::Level1)));
+        let btn_free = button(text(I18n::t(lang, "free_play")).size(16))
+            .padding([10, 24])
+            .on_press(Message::SelectMode(GameMode::FreePlay));
+        let btn_creative = button(text(I18n::t(lang, "creative")).size(16))
+            .padding([10, 24])
+            .on_press(Message::ShowPatternSelect);
+        let btn_lang = button(text(I18n::t(lang, "lang_toggle")).size(13))
+            .padding([6, 14])
+            .on_press(Message::ToggleLanguage);
+
+        let mut content = column![
+            text(I18n::t(lang, "title"))
+                .size(38)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(I18n::t(lang, "select_mode"))
+                .size(18)
+                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+            btn_full,
+            btn_ladder,
+            btn_free,
+            btn_creative,
+        ]
+        .spacing(18)
+        .align_x(iced::Alignment::Center);
+
+        if has_save {
+            let btn_load = button(text(I18n::t(lang, "continue")).size(16))
+                .padding([10, 24])
+                .on_press(Message::LoadGame);
+            content = content.push(btn_load);
+        }
+        content = content.push(btn_lang);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn view_pattern_select(&self) -> Element<Message> {
+        let lang = &self.game.language;
+        let mut content = column![
+            text(I18n::t(lang, "creative"))
+                .size(32)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(I18n::t(lang, "select_pattern"))
+                .size(16)
+                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+        ]
+        .spacing(14)
+        .align_x(iced::Alignment::Center);
+
+        for pattern in CreativePattern::all() {
+            let name = pattern.name(lang);
+            let btn = button(text(name).size(15))
+                .padding([8, 20])
+                .on_press(Message::SelectCreativePattern(pattern));
+            content = content.push(btn);
+        }
+
+        let btn_back = button(text(I18n::t(lang, "back")).size(13))
+            .padding([6, 14])
+            .on_press(Message::BackFromPatternSelect);
+        content = content.push(btn_back);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn view_playing(&self) -> Element<Message> {
+        let lang = &self.game.language;
+        let mode_label = match &self.game.mode {
+            GameMode::FullBoard => I18n::t(lang, "full_challenge").to_string(),
+            GameMode::Ladder(level) => {
+                let lvl = I18n::level_name(lang, level);
+                format!("{} - {lvl}", I18n::t(lang, "ladder"))
+            }
+            GameMode::FreePlay => {
+                if let Some(ref pattern) = self.game.creative_pattern {
+                    format!("{} - {}", I18n::t(lang, "creative"), pattern.name(lang))
+                } else {
+                    I18n::t(lang, "free").to_string()
+                }
+            }
+        };
+        let timer_str = self.game.format_elapsed();
+        let best_str = self.game.best_time_for_current().map(|t| {
+            let s = t as u64;
+            format!("{} {:02}:{:02}", I18n::t(lang, "best_time"), s / 60, s % 60)
+        });
+        let mut header = row![
+            text(mode_label).size(18).color(Color::from_rgb(0.25, 0.27, 0.32)),
+            text(timer_str).size(16).color(Color::from_rgb(0.35, 0.37, 0.42)),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        if let Some(best) = best_str {
+            header = header.push(text(best).size(12).color(Color::from_rgb(0.5, 0.52, 0.56)));
+        }
+        header = header
+            .push(
+                button(text(I18n::t(lang, "undo")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::Undo),
+            )
+            .push(
+                button(text(I18n::t(lang, "redo")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::Redo),
+            )
+            .push(
+                button(text(I18n::t(lang, "reset")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::Reset),
+            )
+            .push(
+                button(text(I18n::t(lang, "new_game")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::NewGame),
+            )
+            .push(
+                button(text(I18n::t(lang, "hint")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::RequestHint),
+            )
+            .push(
+                button(text(I18n::t(lang, "solution")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::RequestSolution),
+            )
+            .push(
+                button(text(I18n::t(lang, "lang_toggle")).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::ToggleLanguage),
+            );
+
+        // 积木计数器和统计信息
+        let placed = self.game.board.placed_blocks.len();
+        let remaining = self.game.tray_blocks.len();
+        let placed_area: usize = self
+            .game
+            .board
+            .placed_blocks
+            .iter()
+            .map(|pb| pb.block.cells.len())
+            .sum();
+        let total_area = self.game.active_area();
+        let stats_str = format!(
+            "{}: {placed} ({placed_area}/{total_area})  {}: {remaining}  {}: {}  {}: {}",
+            I18n::t(lang, "placed_count"),
+            I18n::t(lang, "remaining"),
+            I18n::t(lang, "attempts"),
+            self.game.attempt_count,
+            I18n::t(lang, "hints_used"),
+            self.game.hint_count,
+        );
+        let sound_label = if self.game.sound_enabled {
+            I18n::t(lang, "sound_on")
+        } else {
+            I18n::t(lang, "sound_off")
+        };
+        let info_row = row![
+            text(stats_str).size(12).color(Color::from_rgb(0.45, 0.47, 0.52)),
+            button(text(sound_label).size(12))
+                .padding([4, 10])
+                .on_press(Message::ToggleSound),
+            button(text("?").size(12))
+                .padding([4, 10])
+                .on_press(Message::ToggleHelp),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+
+        let hint_text = text(I18n::t(lang, "controls"))
+            .size(12)
+            .color(Color::from_rgb(0.5, 0.52, 0.56));
+        let status_row: Element<Message> = if let Some(ref msg) = self.game.status_message {
+            text(msg.as_str())
+                .size(13)
+                .color(Color::from_rgb(0.85, 0.25, 0.25))
+                .into()
+        } else {
+            text("").size(13).into()
+        };
+        let canvas_width = self.canvas_total_width();
+        let canvas_height = self.canvas_total_height();
+        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
+            .width(Length::Fixed(canvas_width))
+            .height(Length::Fixed(canvas_height));
+
+        let content = column![header, info_row, hint_text, status_row, game_canvas]
+            .spacing(6)
+            .padding(20);
+
+        if self.game.show_help {
+            // 用 Stack 叠加帮助面板，避免推挤 canvas 布局
+            let help_panel = container(
+                container(
+                    column![
+                        text(I18n::t(lang, "help_title"))
+                            .size(15)
+                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
+                        text(I18n::t(lang, "help_content"))
+                            .size(13)
+                            .color(Color::from_rgb(0.4, 0.42, 0.48)),
+                    ]
+                    .spacing(6),
+                )
+                .padding(12)
+                .style(|_theme: &Theme| container::Style {
+                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))),
+                    border: iced::Border {
+                        color: Color::from_rgba(0.8, 0.8, 0.85, 0.8),
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    shadow: iced::Shadow {
+                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.1),
+                        offset: iced::Vector::new(0.0, 2.0),
+                        blur_radius: 8.0,
+                    },
+                    ..Default::default()
+                }),
+            )
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .padding(iced::Padding {
+                top: 80.0,
+                right: 30.0,
+                bottom: 0.0,
+                left: 0.0,
+            });
+
+            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), help_panel,];
+            stack.into()
+        } else {
+            container(content).width(Length::Fill).height(Length::Fill).into()
+        }
+    }
+
+    fn view_won(&self) -> Element<Message> {
+        let lang = &self.game.language;
+        let canvas_width = self.canvas_total_width();
+        let canvas_height = self.canvas_total_height();
+        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
+            .width(Length::Fixed(canvas_width))
+            .height(Length::Fixed(canvas_height));
+        let congrats = text(I18n::t(lang, "congrats"))
+            .size(26)
+            .color(Color::from_rgb(0.18, 0.55, 0.34));
+        let time_str = self.game.format_elapsed();
+        let time_text = text(time_str).size(18).color(Color::from_rgb(0.35, 0.37, 0.42));
+        let mut btns = row![button(text(I18n::t(lang, "new_game")).size(15))
+            .padding([8, 20])
+            .on_press(Message::NewGame),]
+        .spacing(12);
+        if let GameMode::Ladder(ref level) = self.game.mode {
+            if *level != LadderLevel::Level5 {
+                btns = row![
+                    button(text(I18n::t(lang, "next_level")).size(15))
+                        .padding([8, 20])
+                        .on_press(Message::NextLevel),
+                    button(text(I18n::t(lang, "new_game")).size(15))
+                        .padding([8, 20])
+                        .on_press(Message::NewGame),
+                ]
+                .spacing(12);
+            }
+        }
+        let content = column![congrats, time_text, btns, game_canvas]
+            .spacing(12)
+            .padding(20)
+            .align_x(iced::Alignment::Center);
+        container(content).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        use std::time::Duration;
+        let need_anim = self.game.place_anim.is_some() || self.game.win_anim.is_some();
+        let need_timer = self.game.phase == GamePhase::Playing;
+        if need_anim {
+            // 60fps 动画帧
+            iced::time::every(Duration::from_millis(16)).map(|_| Message::AnimTick)
+        } else if need_timer {
+            // 1s 计时器
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::TimerTick)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    fn canvas_total_width(&self) -> f32 {
+        let board_w = self.game.board.active_cols as f32 * CELL_SIZE;
+        BOARD_OFFSET_X + board_w + TRAY_OFFSET_X + TRAY_COLUMNS as f32 * TRAY_COL_WIDTH + 24.0
+    }
+
+    fn canvas_total_height(&self) -> f32 {
+        let board_h = self.game.board.rows as f32 * CELL_SIZE;
+        (BOARD_OFFSET_Y + board_h + 24.0).max(500.0)
+    }
+
+    fn tray_start_x(&self) -> f32 {
+        BOARD_OFFSET_X + self.game.board.active_cols as f32 * CELL_SIZE + TRAY_OFFSET_X
+    }
+}
+
+fn tray_block_height(block: &Block) -> f32 {
+    let max_row = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+    (max_row + 1.0) * TRAY_CELL_SIZE + GRID_LINE_WIDTH
+}
+
+pub(super) fn compute_tray_layout(blocks: &[(usize, Block)], tray_start_x: f32) -> Vec<(usize, f32, f32)> {
+    let mut positions = Vec::new();
+    if blocks.is_empty() {
+        return positions;
+    }
+    let blocks_per_col = blocks.len().div_ceil(TRAY_COLUMNS);
+    for (i, (id, _block)) in blocks.iter().enumerate() {
+        let col_idx = i / blocks_per_col;
+        let row_idx = i % blocks_per_col;
+        let x = tray_start_x + col_idx as f32 * TRAY_COL_WIDTH;
+        let mut y = BOARD_OFFSET_Y + 22.0;
+        for j in 0..row_idx {
+            let prev_i = col_idx * blocks_per_col + j;
+            if prev_i < blocks.len() {
+                y += tray_block_height(&blocks[prev_i].1) + TRAY_BLOCK_SPACING;
+            }
+        }
+        positions.push((*id, x, y));
+    }
+    positions
+}
+
+/// Canvas Program 实现
+impl canvas::Program<Message> for &PuzzleApp {
+    type State = CanvasState;
+
+    fn update(
+        &self,
+        state: &mut CanvasState,
+        ev: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (canvas::event::Status, Option<Message>) {
+        event::handle_event(self, state, ev, bounds, cursor)
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &CanvasState,
+        _bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if self.game.dragging.is_some() {
+            mouse::Interaction::Grabbing
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &CanvasState,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let board = &self.game.board;
+
+        // === Liquid Glass 背景 ===
+        draw::draw_glass_background(&mut frame, bounds.width, bounds.height);
+
+        let board_w = board.active_cols as f32 * CELL_SIZE;
+        let board_h = board.rows as f32 * CELL_SIZE;
+
+        // === 毛玻璃面板 ===
+        draw::draw_glass_panel(&mut frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h);
+
+        // === 绘制底盘格子 ===
+        draw::draw_board_cells(&mut frame, board);
+
+        // === 创意模式图案轮廓 ===
+        draw::draw_creative_pattern(&mut frame, &self.game);
+
+        // === 网格线 ===
+        draw::draw_grid_lines(&mut frame, board);
+
+        // === 无效放置闪烁 ===
+        draw::draw_invalid_flash(&mut frame, state, board);
+
+        // === 放置成功微弹动画 ===
+        draw::draw_place_animation(&mut frame, &self.game);
+
+        // === 提示高亮 ===
+        if let Some(ref hint) = self.game.hint_highlight {
+            draw::draw_hint_highlight(&mut frame, hint);
+        }
+
+        // === 拖拽预览 ===
+        draw::draw_drag_preview(&mut frame, &self.game);
+
+        // === 托盘 ===
+        let tray_x = self.tray_start_x();
+        draw::draw_tray(&mut frame, &self.game, tray_x);
+
+        // === 胜利粒子 ===
+        draw::draw_win_particles(&mut frame, &self.game);
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// 像素坐标到网格位置的吸附函数
+pub fn snap_to_grid(px: f32, py: f32, cell_size: f32, rows: usize, active_cols: usize) -> BoardPos {
+    let col = (px / cell_size).floor().max(0.0).min((active_cols as f32) - 1.0) as usize;
+    let row = (py / cell_size).floor().max(0.0).min((rows as f32) - 1.0) as usize;
+    BoardPos { row, col }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    // Property 3: Pixel-to-Grid Snapping
+    // **Validates: Requirements 3.2**
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(200))]
+
+        #[test]
+        fn prop_pixel_to_grid_snapping(
+            px in 0.0f32..600.0,
+            py in 0.0f32..300.0,
+            cell_size in 10.0f32..100.0,
+            rows in 1usize..=6,
+            active_cols in 1usize..=12,
+        ) {
+            let result = snap_to_grid(px, py, cell_size, rows, active_cols);
+            let expected_col = (px / cell_size).floor().max(0.0).min((active_cols as f32) - 1.0) as usize;
+            let expected_row = (py / cell_size).floor().max(0.0).min((rows as f32) - 1.0) as usize;
+            prop_assert_eq!(result.row, expected_row);
+            prop_assert_eq!(result.col, expected_col);
+            prop_assert!(result.row < rows);
+            prop_assert!(result.col < active_cols);
+        }
+    }
+}
