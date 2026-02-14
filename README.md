@@ -1,53 +1,55 @@
-# 益智木质拼图 Logic Wood Puzzle
+# Logic Wood Puzzle
 
-一款基于 Rust + [iced](https://github.com/iced-rs/iced) 框架的桌面拼图游戏。玩家需要将 19 块不同形状的彩色积木拖拽、旋转、翻转后填满 6x11 的矩形底盘。
+English | [简体中文](README.zh-CN.md)
 
-## 截图
+A desktop puzzle game built with Rust + [iced](https://github.com/iced-rs/iced) framework. Players need to drag, rotate, and flip 19 colorful wooden blocks of different shapes to fill a 6x11 rectangular board.
 
-> TODO: 添加游戏截图
+## Screenshots
 
-## 功能
+> TODO: Add game screenshots
 
-- 三种游戏模式：全盘挑战 (6x11)、阶梯闯关 (5 关：6x4 -> 6x6 -> 6x9 -> 6x10 -> 6x11)、自由拼图
-- 创意拼图模式：5 种预设图案（机器人、小花、火箭、爱心、小屋）
-- 鼠标拖拽放置积木，自动吸附网格
-- 键盘 R/F 旋转和翻转积木（拖拽中或悬停在已放置积木上）
-- 右键移除已放置的积木
-- 撤销/重做 (Ctrl+Z / Ctrl+Shift+Z)
-- 内置求解器：提示下一步或展示完整解法动画（位图优化，大底盘秒解）
-- 计时器和每模式最佳成绩记录（持久化到本地）
-- 音效反馈：放置成功、放置失败、胜利（可开关）
-- 积木计数器：已放置/剩余数量和面积
-- 难度统计：尝试次数、提示使用次数
-- 快捷键帮助面板 (H 键)
-- 游戏状态持久化：退出时自动保存，主菜单可继续
-- 中英文切换（无 CJK 字体时自动英文）
-- 放置成功微弹动画、胜利庆祝粒子效果
-- Liquid Glass 风格 UI（半透明毛玻璃面板、渐变背景、立体积木）
+## Features
 
-## 积木配置
+- Three game modes: Full Challenge (6x11), Progressive Levels (5 stages: 6x4 → 6x6 → 6x9 → 6x10 → 6x11), Free Play
+- Creative Puzzle mode: 5 preset patterns (Robot, Flower, Rocket, Heart, House)
+- Drag and drop blocks with automatic grid snapping
+- Rotate (R key) and flip (F key) blocks while dragging or hovering
+- Right-click to remove placed blocks
+- Undo/Redo (Ctrl+Z / Ctrl+Shift+Z)
+- Built-in solver: hints for next move or full solution animation (bitmap-optimized, solves large boards instantly)
+- Timer and best score tracking per mode (persisted locally)
+- Sound effects: placement success, failure, victory (toggleable)
+- Block counter: placed/remaining count and area
+- Difficulty stats: attempt count, hint usage
+- Keyboard shortcuts help panel (H key)
+- Game state persistence: auto-save on exit, resume from main menu
+- Chinese/English language toggle (auto-fallback to English without CJK fonts)
+- Placement bounce animation, victory particle effects
+- Liquid Glass UI style (translucent frosted glass panels, gradient backgrounds, 3D blocks)
 
-19 块积木，10 种形状，总面积 66 格 = 6x11：
+## Block Configuration
 
-| 编号 | 形状 | 面积 | 数量 | 颜色 |
-|------|------|------|------|------|
-| A | I-3 长条 | 3 | 2 | 红色 |
-| B | I-4 长条 | 4 | 2 | 橙色 |
-| C | O 方块 | 4 | 2 | 黄色 |
-| D | 小 L 型 | 3 | 4 | 绿色 |
-| E | 大 L 型 | 4 | 2 | 青色 |
-| F | T 型 | 4 | 1 | 蓝色 |
-| G | Z 型 | 4 | 1 | 紫色 |
-| H | 小凸型 | 4 | 2 | 粉色 |
-| I | I-2 短条 | 2 | 1 | 原木色 |
-| J | U 型 | 5 | 1 | 深蓝 |
-| - | 单格补位 | 1 | 1 | 白色 |
+19 blocks, 10 shapes, total area 66 cells = 6x11:
 
-## 构建与运行
+| ID | Shape | Area | Count | Color |
+|----|-------|------|-------|-------|
+| A | I-3 Bar | 3 | 2 | Red |
+| B | I-4 Bar | 4 | 2 | Orange |
+| C | O Square | 4 | 2 | Yellow |
+| D | Small L | 3 | 4 | Green |
+| E | Large L | 4 | 2 | Cyan |
+| F | T-Shape | 4 | 1 | Blue |
+| G | Z-Shape | 4 | 1 | Purple |
+| H | Small Plus | 4 | 2 | Pink |
+| I | I-2 Bar | 2 | 1 | Wood |
+| J | U-Shape | 5 | 1 | Dark Blue |
+| - | Single Cell | 1 | 1 | White |
 
-### 环境要求
+## Build & Run
 
-- Rust 1.75+ (推荐 stable)
+### Requirements
+
+- Rust 1.75+ (stable recommended)
 - macOS / Linux / Windows
 
 ### macOS
@@ -60,10 +62,10 @@ cargo build --release
 ### Linux (Ubuntu/Debian)
 
 ```bash
-# 安装依赖
+# Install dependencies
 sudo apt install build-essential pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
 
-# 确保有 CJK 字体（可选，无 CJK 字体时自动使用英文界面）
+# Ensure CJK fonts (optional, auto-fallback to English without CJK fonts)
 sudo apt install fonts-noto-cjk
 
 cargo build --release
@@ -77,56 +79,56 @@ cargo build --release
 .\target\release\logic-wood-puzzle.exe
 ```
 
-## 测试
+## Testing
 
 ```bash
 cargo test
 ```
 
-29 个测试（16 单元测试 + 13 属性测试），使用 [proptest](https://github.com/proptest-rs/proptest) 进行属性测试。
+29 tests (16 unit tests + 13 property tests) using [proptest](https://github.com/proptest-rs/proptest).
 
-## 操作说明
+## Controls
 
-| 操作 | 方式 |
-|------|------|
-| 放置积木 | 从右侧托盘拖拽到底盘 |
-| 旋转积木 | 按 R 键（拖拽中或悬停在底盘积木上） |
-| 翻转积木 | 按 F 键（拖拽中或悬停在底盘积木上） |
-| 移除积木 | 右键点击底盘上的积木 |
-| 拾取积木 | 左键点击底盘上的积木 |
-| 撤销 | Ctrl+Z (macOS: Cmd+Z) |
-| 重做 | Ctrl+Shift+Z (macOS: Cmd+Shift+Z) |
-| 帮助面板 | 按 H 键 |
+| Action | Method |
+|--------|--------|
+| Place block | Drag from right tray to board |
+| Rotate block | Press R (while dragging or hovering) |
+| Flip block | Press F (while dragging or hovering) |
+| Remove block | Right-click on placed block |
+| Pick up block | Left-click on placed block |
+| Undo | Ctrl+Z (macOS: Cmd+Z) |
+| Redo | Ctrl+Shift+Z (macOS: Cmd+Shift+Z) |
+| Help panel | Press H |
 
-## 项目结构
+## Project Structure
 
 ```
 src/
-├── main.rs        # 应用入口，字体加载
-├── block.rs       # 积木形状定义、旋转翻转变换
-├── board.rs       # 底盘网格管理、放置验证、胜利检测
-├── game.rs        # 游戏模式管理、状态机、i18n、持久化
-├── solver.rs      # 回溯求解算法（位图优化）
-├── sound.rs       # 音效反馈（rodio 程序合成）
+├── main.rs        # App entry, font loading
+├── block.rs       # Block shapes, rotation/flip transforms
+├── board.rs       # Board grid management, placement validation, win detection
+├── game.rs        # Game mode management, state machine, i18n, persistence
+├── solver.rs      # Backtracking solver (bitmap-optimized)
+├── sound.rs       # Sound effects (rodio synthesized)
 └── ui/
-    ├── mod.rs     # iced 应用框架、视图布局
-    ├── draw.rs    # Canvas 绘制（Liquid Glass 风格）
-    └── event.rs   # Canvas 事件处理（鼠标、键盘）
+    ├── mod.rs     # iced app framework, view layout
+    ├── draw.rs    # Canvas rendering (Liquid Glass style)
+    └── event.rs   # Canvas event handling (mouse, keyboard)
 docs/
-├── product-spec.md    # 产品说明书
-├── requirements.md    # 需求文档
-└── design.md          # 设计文档
+├── product-spec.md    # Product specification
+├── requirements.md    # Requirements document
+└── design.md          # Design document
 ```
 
-## 技术栈
+## Tech Stack
 
-- **语言**: Rust
+- **Language**: Rust
 - **GUI**: [iced](https://github.com/iced-rs/iced) 0.13 (Elm Architecture)
-- **渲染**: iced Canvas widget
-- **音频**: [rodio](https://github.com/RustAudio/rodio) 0.19 (程序合成正弦波)
-- **测试**: [proptest](https://github.com/proptest-rs/proptest) (属性测试)
-- **架构**: Model-View-Update (Elm Architecture)
+- **Rendering**: iced Canvas widget
+- **Audio**: [rodio](https://github.com/RustAudio/rodio) 0.19 (synthesized sine waves)
+- **Testing**: [proptest](https://github.com/proptest-rs/proptest) (property testing)
+- **Architecture**: Model-View-Update (Elm Architecture)
 
-## 许可证
+## License
 
 [MIT](LICENSE)
