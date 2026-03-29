@@ -10,8 +10,8 @@ use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Tas
 use crate::block::Block;
 use crate::board::BoardPos;
 use crate::game::{
-    CreativePattern, DragState, GameMode, GamePhase, GameState, HintHighlight, I18n, LadderLevel, PlaceAnimation,
-    SolutionAnimation, UndoAction,
+    CreativePattern, DragState, GameMode, GamePhase, GameState, HintHighlight, I18n, I18nKey, LadderLevel,
+    PlaceAnimation, SolutionAnimation, UndoAction,
 };
 use crate::solver::Solver;
 use crate::sound::{self, SoundEffect};
@@ -142,11 +142,14 @@ pub enum Message {
     ToggleHelp,
     SaveGame,
     LoadGame,
-    TimerTick,
+    Tick,
     SelectCreativePattern(crate::game::CreativePattern),
     ShowPatternSelect,
     BackFromPatternSelect,
-    AnimTick,
+    ToggleSettings,
+    DismissBreakReminder,
+    TutorialNext,
+    TutorialSkip,
 }
 
 /// Canvas 交互状态
@@ -162,6 +165,7 @@ pub struct CanvasState {
 pub struct PuzzleApp {
     pub game: GameState,
     pub pattern_select: bool,
+    pub show_settings: bool,
 }
 
 impl PuzzleApp {
@@ -170,6 +174,7 @@ impl PuzzleApp {
             PuzzleApp {
                 game: GameState::new(),
                 pattern_select: false,
+                show_settings: false,
             },
             Task::none(),
         )
@@ -212,20 +217,9 @@ impl PuzzleApp {
             Message::LoadGame => {
                 self.game.load_game();
             }
-            Message::TimerTick => {
+            Message::Tick => {
+                // 计时器更新（每次 tick 都更新，无论是 16ms 还是 1s 间隔）
                 self.game.tick_timer();
-            }
-            Message::ShowPatternSelect => {
-                self.pattern_select = true;
-            }
-            Message::BackFromPatternSelect => {
-                self.pattern_select = false;
-            }
-            Message::SelectCreativePattern(pattern) => {
-                self.pattern_select = false;
-                self.game.start_creative(pattern);
-            }
-            Message::AnimTick => {
                 // 放置微弹动画
                 if let Some(ref mut anim) = self.game.place_anim {
                     anim.frames_remaining = anim.frames_remaining.saturating_sub(1);
@@ -235,6 +229,44 @@ impl PuzzleApp {
                 }
                 // 胜利粒子动画
                 self.game.tick_win_anim();
+            }
+            Message::ShowPatternSelect => {
+                self.pattern_select = true;
+            }
+            Message::BackFromPatternSelect => {
+                self.pattern_select = false;
+            }
+            Message::ToggleSettings => {
+                self.show_settings = !self.show_settings;
+            }
+            Message::DismissBreakReminder => {
+                self.game.show_break_reminder = false;
+            }
+            Message::TutorialNext => {
+                use crate::game::TutorialStep;
+                if let GamePhase::Tutorial(step) = &self.game.phase {
+                    let next = match step {
+                        TutorialStep::Welcome => Some(TutorialStep::Rotate),
+                        TutorialStep::Rotate => Some(TutorialStep::Remove),
+                        TutorialStep::Remove => Some(TutorialStep::Hint),
+                        TutorialStep::Hint => Some(TutorialStep::Ready),
+                        TutorialStep::Ready => None,
+                    };
+                    if let Some(next_step) = next {
+                        self.game.phase = GamePhase::Tutorial(next_step);
+                    } else {
+                        self.game.phase = GamePhase::ModeSelection;
+                        Self::mark_tutorial_done();
+                    }
+                }
+            }
+            Message::TutorialSkip => {
+                self.game.phase = GamePhase::ModeSelection;
+                Self::mark_tutorial_done();
+            }
+            Message::SelectCreativePattern(pattern) => {
+                self.pattern_select = false;
+                self.game.start_creative(pattern);
             }
             Message::NextLevel => {
                 if let GameMode::Ladder(ref level) = self.game.mode {
@@ -252,6 +284,7 @@ impl PuzzleApp {
             }
             Message::StartDrag(block_id) => {
                 self.game.hint_highlight = None;
+                self.game.hint_level = 0;
                 self.game.status_message = None;
                 if let Some(idx) = self.game.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                     let (id, block) = self.game.tray_blocks.remove(idx);
@@ -267,6 +300,7 @@ impl PuzzleApp {
             }
             Message::PickUpBlock(block_id) => {
                 self.game.hint_highlight = None;
+                self.game.hint_level = 0;
                 self.game.status_message = None;
                 if let Some(placed) = self.game.board.remove_block(block_id) {
                     // 记录移除操作到撤销栈
@@ -414,40 +448,51 @@ impl PuzzleApp {
             }
             Message::InvalidFlashTick => {}
             Message::RequestHint => {
-                self.game.hint_highlight = None;
-                self.game.solution_anim = None;
-                self.game.status_message = None;
-                self.game.hint_count += 1;
-                let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
-                match Solver::hint(&self.game.board, &remaining) {
-                    Some((block_id, pos, block)) => {
-                        self.game.hint_highlight = Some(HintHighlight {
-                            block_id,
-                            block,
-                            origin: pos,
-                        });
-                    }
-                    None => {
-                        self.game.status_message = Some(I18n::t(&self.game.language, "no_solution").to_string());
+                // 分层提示：连续点击逐级提升 1→2→3
+                if self.game.hint_highlight.is_some() && self.game.hint_level < 3 {
+                    // 已有提示，升级到下一层
+                    self.game.hint_level += 1;
+                } else {
+                    // 新提示请求
+                    self.game.solution_anim = None;
+                    self.game.status_message = None;
+                    self.game.hint_count += 1;
+                    let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
+                    match Solver::hint(&self.game.board, &remaining) {
+                        Some((block_id, pos, block)) => {
+                            self.game.hint_highlight = Some(HintHighlight {
+                                block_id,
+                                block,
+                                origin: pos,
+                            });
+                            self.game.hint_level = 1; // 从 Level 1 开始
+                        }
+                        None => {
+                            self.game.hint_highlight = None;
+                self.game.hint_level = 0;
+                            self.game.hint_level = 0;
+                            self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
+                        }
                     }
                 }
             }
             Message::RequestSolution => {
                 self.game.hint_highlight = None;
+                self.game.hint_level = 0;
                 self.game.solution_anim = None;
                 self.game.status_message = None;
                 let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
                 match Solver::solve(&self.game.board, &remaining) {
                     Some(steps) => {
                         if steps.is_empty() {
-                            self.game.status_message = Some(I18n::t(&self.game.language, "board_full").to_string());
+                            self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
                         } else {
                             self.game.solution_anim = Some(SolutionAnimation { steps, current_step: 0 });
                             return Task::done(Message::SolutionAnimTick);
                         }
                     }
                     None => {
-                        self.game.status_message = Some(I18n::t(&self.game.language, "no_solution").to_string());
+                        self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
                     }
                 }
             }
@@ -487,36 +532,105 @@ impl PuzzleApp {
         }
         match self.game.phase {
             GamePhase::ModeSelection => self.view_mode_selection(),
+            GamePhase::Tutorial(_) => self.view_tutorial(),
             GamePhase::Playing => self.view_playing(),
             GamePhase::Won => self.view_won(),
         }
+    }
+
+    pub fn should_show_tutorial() -> bool {
+        dirs::data_dir()
+            .map(|d| !d.join("logic-wood-puzzle").join("tutorial_done").exists())
+            .unwrap_or(false)
+    }
+
+    fn mark_tutorial_done() {
+        if let Some(dir) = dirs::data_dir().map(|d| d.join("logic-wood-puzzle")) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("tutorial_done"), "1");
+        }
+    }
+
+    fn view_tutorial(&self) -> Element<Message> {
+        use crate::game::TutorialStep;
+        let lang = &self.game.language;
+        let step_key = match self.game.phase {
+            GamePhase::Tutorial(TutorialStep::Welcome) => I18nKey::TutorialWelcome,
+            GamePhase::Tutorial(TutorialStep::Rotate) => I18nKey::TutorialRotate,
+            GamePhase::Tutorial(TutorialStep::Remove) => I18nKey::TutorialRemove,
+            GamePhase::Tutorial(TutorialStep::Hint) => I18nKey::TutorialHint,
+            GamePhase::Tutorial(TutorialStep::Ready) => I18nKey::TutorialReady,
+            _ => I18nKey::TutorialWelcome,
+        };
+        let step_num = match self.game.phase {
+            GamePhase::Tutorial(TutorialStep::Welcome) => 1,
+            GamePhase::Tutorial(TutorialStep::Rotate) => 2,
+            GamePhase::Tutorial(TutorialStep::Remove) => 3,
+            GamePhase::Tutorial(TutorialStep::Hint) => 4,
+            GamePhase::Tutorial(TutorialStep::Ready) => 5,
+            _ => 1,
+        };
+        let progress = format!("{step_num} / 5");
+        let is_last = matches!(self.game.phase, GamePhase::Tutorial(TutorialStep::Ready));
+        let next_label = if is_last {
+            I18n::t(lang, I18nKey::TutorialReady)
+        } else {
+            I18n::t(lang, I18nKey::TutorialNext)
+        };
+
+        let content = column![
+            text(I18n::t(lang, I18nKey::Title))
+                .size(32)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(progress)
+                .size(14)
+                .color(Color::from_rgb(0.5, 0.52, 0.56)),
+            text(I18n::t(lang, step_key))
+                .size(18)
+                .color(Color::from_rgb(0.3, 0.32, 0.38)),
+            button(text(next_label).size(16))
+                .padding([10, 24])
+                .on_press(Message::TutorialNext),
+            button(text(I18n::t(lang, I18nKey::TutorialSkip)).size(13))
+                .padding([6, 14])
+                .on_press(Message::TutorialSkip),
+        ]
+        .spacing(16)
+        .align_x(iced::Alignment::Center);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
     }
 
     fn view_mode_selection(&self) -> Element<Message> {
         let lang = &self.game.language;
         let has_save = crate::game::GameState::data_dir_has_save();
 
-        let btn_full = button(text(I18n::t(lang, "full_board")).size(16))
+        let btn_full = button(text(I18n::t(lang, I18nKey::FullBoard)).size(16))
             .padding([10, 24])
             .on_press(Message::SelectMode(GameMode::FullBoard));
-        let btn_ladder = button(text(I18n::t(lang, "ladder")).size(16))
+        let btn_ladder = button(text(I18n::t(lang, I18nKey::Ladder)).size(16))
             .padding([10, 24])
             .on_press(Message::SelectMode(GameMode::Ladder(LadderLevel::Level1)));
-        let btn_free = button(text(I18n::t(lang, "free_play")).size(16))
+        let btn_free = button(text(I18n::t(lang, I18nKey::FreePlay)).size(16))
             .padding([10, 24])
             .on_press(Message::SelectMode(GameMode::FreePlay));
-        let btn_creative = button(text(I18n::t(lang, "creative")).size(16))
+        let btn_creative = button(text(I18n::t(lang, I18nKey::Creative)).size(16))
             .padding([10, 24])
             .on_press(Message::ShowPatternSelect);
-        let btn_lang = button(text(I18n::t(lang, "lang_toggle")).size(13))
+        let btn_lang = button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
             .padding([6, 14])
             .on_press(Message::ToggleLanguage);
 
         let mut content = column![
-            text(I18n::t(lang, "title"))
+            text(I18n::t(lang, I18nKey::Title))
                 .size(38)
                 .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(I18n::t(lang, "select_mode"))
+            text(I18n::t(lang, I18nKey::SelectMode))
                 .size(18)
                 .color(Color::from_rgb(0.45, 0.47, 0.52)),
             btn_full,
@@ -528,7 +642,7 @@ impl PuzzleApp {
         .align_x(iced::Alignment::Center);
 
         if has_save {
-            let btn_load = button(text(I18n::t(lang, "continue")).size(16))
+            let btn_load = button(text(I18n::t(lang, I18nKey::Continue)).size(16))
                 .padding([10, 24])
                 .on_press(Message::LoadGame);
             content = content.push(btn_load);
@@ -546,10 +660,10 @@ impl PuzzleApp {
     fn view_pattern_select(&self) -> Element<Message> {
         let lang = &self.game.language;
         let mut content = column![
-            text(I18n::t(lang, "creative"))
+            text(I18n::t(lang, I18nKey::Creative))
                 .size(32)
                 .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(I18n::t(lang, "select_pattern"))
+            text(I18n::t(lang, I18nKey::SelectPattern))
                 .size(16)
                 .color(Color::from_rgb(0.45, 0.47, 0.52)),
         ]
@@ -564,7 +678,7 @@ impl PuzzleApp {
             content = content.push(btn);
         }
 
-        let btn_back = button(text(I18n::t(lang, "back")).size(13))
+        let btn_back = button(text(I18n::t(lang, I18nKey::Back)).size(13))
             .padding([6, 14])
             .on_press(Message::BackFromPatternSelect);
         content = content.push(btn_back);
@@ -580,23 +694,23 @@ impl PuzzleApp {
     fn view_playing(&self) -> Element<Message> {
         let lang = &self.game.language;
         let mode_label = match &self.game.mode {
-            GameMode::FullBoard => I18n::t(lang, "full_challenge").to_string(),
+            GameMode::FullBoard => I18n::t(lang, I18nKey::FullChallenge).to_string(),
             GameMode::Ladder(level) => {
                 let lvl = I18n::level_name(lang, level);
-                format!("{} - {lvl}", I18n::t(lang, "ladder"))
+                format!("{} - {lvl}", I18n::t(lang, I18nKey::Ladder))
             }
             GameMode::FreePlay => {
                 if let Some(ref pattern) = self.game.creative_pattern {
-                    format!("{} - {}", I18n::t(lang, "creative"), pattern.name(lang))
+                    format!("{} - {}", I18n::t(lang, I18nKey::Creative), pattern.name(lang))
                 } else {
-                    I18n::t(lang, "free").to_string()
+                    I18n::t(lang, I18nKey::Free).to_string()
                 }
             }
         };
         let timer_str = self.game.format_elapsed();
         let best_str = self.game.best_time_for_current().map(|t| {
             let s = t as u64;
-            format!("{} {:02}:{:02}", I18n::t(lang, "best_time"), s / 60, s % 60)
+            format!("{} {:02}:{:02}", I18n::t(lang, I18nKey::BestTime), s / 60, s % 60)
         });
         let mut header = row![
             text(mode_label).size(18).color(Color::from_rgb(0.25, 0.27, 0.32)),
@@ -607,41 +721,31 @@ impl PuzzleApp {
         if let Some(best) = best_str {
             header = header.push(text(best).size(12).color(Color::from_rgb(0.5, 0.52, 0.56)));
         }
+        // 主工具栏：只保留核心按钮 + 图标
+        let undo_label = format!("\u{21A9} {}", I18n::t(lang, I18nKey::Undo));
+        let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
+        let hint_label = format!("\u{2728} {}", I18n::t(lang, I18nKey::Hint));
+        let settings_label = "\u{2699}";
         header = header
             .push(
-                button(text(I18n::t(lang, "undo")).size(13))
+                button(text(undo_label).size(13))
                     .padding([6, 14])
                     .on_press(Message::Undo),
             )
             .push(
-                button(text(I18n::t(lang, "redo")).size(13))
+                button(text(redo_label).size(13))
                     .padding([6, 14])
                     .on_press(Message::Redo),
             )
             .push(
-                button(text(I18n::t(lang, "reset")).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::Reset),
-            )
-            .push(
-                button(text(I18n::t(lang, "new_game")).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::NewGame),
-            )
-            .push(
-                button(text(I18n::t(lang, "hint")).size(13))
+                button(text(hint_label).size(13))
                     .padding([6, 14])
                     .on_press(Message::RequestHint),
             )
             .push(
-                button(text(I18n::t(lang, "solution")).size(13))
+                button(text(settings_label).size(13))
                     .padding([6, 14])
-                    .on_press(Message::RequestSolution),
-            )
-            .push(
-                button(text(I18n::t(lang, "lang_toggle")).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::ToggleLanguage),
+                    .on_press(Message::ToggleSettings),
             );
 
         // 积木计数器和统计信息
@@ -657,31 +761,45 @@ impl PuzzleApp {
         let total_area = self.game.active_area();
         let stats_str = format!(
             "{}: {placed} ({placed_area}/{total_area})  {}: {remaining}  {}: {}  {}: {}",
-            I18n::t(lang, "placed_count"),
-            I18n::t(lang, "remaining"),
-            I18n::t(lang, "attempts"),
+            I18n::t(lang, I18nKey::PlacedCount),
+            I18n::t(lang, I18nKey::Remaining),
+            I18n::t(lang, I18nKey::Attempts),
             self.game.attempt_count,
-            I18n::t(lang, "hints_used"),
+            I18n::t(lang, I18nKey::HintsUsed),
             self.game.hint_count,
         );
         let sound_label = if self.game.sound_enabled {
-            I18n::t(lang, "sound_on")
+            I18n::t(lang, I18nKey::SoundOn)
         } else {
-            I18n::t(lang, "sound_off")
+            I18n::t(lang, I18nKey::SoundOff)
         };
         let info_row = row![
             text(stats_str).size(12).color(Color::from_rgb(0.45, 0.47, 0.52)),
-            button(text(sound_label).size(12))
-                .padding([4, 10])
-                .on_press(Message::ToggleSound),
-            button(text("?").size(12))
-                .padding([4, 10])
-                .on_press(Message::ToggleHelp),
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
 
-        let hint_text = text(I18n::t(lang, "controls"))
+        // 设置面板（展开/收起）
+        let settings_row: Element<Message> = if self.show_settings {
+            let reset_label = format!("\u{1F504} {}", I18n::t(lang, I18nKey::Reset));
+            let new_game_label = format!("\u{1F195} {}", I18n::t(lang, I18nKey::NewGame));
+            let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
+            row![
+                button(text(reset_label).size(12)).padding([4, 10]).on_press(Message::Reset),
+                button(text(new_game_label).size(12)).padding([4, 10]).on_press(Message::NewGame),
+                button(text(solve_label).size(12)).padding([4, 10]).on_press(Message::RequestSolution),
+                button(text(sound_label).size(12)).padding([4, 10]).on_press(Message::ToggleSound),
+                button(text(I18n::t(lang, I18nKey::LangToggle)).size(12)).padding([4, 10]).on_press(Message::ToggleLanguage),
+                button(text("?").size(12)).padding([4, 10]).on_press(Message::ToggleHelp),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center)
+            .into()
+        } else {
+            text("").size(1).into()
+        };
+
+        let hint_text = text(I18n::t(lang, I18nKey::Controls))
             .size(12)
             .color(Color::from_rgb(0.5, 0.52, 0.56));
         let status_row: Element<Message> = if let Some(ref msg) = self.game.status_message {
@@ -698,7 +816,7 @@ impl PuzzleApp {
             .width(Length::Fixed(canvas_width))
             .height(Length::Fixed(canvas_height));
 
-        let content = column![header, info_row, hint_text, status_row, game_canvas]
+        let content = column![header, info_row, settings_row, hint_text, status_row, game_canvas]
             .spacing(6)
             .padding(20);
 
@@ -707,10 +825,10 @@ impl PuzzleApp {
             let help_panel = container(
                 container(
                     column![
-                        text(I18n::t(lang, "help_title"))
+                        text(I18n::t(lang, I18nKey::HelpTitle))
                             .size(15)
                             .color(Color::from_rgb(0.25, 0.27, 0.32)),
-                        text(I18n::t(lang, "help_content"))
+                        text(I18n::t(lang, I18nKey::HelpContent))
                             .size(13)
                             .color(Color::from_rgb(0.4, 0.42, 0.48)),
                     ]
@@ -743,6 +861,44 @@ impl PuzzleApp {
 
             let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), help_panel,];
             stack.into()
+        } else if self.game.show_break_reminder {
+            // 休息提醒弹窗
+            let reminder_panel = container(
+                container(
+                    column![
+                        text(I18n::t(lang, I18nKey::BreakReminder))
+                            .size(16)
+                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
+                        button(text(I18n::t(lang, I18nKey::BreakContinue)).size(14))
+                            .padding([8, 20])
+                            .on_press(Message::DismissBreakReminder),
+                    ]
+                    .spacing(12)
+                    .align_x(iced::Alignment::Center),
+                )
+                .padding(20)
+                .style(|_theme: &Theme| container::Style {
+                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.95))),
+                    border: iced::Border {
+                        color: Color::from_rgba(0.7, 0.8, 0.9, 0.8),
+                        width: 1.5,
+                        radius: 12.0.into(),
+                    },
+                    shadow: iced::Shadow {
+                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.15),
+                        offset: iced::Vector::new(0.0, 4.0),
+                        blur_radius: 16.0,
+                    },
+                    ..Default::default()
+                }),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center);
+
+            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), reminder_panel,];
+            stack.into()
         } else {
             container(content).width(Length::Fill).height(Length::Fill).into()
         }
@@ -755,22 +911,22 @@ impl PuzzleApp {
         let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
             .width(Length::Fixed(canvas_width))
             .height(Length::Fixed(canvas_height));
-        let congrats = text(I18n::t(lang, "congrats"))
+        let congrats = text(I18n::t(lang, I18nKey::Congrats))
             .size(26)
             .color(Color::from_rgb(0.18, 0.55, 0.34));
         let time_str = self.game.format_elapsed();
         let time_text = text(time_str).size(18).color(Color::from_rgb(0.35, 0.37, 0.42));
-        let mut btns = row![button(text(I18n::t(lang, "new_game")).size(15))
+        let mut btns = row![button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
             .padding([8, 20])
             .on_press(Message::NewGame),]
         .spacing(12);
         if let GameMode::Ladder(ref level) = self.game.mode {
             if *level != LadderLevel::Level5 {
                 btns = row![
-                    button(text(I18n::t(lang, "next_level")).size(15))
+                    button(text(I18n::t(lang, I18nKey::NextLevel)).size(15))
                         .padding([8, 20])
                         .on_press(Message::NextLevel),
-                    button(text(I18n::t(lang, "new_game")).size(15))
+                    button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
                         .padding([8, 20])
                         .on_press(Message::NewGame),
                 ]
@@ -789,11 +945,11 @@ impl PuzzleApp {
         let need_anim = self.game.place_anim.is_some() || self.game.win_anim.is_some();
         let need_timer = self.game.phase == GamePhase::Playing;
         if need_anim {
-            // 60fps 动画帧
-            iced::time::every(Duration::from_millis(16)).map(|_| Message::AnimTick)
+            // 60fps 动画帧 — 同时更新 timer
+            iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick)
         } else if need_timer {
             // 1s 计时器
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::TimerTick)
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick)
         } else {
             Subscription::none()
         }
@@ -905,7 +1061,7 @@ impl canvas::Program<Message> for &PuzzleApp {
 
         // === 提示高亮 ===
         if let Some(ref hint) = self.game.hint_highlight {
-            draw::draw_hint_highlight(&mut frame, hint);
+            draw::draw_hint_highlight(&mut frame, hint, self.game.hint_level);
         }
 
         // === 拖拽预览 ===

@@ -70,10 +70,15 @@ fn main() -> Result<(), iced::Error> {
         if !cjk_available {
             game.language = Language::English;
         }
+        // 首次启动显示教程
+        if PuzzleApp::should_show_tutorial() {
+            game.phase = game::GamePhase::Tutorial(game::TutorialStep::Welcome);
+        }
         (
             PuzzleApp {
                 game,
                 pattern_select: false,
+                show_settings: false,
             },
             iced::Task::none(),
         )

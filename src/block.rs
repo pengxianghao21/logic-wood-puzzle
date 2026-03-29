@@ -135,8 +135,8 @@ impl Block {
         if cells.is_empty() {
             return;
         }
-        let min_r = cells.iter().map(|c| c.0).min().unwrap();
-        let min_c = cells.iter().map(|c| c.1).min().unwrap();
+        let min_r = cells.iter().map(|c| c.0).min().expect("block must have cells");
+        let min_c = cells.iter().map(|c| c.1).min().expect("block must have cells");
         for cell in cells.iter_mut() {
             cell.0 -= min_r;
             cell.1 -= min_c;

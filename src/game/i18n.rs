@@ -1,0 +1,191 @@
+// 多语言支持 — 类型安全的 i18n key
+
+use super::{LadderLevel, Language};
+
+/// 多语言 key（编译期类型安全，避免字符串拼写错误）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum I18nKey {
+    Title,
+    SelectMode,
+    FullBoard,
+    Ladder,
+    FreePlay,
+    Reset,
+    NewGame,
+    Hint,
+    Solution,
+    Undo,
+    Redo,
+    NextLevel,
+    Congrats,
+    Tray,
+    NoSolution,
+    BoardFull,
+    Controls,
+    FullChallenge,
+    Free,
+    BestTime,
+    LangToggle,
+    Continue,
+    SoundOn,
+    SoundOff,
+    PlacedCount,
+    Remaining,
+    Attempts,
+    HintsUsed,
+    HelpTitle,
+    HelpContent,
+    Creative,
+    SelectPattern,
+    CreativeComplete,
+    Back,
+    BreakReminder,
+    BreakContinue,
+    TutorialWelcome,
+    TutorialRotate,
+    TutorialRemove,
+    TutorialHint,
+    TutorialReady,
+    TutorialNext,
+    TutorialSkip,
+}
+
+/// 多语言字符串表
+pub struct I18n;
+
+impl I18n {
+    pub fn t(lang: &Language, key: I18nKey) -> &'static str {
+        use I18nKey::*;
+        use Language::*;
+        match (lang, key) {
+            (Chinese, Title) => "益智木质拼图",
+            (English, Title) => "Logic Wood Puzzle",
+            (Chinese, SelectMode) => "选择游戏模式",
+            (English, SelectMode) => "Select Game Mode",
+            (Chinese, FullBoard) => "全盘挑战 (6x11)",
+            (English, FullBoard) => "Full Board (6x11)",
+            (Chinese, Ladder) => "阶梯闯关",
+            (English, Ladder) => "Ladder Challenge",
+            (Chinese, FreePlay) => "自由拼图",
+            (English, FreePlay) => "Free Play",
+            (Chinese, Reset) => "重置",
+            (English, Reset) => "Reset",
+            (Chinese, NewGame) => "新游戏",
+            (English, NewGame) => "New Game",
+            (Chinese, Hint) => "提示",
+            (English, Hint) => "Hint",
+            (Chinese, Solution) => "解法",
+            (English, Solution) => "Solve",
+            (Chinese, Undo) => "撤销",
+            (English, Undo) => "Undo",
+            (Chinese, Redo) => "重做",
+            (English, Redo) => "Redo",
+            (Chinese, NextLevel) => "下一关",
+            (English, NextLevel) => "Next Level",
+            (Chinese, Congrats) => "恭喜你完成拼图!",
+            (English, Congrats) => "Congratulations! Puzzle Complete!",
+            (Chinese, Tray) => "积木托盘",
+            (English, Tray) => "Block Tray",
+            (Chinese, NoSolution) => "当前布局无法完成，请尝试调整已放置的积木",
+            (English, NoSolution) => "No solution found. Try rearranging placed blocks.",
+            (Chinese, BoardFull) => "底盘已满",
+            (English, BoardFull) => "Board is full",
+            #[cfg(target_os = "macos")]
+            (Chinese, Controls) => "R: 旋转  F: 翻转  右键: 移除积木  Cmd+Z: 撤销",
+            #[cfg(not(target_os = "macos"))]
+            (Chinese, Controls) => "R: 旋转  F: 翻转  右键: 移除积木  Ctrl+Z: 撤销",
+            #[cfg(target_os = "macos")]
+            (English, Controls) => "R: Rotate  F: Flip  Right-click: Remove  Cmd+Z: Undo",
+            #[cfg(not(target_os = "macos"))]
+            (English, Controls) => "R: Rotate  F: Flip  Right-click: Remove  Ctrl+Z: Undo",
+            (Chinese, FullChallenge) => "全盘挑战",
+            (English, FullChallenge) => "Full Board",
+            (Chinese, Free) => "自由拼图",
+            (English, Free) => "Free Play",
+            (Chinese, BestTime) => "最佳",
+            (English, BestTime) => "Best",
+            (Chinese, LangToggle) => "EN",
+            (English, LangToggle) => "中文",
+            (Chinese, Continue) => "继续游戏",
+            (English, Continue) => "Continue",
+            (Chinese, SoundOn) => "音效: 开",
+            (English, SoundOn) => "Sound: ON",
+            (Chinese, SoundOff) => "音效: 关",
+            (English, SoundOff) => "Sound: OFF",
+            (Chinese, PlacedCount) => "已放置",
+            (English, PlacedCount) => "Placed",
+            (Chinese, Remaining) => "剩余",
+            (English, Remaining) => "Left",
+            (Chinese, Attempts) => "尝试",
+            (English, Attempts) => "Tries",
+            (Chinese, HintsUsed) => "提示",
+            (English, HintsUsed) => "Hints",
+            (Chinese, HelpTitle) => "快捷键说明",
+            (English, HelpTitle) => "Keyboard Shortcuts",
+            #[cfg(target_os = "macos")]
+            (Chinese, HelpContent) => {
+                "R: 旋转积木  F: 翻转积木\n右键: 移除积木到托盘\nCmd+Z: 撤销  Cmd+Shift+Z: 重做\nH: 显示/隐藏此帮助"
+            }
+            #[cfg(not(target_os = "macos"))]
+            (Chinese, HelpContent) => {
+                "R: 旋转积木  F: 翻转积木\n右键: 移除积木到托盘\nCtrl+Z: 撤销  Ctrl+Shift+Z: 重做\nH: 显示/隐藏此帮助"
+            }
+            #[cfg(target_os = "macos")]
+            (English, HelpContent) => {
+                "R: Rotate  F: Flip\nRight-click: Remove block\nCmd+Z: Undo  Cmd+Shift+Z: Redo\nH: Toggle this help"
+            }
+            #[cfg(not(target_os = "macos"))]
+            (English, HelpContent) => {
+                "R: Rotate  F: Flip\nRight-click: Remove block\nCtrl+Z: Undo  Ctrl+Shift+Z: Redo\nH: Toggle this help"
+            }
+            (Chinese, Creative) => "创意拼图",
+            (English, Creative) => "Creative Mode",
+            (Chinese, SelectPattern) => "选择图案",
+            (English, SelectPattern) => "Select Pattern",
+            (Chinese, CreativeComplete) => "图案完成!",
+            (English, CreativeComplete) => "Pattern Complete!",
+            (Chinese, Back) => "返回",
+            (English, Back) => "Back",
+            (Chinese, BreakReminder) => "你已经玩了30分钟啦，休息一下眼睛吧~",
+            (English, BreakReminder) => "You've been playing for 30 minutes. Time for a break!",
+            (Chinese, BreakContinue) => "继续游戏",
+            (English, BreakContinue) => "Continue Playing",
+            (Chinese, TutorialWelcome) => "欢迎! 将积木从右侧托盘拖拽到底盘上",
+            (English, TutorialWelcome) => "Welcome! Drag blocks from the tray to the board",
+            (Chinese, TutorialRotate) => "拖拽时按 R 旋转积木，按 F 翻转积木",
+            (English, TutorialRotate) => "Press R to rotate and F to flip while dragging",
+            (Chinese, TutorialRemove) => "右键点击底盘上的积木可以将其移除",
+            (English, TutorialRemove) => "Right-click a placed block to remove it",
+            #[cfg(target_os = "macos")]
+            (Chinese, TutorialHint) => "卡住了? 点击提示按钮获取帮助 (Cmd+Z 撤销)",
+            #[cfg(not(target_os = "macos"))]
+            (Chinese, TutorialHint) => "卡住了? 点击提示按钮获取帮助 (Ctrl+Z 撤销)",
+            #[cfg(target_os = "macos")]
+            (English, TutorialHint) => "Stuck? Click Hint for help (Cmd+Z to undo)",
+            #[cfg(not(target_os = "macos"))]
+            (English, TutorialHint) => "Stuck? Click Hint for help (Ctrl+Z to undo)",
+            (Chinese, TutorialReady) => "准备好了! 选择一个模式开始游戏吧",
+            (English, TutorialReady) => "You're ready! Choose a mode to start playing",
+            (Chinese, TutorialNext) => "下一步",
+            (English, TutorialNext) => "Next",
+            (Chinese, TutorialSkip) => "跳过教程",
+            (English, TutorialSkip) => "Skip Tutorial",
+        }
+    }
+
+    pub fn level_name(lang: &Language, level: &LadderLevel) -> &'static str {
+        match (lang, level) {
+            (Language::Chinese, LadderLevel::Level1) => "第1关 (6x4)",
+            (Language::English, LadderLevel::Level1) => "Lv1 (6x4)",
+            (Language::Chinese, LadderLevel::Level2) => "第2关 (6x6)",
+            (Language::English, LadderLevel::Level2) => "Lv2 (6x6)",
+            (Language::Chinese, LadderLevel::Level3) => "第3关 (6x9)",
+            (Language::English, LadderLevel::Level3) => "Lv3 (6x9)",
+            (Language::Chinese, LadderLevel::Level4) => "第4关 (6x10)",
+            (Language::English, LadderLevel::Level4) => "Lv4 (6x10)",
+            (Language::Chinese, LadderLevel::Level5) => "第5关 (6x11)",
+            (Language::English, LadderLevel::Level5) => "Lv5 (6x11)",
+        }
+    }
+}

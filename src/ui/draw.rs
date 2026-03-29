@@ -5,7 +5,7 @@ use iced::{Color, Point, Size};
 
 use crate::block::Block;
 use crate::board::Board;
-use crate::game::{GameState, HintHighlight, I18n};
+use crate::game::{GameState, HintHighlight, I18n, I18nKey};
 
 use super::{
     cjk_font, compute_tray_layout, CanvasState, BG_BOTTOM, BG_TOP, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_EMPTY_COLOR,
@@ -190,21 +190,71 @@ pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &CanvasState, board:
     }
 }
 
-/// 绘制提示高亮
-pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
+/// 绘制分层提示高亮
+/// hint_level: 1=区域高亮, 2=区域+积木颜色, 3=确切位置
+pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight, hint_level: u8) {
+    if hint_level == 0 {
+        return;
+    }
+
     let base_color = Block::color(hint.block.block_type);
-    let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
-    let hint_border = canvas::Stroke::default()
-        .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
-        .with_width(2.0);
-    for &(dr, dc) in &hint.block.cells {
-        let r = hint.origin.row as i8 + dr;
-        let c = hint.origin.col as i8 + dc;
-        if r >= 0 && c >= 0 {
-            let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
-            let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-            frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_color);
-            frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_border);
+
+    if hint_level == 1 {
+        // Level 1: 只高亮推荐放置区域（2格扩展的模糊区域）
+        let area_color = Color::from_rgba(0.4, 0.8, 0.5, 0.15);
+        let area_border = canvas::Stroke::default()
+            .with_color(Color::from_rgba(0.3, 0.7, 0.4, 0.4))
+            .with_width(1.5);
+        // 包围盒 ± 1 格
+        let min_r = hint.block.cells.iter().map(|c| c.0).min().unwrap_or(0);
+        let max_r = hint.block.cells.iter().map(|c| c.0).max().unwrap_or(0);
+        let min_c = hint.block.cells.iter().map(|c| c.1).min().unwrap_or(0);
+        let max_c = hint.block.cells.iter().map(|c| c.1).max().unwrap_or(0);
+        let r0 = ((hint.origin.row as i8 + min_r - 1).max(0)) as f32;
+        let c0 = ((hint.origin.col as i8 + min_c - 1).max(0)) as f32;
+        let r1 = (hint.origin.row as i8 + max_r + 2) as f32;
+        let c1 = (hint.origin.col as i8 + max_c + 2) as f32;
+        let x = BOARD_OFFSET_X + c0 * CELL_SIZE;
+        let y = BOARD_OFFSET_Y + r0 * CELL_SIZE;
+        let w = (c1 - c0) * CELL_SIZE;
+        let h = (r1 - r0) * CELL_SIZE;
+        frame.fill_rectangle(Point::new(x, y), Size::new(w, h), area_color);
+        frame.stroke_rectangle(Point::new(x, y), Size::new(w, h), area_border);
+    } else if hint_level == 2 {
+        // Level 2: 区域 + 积木颜色提示（半透明积木色块，不显示确切位置）
+        let color_hint = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.25);
+        let area_border = canvas::Stroke::default()
+            .with_color(Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.5))
+            .with_width(2.0);
+        let min_r = hint.block.cells.iter().map(|c| c.0).min().unwrap_or(0);
+        let max_r = hint.block.cells.iter().map(|c| c.0).max().unwrap_or(0);
+        let min_c = hint.block.cells.iter().map(|c| c.1).min().unwrap_or(0);
+        let max_c = hint.block.cells.iter().map(|c| c.1).max().unwrap_or(0);
+        let r0 = (hint.origin.row as i8 + min_r) as f32;
+        let c0 = (hint.origin.col as i8 + min_c) as f32;
+        let r1 = (hint.origin.row as i8 + max_r + 1) as f32;
+        let c1 = (hint.origin.col as i8 + max_c + 1) as f32;
+        let x = BOARD_OFFSET_X + c0 * CELL_SIZE;
+        let y = BOARD_OFFSET_Y + r0 * CELL_SIZE;
+        let w = (c1 - c0) * CELL_SIZE;
+        let h = (r1 - r0) * CELL_SIZE;
+        frame.fill_rectangle(Point::new(x, y), Size::new(w, h), color_hint);
+        frame.stroke_rectangle(Point::new(x, y), Size::new(w, h), area_border);
+    } else {
+        // Level 3: 确切位置（原始行为）
+        let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
+        let hint_border = canvas::Stroke::default()
+            .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
+            .with_width(2.0);
+        for &(dr, dc) in &hint.block.cells {
+            let r = hint.origin.row as i8 + dr;
+            let c = hint.origin.col as i8 + dc;
+            if r >= 0 && c >= 0 {
+                let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+                let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+                frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_color);
+                frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_border);
+            }
         }
     }
 }
@@ -264,7 +314,7 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, game: &GameState) {
 /// 绘制托盘（多列布局）
 pub fn draw_tray(frame: &mut canvas::Frame, game: &GameState, tray_start_x: f32) {
     frame.fill_text(canvas::Text {
-        content: I18n::t(&game.language, "tray").to_string(),
+        content: I18n::t(&game.language, I18nKey::Tray).to_string(),
         position: Point::new(tray_start_x, BOARD_OFFSET_Y - 2.0),
         color: Color::from_rgb(0.4, 0.42, 0.48),
         size: iced::Pixels(13.0),
@@ -294,7 +344,7 @@ pub fn draw_creative_pattern(frame: &mut canvas::Frame, game: &GameState) {
             .with_color(Color::from_rgba(0.3, 0.6, 0.85, 0.5))
             .with_width(1.5);
         for &(r, c) in &targets {
-            if r < 6 && c < 11 {
+            if r < game.board.rows && c < game.board.active_cols {
                 let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
                 let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
                 // 只高亮空格子（未被积木占据的目标格）
