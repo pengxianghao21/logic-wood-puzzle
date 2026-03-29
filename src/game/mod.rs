@@ -45,11 +45,11 @@ pub enum GamePhase {
 /// 教程步骤
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TutorialStep {
-    Welcome,     // 步骤1：欢迎 + 拖拽说明
-    Rotate,      // 步骤2：旋转说明
-    Remove,      // 步骤3：右键移除说明
-    Hint,        // 步骤4：提示功能说明
-    Ready,       // 步骤5：开始游戏
+    Welcome, // 步骤1：欢迎 + 拖拽说明
+    Rotate,  // 步骤2：旋转说明
+    Remove,  // 步骤3：右键移除说明
+    Hint,    // 步骤4：提示功能说明
+    Ready,   // 步骤5：开始游戏
 }
 
 /// 语言

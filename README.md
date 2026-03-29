@@ -12,18 +12,22 @@ A desktop puzzle game built with Rust + [iced](https://github.com/iced-rs/iced) 
 
 - Three game modes: Full Challenge (6x11), Progressive Levels (5 stages: 6x4 → 6x6 → 6x9 → 6x10 → 6x11), Free Play
 - Creative Puzzle mode: 5 preset patterns (Robot, Flower, Rocket, Heart, House)
+- First-launch tutorial: 5-step guided introduction for new players
 - Drag and drop blocks with automatic grid snapping
 - Rotate (R key) and flip (F key) blocks while dragging or hovering
 - Right-click to remove placed blocks
 - Undo/Redo (Ctrl+Z / Ctrl+Shift+Z)
-- Built-in solver: hints for next move or full solution animation (bitmap-optimized, solves large boards instantly)
+- Layered hint system: area highlight → block type → exact position (progressive reveal)
+- Built-in solver: full solution animation (bitmap-optimized, solves large boards instantly)
 - Timer and best score tracking per mode (persisted locally)
 - Sound effects: placement success, failure, victory (toggleable)
 - Block counter: placed/remaining count and area
 - Difficulty stats: attempt count, hint usage
+- Simplified toolbar with icons (Undo/Redo/Hint/Settings), collapsible settings panel
 - Keyboard shortcuts help panel (H key)
 - Game state persistence: auto-save on exit, resume from main menu
 - Chinese/English language toggle (auto-fallback to English without CJK fonts)
+- 30-minute break reminder for eye health
 - Placement bounce animation, victory particle effects
 - Liquid Glass UI style (translucent frosted glass panels, gradient backgrounds, 3D blocks)
 
@@ -104,15 +108,21 @@ cargo test
 
 ```
 src/
-├── main.rs        # App entry, font loading
+├── main.rs        # App entry, font loading, tutorial check
 ├── block.rs       # Block shapes, rotation/flip transforms
 ├── board.rs       # Board grid management, placement validation, win detection
-├── game.rs        # Game mode management, state machine, i18n, persistence
+├── game/
+│   ├── mod.rs         # Game state struct, enums (GameMode, GamePhase, TutorialStep)
+│   ├── state.rs       # Core methods (start_game, undo/redo, timer, hints)
+│   ├── i18n.rs        # Type-safe i18n with I18nKey enum (Chinese/English)
+│   ├── persistence.rs # Save/load game state and best times (JSON)
+│   ├── creative.rs    # Creative mode patterns (Robot, Flower, etc.)
+│   └── animation.rs   # Animation/drag state types (particles, undo actions)
 ├── solver.rs      # Backtracking solver (bitmap-optimized)
 ├── sound.rs       # Sound effects (rodio synthesized)
 └── ui/
-    ├── mod.rs     # iced app framework, view layout
-    ├── draw.rs    # Canvas rendering (Liquid Glass style)
+    ├── mod.rs     # iced app framework, view layout, toolbar
+    ├── draw.rs    # Canvas rendering (Liquid Glass style, layered hints)
     └── event.rs   # Canvas event handling (mouse, keyboard)
 docs/
 ├── product-spec.md    # Product specification

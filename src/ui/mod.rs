@@ -469,9 +469,9 @@ impl PuzzleApp {
                         }
                         None => {
                             self.game.hint_highlight = None;
-                self.game.hint_level = 0;
                             self.game.hint_level = 0;
-                            self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
+                            self.game.status_message =
+                                Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
                         }
                     }
                 }
@@ -485,7 +485,8 @@ impl PuzzleApp {
                 match Solver::solve(&self.game.board, &remaining) {
                     Some(steps) => {
                         if steps.is_empty() {
-                            self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
+                            self.game.status_message =
+                                Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
                         } else {
                             self.game.solution_anim = Some(SolutionAnimation { steps, current_step: 0 });
                             return Task::done(Message::SolutionAnimTick);
@@ -582,9 +583,7 @@ impl PuzzleApp {
             text(I18n::t(lang, I18nKey::Title))
                 .size(32)
                 .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(progress)
-                .size(14)
-                .color(Color::from_rgb(0.5, 0.52, 0.56)),
+            text(progress).size(14).color(Color::from_rgb(0.5, 0.52, 0.56)),
             text(I18n::t(lang, step_key))
                 .size(18)
                 .color(Color::from_rgb(0.3, 0.32, 0.38)),
@@ -773,11 +772,9 @@ impl PuzzleApp {
         } else {
             I18n::t(lang, I18nKey::SoundOff)
         };
-        let info_row = row![
-            text(stats_str).size(12).color(Color::from_rgb(0.45, 0.47, 0.52)),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
+        let info_row = row![text(stats_str).size(12).color(Color::from_rgb(0.45, 0.47, 0.52)),]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
 
         // 设置面板（展开/收起）
         let settings_row: Element<Message> = if self.show_settings {
@@ -785,12 +782,24 @@ impl PuzzleApp {
             let new_game_label = format!("\u{1F195} {}", I18n::t(lang, I18nKey::NewGame));
             let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
             row![
-                button(text(reset_label).size(12)).padding([4, 10]).on_press(Message::Reset),
-                button(text(new_game_label).size(12)).padding([4, 10]).on_press(Message::NewGame),
-                button(text(solve_label).size(12)).padding([4, 10]).on_press(Message::RequestSolution),
-                button(text(sound_label).size(12)).padding([4, 10]).on_press(Message::ToggleSound),
-                button(text(I18n::t(lang, I18nKey::LangToggle)).size(12)).padding([4, 10]).on_press(Message::ToggleLanguage),
-                button(text("?").size(12)).padding([4, 10]).on_press(Message::ToggleHelp),
+                button(text(reset_label).size(12))
+                    .padding([4, 10])
+                    .on_press(Message::Reset),
+                button(text(new_game_label).size(12))
+                    .padding([4, 10])
+                    .on_press(Message::NewGame),
+                button(text(solve_label).size(12))
+                    .padding([4, 10])
+                    .on_press(Message::RequestSolution),
+                button(text(sound_label).size(12))
+                    .padding([4, 10])
+                    .on_press(Message::ToggleSound),
+                button(text(I18n::t(lang, I18nKey::LangToggle)).size(12))
+                    .padding([4, 10])
+                    .on_press(Message::ToggleLanguage),
+                button(text("?").size(12))
+                    .padding([4, 10])
+                    .on_press(Message::ToggleHelp),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center)
@@ -897,7 +906,10 @@ impl PuzzleApp {
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center);
 
-            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), reminder_panel,];
+            let stack = iced::widget::stack![
+                container(content).width(Length::Fill).height(Length::Fill),
+                reminder_panel,
+            ];
             stack.into()
         } else {
             container(content).width(Length::Fill).height(Length::Fill).into()

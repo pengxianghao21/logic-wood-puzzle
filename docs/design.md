@@ -13,6 +13,7 @@
 - 架构模式：Elm Architecture（Model-View-Update），与 iced 框架天然契合
 - 测试：proptest（属性测试）
 - 中文字体：运行时加载系统 CJK 字体（macOS: PingFang SC, Windows: Microsoft YaHei, Linux: Noto Sans CJK SC）
+- 多语言：类型安全的 I18nKey enum（编译期检查，替代字符串 key）
 
 ## 架构
 
@@ -44,14 +45,19 @@
 
 | 模块 | 职责 | 文件 |
 | --- | --- | --- |
-| `main.rs` | 应用入口，iced Application 启动，CJK 字体加载 | `src/main.rs` |
+| `main.rs` | 应用入口，iced Application 启动，CJK 字体加载，教程检查 | `src/main.rs` |
 | `block` | 积木形状定义、旋转翻转变换、颜色映射 | `src/block.rs` |
 | `board` | 底盘网格管理、放置验证、胜利检测 | `src/board.rs` |
 | `solver` | 回溯求解算法（u128 位图优化、预计算放置方案、最受约束优先） | `src/solver.rs` |
-| `game` | 游戏模式管理、状态机、撤销/重做、计时器、持久化、i18n | `src/game.rs` |
+| `game` | 游戏状态结构体、枚举定义（GameMode, GamePhase, TutorialStep） | `src/game/mod.rs` |
+| `game::state` | 核心方法（开始游戏、撤销/重做、计时器、提示、粒子动画） | `src/game/state.rs` |
+| `game::i18n` | 类型安全的多语言支持（I18nKey enum，中英文） | `src/game/i18n.rs` |
+| `game::persistence` | 存档/读档、最佳成绩持久化（JSON） | `src/game/persistence.rs` |
+| `game::creative` | 创意模式图案定义（机器人、小花、火箭、爱心、小屋） | `src/game/creative.rs` |
+| `game::animation` | 动画/拖拽状态类型（粒子、撤销动作、提示高亮） | `src/game/animation.rs` |
 | `sound` | 音效反馈（rodio 程序合成正弦波：放置、错误、胜利） | `src/sound.rs` |
 | `ui` | iced View 层入口，视图布局、Canvas Program、消息定义 | `src/ui/mod.rs` |
-| `ui::draw` | Canvas 绘制（Liquid Glass 风格背景、底盘、积木、托盘、拖拽预览） | `src/ui/draw.rs` |
+| `ui::draw` | Canvas 绘制（Liquid Glass 风格背景、底盘、积木、分层提示、托盘） | `src/ui/draw.rs` |
 | `ui::event` | Canvas 事件处理（鼠标拖拽、键盘快捷键、碰撞检测） | `src/ui/event.rs` |
 
 ## 组件与接口
@@ -139,9 +145,10 @@ impl Solver {
 ### Game 模块
 
 ```rust
-enum GameMode { FullBoard, Ladder(LadderLevel), FreePlay }
-enum LadderLevel { Level1, Level2, Level3, Level4, Level5 }  // 6×4, 6×6, 6×9, 6×10, 6×11
-enum GamePhase { ModeSelection, Playing, Won }
+enum GameMode { FullBoard, Ladder(LadderLevel), FreePlay }  // derives Copy
+enum LadderLevel { Level1, Level2, Level3, Level4, Level5 }  // derives Copy
+enum GamePhase { ModeSelection, Tutorial(TutorialStep), Playing, Won }
+enum TutorialStep { Welcome, Rotate, Remove, Hint, Ready }
 enum Language { Chinese, English }
 
 struct DragState {
@@ -169,6 +176,7 @@ struct GameState {
     dragging: Option<DragState>,
     selected_block: Option<usize>,
     hint_highlight: Option<HintHighlight>,
+    hint_level: u8,                      // 分层提示级别 (0=无, 1=区域, 2=类型, 3=位置)
     solution_anim: Option<SolutionAnimation>,
     status_message: Option<String>,
     undo_stack: Vec<UndoAction>,
@@ -182,6 +190,11 @@ struct GameState {
     hint_count: u32,
     attempt_count: u32,
     show_help: bool,
+    creative_pattern: Option<CreativePattern>,
+    place_anim: Option<PlaceAnimation>,
+    win_anim: Option<WinAnimation>,
+    break_reminder_at: Option<f64>,      // 上次休息提醒时的已用秒数
+    show_break_reminder: bool,           // 是否显示休息提醒弹窗
 }
 ```
 
@@ -211,9 +224,15 @@ enum Message {
     Reset, NewGame, RequestHint, RequestSolution,
     NextLevel, PickUpBlock(usize),
     InvalidFlashTick, SolutionAnimTick,
+    Tick,                                // 统一的计时/动画 tick（替代 AnimTick + TimerTick）
     Undo, Redo,
     ToggleLanguage, ToggleSound, ToggleHelp,
-    SaveGame, LoadGame, TimerTick,
+    SaveGame, LoadGame,
+    SelectCreativePattern(CreativePattern),
+    ShowPatternSelect, BackFromPatternSelect,
+    ToggleSettings,                      // 展开/收起设置面板
+    DismissBreakReminder,                // 关闭休息提醒
+    TutorialNext, TutorialSkip,          // 教程导航
 }
 ```
 

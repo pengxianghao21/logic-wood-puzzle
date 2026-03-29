@@ -210,3 +210,47 @@
 2. THE system SHALL track and display attempt count and hint usage count per game session
 3. WHEN the player presses H, THE system SHALL toggle a keyboard shortcuts help panel
 4. THE help panel SHALL list all available keyboard shortcuts and mouse operations
+
+### 需求 18：分层提示系统
+
+**用户故事：** 作为玩家，我希望提示功能是渐进式的，不会一次性显示完整答案，保留思考乐趣。
+
+#### 验收标准 18
+
+1. WHEN the player clicks the Hint button for the first time, THE system SHALL highlight a recommended area on the board (Level 1: area hint)
+2. WHEN the player clicks the Hint button a second time (with existing hint), THE system SHALL show the block type/color in the recommended area (Level 2: type hint)
+3. WHEN the player clicks the Hint button a third time, THE system SHALL show the exact placement position (Level 3: position hint, original behavior)
+4. WHEN the player starts dragging or places a block, THE hint level SHALL reset to 0
+
+### 需求 19：新手教程
+
+**用户故事：** 作为新手玩家（尤其是儿童），我希望首次启动时有引导教程，帮助我学会基本操作。
+
+#### 验收标准 19
+
+1. WHEN the application launches for the first time, THE system SHALL display a 5-step tutorial (Welcome → Rotate → Remove → Hint → Ready)
+2. EACH tutorial step SHALL display a clear instruction text in the current language
+3. THE player SHALL be able to skip the tutorial at any step
+4. WHEN the tutorial is completed or skipped, THE system SHALL persist a flag (tutorial_done) to prevent re-showing
+5. THE system SHALL proceed to the mode selection screen after tutorial completion
+
+### 需求 20：游戏时长提醒
+
+**用户故事：** 作为家长，我希望游戏能提醒孩子适时休息，保护视力。
+
+#### 验收标准 20
+
+1. WHEN the player has been playing for 30 minutes continuously, THE system SHALL display a break reminder overlay
+2. THE break reminder SHALL display a friendly message encouraging the player to rest
+3. THE player SHALL be able to dismiss the reminder and continue playing
+4. AFTER dismissal, THE system SHALL reset the timer and remind again after another 30 minutes
+
+### 需求 21：简化工具栏
+
+**用户故事：** 作为玩家，我希望游戏界面简洁，核心操作容易找到。
+
+#### 验收标准 21
+
+1. THE main toolbar SHALL contain only 4 buttons: Undo, Redo, Hint, Settings
+2. EACH button SHALL display a Unicode icon alongside its text label
+3. WHEN the player clicks the Settings button, THE system SHALL toggle a collapsible panel containing secondary functions (Reset, New Game, Solve, Sound, Language, Help)
