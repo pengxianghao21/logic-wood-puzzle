@@ -79,6 +79,7 @@ fn main() -> Result<(), iced::Error> {
                 game,
                 pattern_select: false,
                 show_settings: false,
+                solver_task: None,
             },
             iced::Task::none(),
         )

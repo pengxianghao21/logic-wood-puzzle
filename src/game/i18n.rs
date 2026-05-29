@@ -49,6 +49,9 @@ pub enum I18nKey {
     TutorialReady,
     TutorialNext,
     TutorialSkip,
+    Solving,
+    Cancel,
+    SolveCancelled,
 }
 
 /// 多语言字符串表
@@ -171,6 +174,12 @@ impl I18n {
             (English, TutorialNext) => "Next",
             (Chinese, TutorialSkip) => "跳过教程",
             (English, TutorialSkip) => "Skip Tutorial",
+            (Chinese, Solving) => "求解中",
+            (English, Solving) => "Solving",
+            (Chinese, Cancel) => "取消",
+            (English, Cancel) => "Cancel",
+            (Chinese, SolveCancelled) => "已取消",
+            (English, SolveCancelled) => "Cancelled",
         }
     }
 

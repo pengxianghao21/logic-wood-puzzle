@@ -4,6 +4,10 @@
 mod draw;
 mod event;
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
@@ -13,7 +17,7 @@ use crate::game::{
     CreativePattern, DragState, GameMode, GamePhase, GameState, HintHighlight, I18n, I18nKey, LadderLevel,
     PlaceAnimation, SolutionAnimation, UndoAction,
 };
-use crate::solver::Solver;
+use crate::solver::{CancelFlag, SolveOutcome, Solver};
 use crate::sound::{self, SoundEffect};
 
 /// 单元格像素大小
@@ -115,6 +119,23 @@ pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
     }
 }
 
+/// 后台求解任务的种类
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolverKind {
+    Hint,
+    Solve,
+}
+
+/// 后台求解任务的可观察状态（活动期间挂在 PuzzleApp 上）
+#[derive(Debug)]
+pub struct SolverTaskState {
+    pub kind: SolverKind,
+    pub cancel: CancelFlag,
+    pub started_at: Instant,
+    /// 内部用于驱动 spinner 动画
+    pub tick_count: u32,
+}
+
 /// iced 消息类型
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -150,6 +171,32 @@ pub enum Message {
     DismissBreakReminder,
     TutorialNext,
     TutorialSkip,
+    /// 后台求解 spinner 动画 tick
+    SolverTick,
+    /// 用户点击「取消」终止当前后台求解
+    CancelSolver,
+    /// 后台 solve 完成（包含取消和无解的所有结局）
+    SolveDone(SolveResult),
+    /// 后台 hint 完成
+    HintDone(SolveResult),
+}
+
+/// 后台求解的扁平结果（Cloneable, 跨 message 传递）
+#[derive(Clone, Debug)]
+pub enum SolveResult {
+    Found(Vec<(usize, BoardPos, Block)>),
+    NoSolution,
+    Cancelled,
+}
+
+impl From<SolveOutcome> for SolveResult {
+    fn from(value: SolveOutcome) -> Self {
+        match value {
+            SolveOutcome::Found(steps) => SolveResult::Found(steps),
+            SolveOutcome::NoSolution => SolveResult::NoSolution,
+            SolveOutcome::Cancelled => SolveResult::Cancelled,
+        }
+    }
 }
 
 /// Canvas 交互状态
@@ -166,6 +213,7 @@ pub struct PuzzleApp {
     pub game: GameState,
     pub pattern_select: bool,
     pub show_settings: bool,
+    pub solver_task: Option<SolverTaskState>,
 }
 
 impl PuzzleApp {
@@ -175,6 +223,7 @@ impl PuzzleApp {
                 game: GameState::new(),
                 pattern_select: false,
                 show_settings: false,
+                solver_task: None,
             },
             Task::none(),
         )
@@ -187,12 +236,15 @@ impl PuzzleApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectMode(mode) => {
+                self.cancel_active_solver();
                 self.game.start_game(mode);
             }
             Message::Reset => {
+                self.cancel_active_solver();
                 self.game.reset();
             }
             Message::NewGame => {
+                self.cancel_active_solver();
                 self.game.save_game();
                 self.game.new_game();
             }
@@ -448,42 +500,79 @@ impl PuzzleApp {
             }
             Message::InvalidFlashTick => {}
             Message::RequestHint => {
-                // 分层提示：连续点击逐级提升 1→2→3
+                // 后台已经在跑求解任务时不允许并发再起一个
+                if self.solver_task.is_some() {
+                    return Task::none();
+                }
+                // 分层提示：连续点击逐级提升 1→2→3（无需重新求解）
                 if self.game.hint_highlight.is_some() && self.game.hint_level < 3 {
-                    // 已有提示，升级到下一层
                     self.game.hint_level += 1;
-                } else {
-                    // 新提示请求
-                    self.game.solution_anim = None;
-                    self.game.status_message = None;
-                    self.game.hint_count += 1;
-                    let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
-                    match Solver::hint(&self.game.board, &remaining) {
-                        Some((block_id, pos, block)) => {
+                    return Task::none();
+                }
+                self.game.solution_anim = None;
+                self.game.status_message = None;
+                return self.spawn_solver_task(SolverKind::Hint);
+            }
+            Message::RequestSolution => {
+                if self.solver_task.is_some() {
+                    return Task::none();
+                }
+                self.game.hint_highlight = None;
+                self.game.hint_level = 0;
+                self.game.solution_anim = None;
+                self.game.status_message = None;
+                return self.spawn_solver_task(SolverKind::Solve);
+            }
+            Message::CancelSolver => {
+                if let Some(task) = &self.solver_task {
+                    task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Message::SolverTick => {
+                if let Some(task) = &mut self.solver_task {
+                    task.tick_count = task.tick_count.wrapping_add(1);
+                }
+            }
+            Message::HintDone(result) => {
+                if self.solver_task.is_none() {
+                    return Task::none();
+                }
+                self.solver_task = None;
+                match result {
+                    SolveResult::Found(mut steps) => {
+                        if let Some((block_id, pos, block)) = steps.pop() {
                             self.game.hint_highlight = Some(HintHighlight {
                                 block_id,
                                 block,
                                 origin: pos,
                             });
-                            self.game.hint_level = 1; // 从 Level 1 开始
-                        }
-                        None => {
-                            self.game.hint_highlight = None;
-                            self.game.hint_level = 0;
+                            self.game.hint_level = 1;
+                            self.game.hint_count += 1;
+                        } else {
                             self.game.status_message =
-                                Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
+                                Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
                         }
+                    }
+                    SolveResult::NoSolution => {
+                        self.game.hint_highlight = None;
+                        self.game.hint_level = 0;
+                        self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
+                    }
+                    SolveResult::Cancelled => {
+                        self.game.hint_highlight = None;
+                        self.game.hint_level = 0;
+                        self.game.status_message =
+                            Some(I18n::t(&self.game.language, I18nKey::SolveCancelled).to_string());
                     }
                 }
             }
-            Message::RequestSolution => {
-                self.game.hint_highlight = None;
-                self.game.hint_level = 0;
-                self.game.solution_anim = None;
-                self.game.status_message = None;
-                let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
-                match Solver::solve(&self.game.board, &remaining) {
-                    Some(steps) => {
+            Message::SolveDone(result) => {
+                if self.solver_task.is_none() {
+                    return Task::none();
+                }
+                self.solver_task = None;
+                match result {
+                    SolveResult::Found(steps) => {
                         if steps.is_empty() {
                             self.game.status_message =
                                 Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
@@ -492,8 +581,12 @@ impl PuzzleApp {
                             return Task::done(Message::SolutionAnimTick);
                         }
                     }
-                    None => {
+                    SolveResult::NoSolution => {
                         self.game.status_message = Some(I18n::t(&self.game.language, I18nKey::NoSolution).to_string());
+                    }
+                    SolveResult::Cancelled => {
+                        self.game.status_message =
+                            Some(I18n::t(&self.game.language, I18nKey::SolveCancelled).to_string());
                     }
                 }
             }
@@ -725,27 +818,30 @@ impl PuzzleApp {
         let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
         let hint_label = format!("\u{2728} {}", I18n::t(lang, I18nKey::Hint));
         let settings_label = "\u{2699}";
-        header = header
-            .push(
-                button(text(undo_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::Undo),
-            )
-            .push(
-                button(text(redo_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::Redo),
-            )
-            .push(
-                button(text(hint_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::RequestHint),
-            )
-            .push(
-                button(text(settings_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::ToggleSettings),
-            );
+        header =
+            header
+                .push(
+                    button(text(undo_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::Undo),
+                )
+                .push(
+                    button(text(redo_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::Redo),
+                )
+                .push(button(text(hint_label).size(13)).padding([6, 14]).on_press_maybe(
+                    if self.solver_task.is_some() {
+                        None
+                    } else {
+                        Some(Message::RequestHint)
+                    },
+                ))
+                .push(
+                    button(text(settings_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::ToggleSettings),
+                );
 
         // 积木计数器和统计信息
         let placed = self.game.board.placed_blocks.len();
@@ -790,7 +886,11 @@ impl PuzzleApp {
                     .on_press(Message::NewGame),
                 button(text(solve_label).size(12))
                     .padding([4, 10])
-                    .on_press(Message::RequestSolution),
+                    .on_press_maybe(if self.solver_task.is_some() {
+                        None
+                    } else {
+                        Some(Message::RequestSolution)
+                    }),
                 button(text(sound_label).size(12))
                     .padding([4, 10])
                     .on_press(Message::ToggleSound),
@@ -811,7 +911,9 @@ impl PuzzleApp {
         let hint_text = text(I18n::t(lang, I18nKey::Controls))
             .size(12)
             .color(Color::from_rgb(0.5, 0.52, 0.56));
-        let status_row: Element<Message> = if let Some(ref msg) = self.game.status_message {
+        let status_row: Element<Message> = if let Some(ref task) = self.solver_task {
+            self.view_solver_indicator(lang, task)
+        } else if let Some(ref msg) = self.game.status_message {
             text(msg.as_str())
                 .size(13)
                 .color(Color::from_rgb(0.85, 0.25, 0.25))
@@ -956,15 +1058,94 @@ impl PuzzleApp {
         use std::time::Duration;
         let need_anim = self.game.place_anim.is_some() || self.game.win_anim.is_some();
         let need_timer = self.game.phase == GamePhase::Playing;
+        let need_solver_spinner = self.solver_task.is_some();
+
+        let mut subs: Vec<Subscription<Message>> = Vec::new();
         if need_anim {
-            // 60fps 动画帧 — 同时更新 timer
-            iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick)
+            subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         } else if need_timer {
-            // 1s 计时器
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick)
-        } else {
-            Subscription::none()
+            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
         }
+        if need_solver_spinner {
+            subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SolverTick));
+        }
+        if subs.is_empty() {
+            Subscription::none()
+        } else {
+            Subscription::batch(subs)
+        }
+    }
+
+    /// 翻转 cancel 标志并丢弃本地 task 句柄；后续到达的 *Done 消息会被 noop。
+    fn cancel_active_solver(&mut self) {
+        if let Some(task) = self.solver_task.take() {
+            task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// 启动一个后台求解任务：克隆 board 与剩余积木 → tokio::spawn_blocking → SolveDone/HintDone
+    fn spawn_solver_task(&mut self, kind: SolverKind) -> Task<Message> {
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        self.solver_task = Some(SolverTaskState {
+            kind,
+            cancel: Arc::clone(&cancel),
+            started_at: Instant::now(),
+            tick_count: 0,
+        });
+
+        let board = self.game.board.clone();
+        let remaining: Vec<(usize, Block)> = self.game.tray_blocks.clone();
+        let cancel_for_task = Arc::clone(&cancel);
+
+        let fut = async move {
+            let join_result = tokio::task::spawn_blocking(move || {
+                let outcome = match kind {
+                    SolverKind::Hint => Solver::hint_cancellable(&board, &remaining, &cancel_for_task),
+                    SolverKind::Solve => Solver::solve_cancellable(&board, &remaining, &cancel_for_task),
+                };
+                SolveResult::from(outcome)
+            })
+            .await;
+
+            // spawn_blocking 只在线程 panic 时返回 Err；当作 Cancelled 处理（不要崩溃 UI）
+            join_result.unwrap_or(SolveResult::Cancelled)
+        };
+
+        match kind {
+            SolverKind::Hint => Task::perform(fut, Message::HintDone),
+            SolverKind::Solve => Task::perform(fut, Message::SolveDone),
+        }
+    }
+
+    fn view_solver_indicator(&self, lang: &crate::game::Language, task: &SolverTaskState) -> Element<Message> {
+        let dots = match task.tick_count % 4 {
+            0 => "",
+            1 => ".",
+            2 => "..",
+            _ => "...",
+        };
+        let kind_label = match task.kind {
+            SolverKind::Hint => I18n::t(lang, I18nKey::Hint),
+            SolverKind::Solve => I18n::t(lang, I18nKey::Solution),
+        };
+        let elapsed_ms = task.started_at.elapsed().as_millis();
+        let label = format!(
+            "\u{23F3} {} ({}){}  {}ms",
+            I18n::t(lang, I18nKey::Solving),
+            kind_label,
+            dots,
+            elapsed_ms
+        );
+        let cancel_label = format!("\u{2715} {}", I18n::t(lang, I18nKey::Cancel));
+        row![
+            text(label).size(13).color(Color::from_rgb(0.25, 0.45, 0.75)),
+            button(text(cancel_label).size(12))
+                .padding([4, 12])
+                .on_press(Message::CancelSolver),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center)
+        .into()
     }
 
     fn canvas_total_width(&self) -> f32 {
