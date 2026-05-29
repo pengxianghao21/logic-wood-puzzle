@@ -127,12 +127,16 @@ pub enum SolverKind {
 }
 
 /// 后台求解任务的可观察状态（活动期间挂在 PuzzleApp 上）
+///
+/// `token` 是单调递增的标识，每个 spawn 一次性分配。`*Done` 消息携带 token，
+/// handler 只 consume 当前 `solver_task.token` 匹配的消息，避免被 stale 消息（如
+/// Cancel 后立即重新 Solve 时旧任务收尾的 `Cancelled`）clobber 新任务的状态。
 #[derive(Debug)]
 pub struct SolverTaskState {
+    pub token: u64,
     pub kind: SolverKind,
     pub cancel: CancelFlag,
     pub started_at: Instant,
-    /// 内部用于驱动 spinner 动画
     pub tick_count: u32,
 }
 
@@ -171,14 +175,18 @@ pub enum Message {
     DismissBreakReminder,
     TutorialNext,
     TutorialSkip,
-    /// 后台求解 spinner 动画 tick
     SolverTick,
-    /// 用户点击「取消」终止当前后台求解
     CancelSolver,
-    /// 后台 solve 完成（包含取消和无解的所有结局）
-    SolveDone(SolveResult),
-    /// 后台 hint 完成
-    HintDone(SolveResult),
+    /// 后台 solve 完成（携带 spawn token，匹配失败则视为 stale）
+    SolveDone {
+        token: u64,
+        result: SolveResult,
+    },
+    /// 后台 hint 完成（携带 spawn token，匹配失败则视为 stale）
+    HintDone {
+        token: u64,
+        result: SolveResult,
+    },
 }
 
 /// 后台求解的扁平结果（Cloneable, 跨 message 传递）
@@ -214,6 +222,7 @@ pub struct PuzzleApp {
     pub pattern_select: bool,
     pub show_settings: bool,
     pub solver_task: Option<SolverTaskState>,
+    pub solver_token_seq: u64,
 }
 
 impl PuzzleApp {
@@ -224,6 +233,7 @@ impl PuzzleApp {
                 pattern_select: false,
                 show_settings: false,
                 solver_task: None,
+                solver_token_seq: 0,
             },
             Task::none(),
         )
@@ -511,6 +521,7 @@ impl PuzzleApp {
                 }
                 self.game.solution_anim = None;
                 self.game.status_message = None;
+                self.game.hint_count += 1;
                 return self.spawn_solver_task(SolverKind::Hint);
             }
             Message::RequestSolution => {
@@ -533,21 +544,20 @@ impl PuzzleApp {
                     task.tick_count = task.tick_count.wrapping_add(1);
                 }
             }
-            Message::HintDone(result) => {
-                if self.solver_task.is_none() {
+            Message::HintDone { token, result } => {
+                if !self.is_active_solver_token(token) {
                     return Task::none();
                 }
                 self.solver_task = None;
                 match result {
-                    SolveResult::Found(mut steps) => {
-                        if let Some((block_id, pos, block)) = steps.pop() {
+                    SolveResult::Found(steps) => {
+                        if let Some((block_id, pos, block)) = steps.into_iter().next() {
                             self.game.hint_highlight = Some(HintHighlight {
                                 block_id,
                                 block,
                                 origin: pos,
                             });
                             self.game.hint_level = 1;
-                            self.game.hint_count += 1;
                         } else {
                             self.game.status_message =
                                 Some(I18n::t(&self.game.language, I18nKey::BoardFull).to_string());
@@ -566,8 +576,8 @@ impl PuzzleApp {
                     }
                 }
             }
-            Message::SolveDone(result) => {
-                if self.solver_task.is_none() {
+            Message::SolveDone { token, result } => {
+                if !self.is_active_solver_token(token) {
                     return Task::none();
                 }
                 self.solver_task = None;
@@ -1076,17 +1086,25 @@ impl PuzzleApp {
         }
     }
 
-    /// 翻转 cancel 标志并丢弃本地 task 句柄；后续到达的 *Done 消息会被 noop。
+    /// 翻转 cancel 标志并丢弃本地 task 句柄；token 失效后到达的 *Done 自动被 noop。
     fn cancel_active_solver(&mut self) {
         if let Some(task) = self.solver_task.take() {
             task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
+    fn is_active_solver_token(&self, token: u64) -> bool {
+        self.solver_task.as_ref().is_some_and(|t| t.token == token)
+    }
+
     /// 启动一个后台求解任务：克隆 board 与剩余积木 → tokio::spawn_blocking → SolveDone/HintDone
     fn spawn_solver_task(&mut self, kind: SolverKind) -> Task<Message> {
+        self.solver_token_seq = self.solver_token_seq.wrapping_add(1);
+        let token = self.solver_token_seq;
+
         let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
         self.solver_task = Some(SolverTaskState {
+            token,
             kind,
             cancel: Arc::clone(&cancel),
             started_at: Instant::now(),
@@ -1112,8 +1130,8 @@ impl PuzzleApp {
         };
 
         match kind {
-            SolverKind::Hint => Task::perform(fut, Message::HintDone),
-            SolverKind::Solve => Task::perform(fut, Message::SolveDone),
+            SolverKind::Hint => Task::perform(fut, move |result| Message::HintDone { token, result }),
+            SolverKind::Solve => Task::perform(fut, move |result| Message::SolveDone { token, result }),
         }
     }
 
@@ -1304,5 +1322,90 @@ mod tests {
             prop_assert!(result.row < rows);
             prop_assert!(result.col < active_cols);
         }
+    }
+
+    fn fresh_app() -> PuzzleApp {
+        let mut app = PuzzleApp {
+            game: GameState::new(),
+            pattern_select: false,
+            show_settings: false,
+            solver_task: None,
+            solver_token_seq: 0,
+        };
+        app.game.start_game(GameMode::FullBoard);
+        app
+    }
+
+    // Token guard: stale SolveDone(Cancelled) from task A must NOT clobber active task B's state.
+    // Reproduces the MUST FIX scenario: Solve → Cancel → Solve again → A's stale Cancelled arrives.
+    #[test]
+    fn solve_done_with_stale_token_is_ignored() {
+        let mut app = fresh_app();
+
+        // Spawn task A — drop the returned Task without polling, we only care about state.
+        let _ = app.spawn_solver_task(SolverKind::Solve);
+        let token_a = app.solver_task.as_ref().unwrap().token;
+
+        // User clicks Cancel: cancel flag flipped, solver_task cleared.
+        app.cancel_active_solver();
+        assert!(app.solver_task.is_none());
+
+        // User immediately clicks Solve again: spawn task B with a fresh, larger token.
+        let _ = app.spawn_solver_task(SolverKind::Solve);
+        let token_b = app.solver_task.as_ref().unwrap().token;
+        assert_ne!(token_a, token_b, "tokens must be unique across spawns");
+
+        // Task A's late Cancelled message arrives now.
+        let _ = app.update(Message::SolveDone {
+            token: token_a,
+            result: SolveResult::Cancelled,
+        });
+
+        // Task B is still active; its state was NOT clobbered by A's stale message.
+        assert!(
+            app.solver_task.is_some(),
+            "stale SolveDone from token A clobbered active task B"
+        );
+        assert_eq!(app.solver_task.as_ref().unwrap().token, token_b);
+        assert!(
+            app.game.status_message.is_none(),
+            "stale Cancelled wrote 'Cancelled' status into B's UI",
+        );
+    }
+
+    #[test]
+    fn hint_done_with_stale_token_is_ignored() {
+        let mut app = fresh_app();
+
+        let _ = app.spawn_solver_task(SolverKind::Hint);
+        let token_a = app.solver_task.as_ref().unwrap().token;
+        app.cancel_active_solver();
+
+        let _ = app.spawn_solver_task(SolverKind::Hint);
+        let token_b = app.solver_task.as_ref().unwrap().token;
+
+        let _ = app.update(Message::HintDone {
+            token: token_a,
+            result: SolveResult::NoSolution,
+        });
+
+        assert!(app.solver_task.is_some(), "task B was clobbered by stale HintDone");
+        assert_eq!(app.solver_task.as_ref().unwrap().token, token_b);
+    }
+
+    // The matching token IS consumed: a result tagged with the active token clears solver_task.
+    #[test]
+    fn solve_done_with_active_token_is_consumed() {
+        let mut app = fresh_app();
+        let _ = app.spawn_solver_task(SolverKind::Solve);
+        let token = app.solver_task.as_ref().unwrap().token;
+
+        let _ = app.update(Message::SolveDone {
+            token,
+            result: SolveResult::Cancelled,
+        });
+
+        assert!(app.solver_task.is_none(), "active token result was not consumed");
+        assert!(app.game.status_message.is_some());
     }
 }

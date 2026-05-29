@@ -80,6 +80,7 @@ fn main() -> Result<(), iced::Error> {
                 pattern_select: false,
                 show_settings: false,
                 solver_task: None,
+                solver_token_seq: 0,
             },
             iced::Task::none(),
         )
