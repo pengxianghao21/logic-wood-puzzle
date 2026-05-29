@@ -6,14 +6,19 @@
 
 mod draw;
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Instant;
+
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
 use crate::core::{Game, GameKind, ProgressionSink};
+use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
 use crate::games::tiling::{
-    Block, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel, PlaceAnimation,
-    SolutionAnimation, Solver, TutorialStep, UndoAction,
+    Block, BoardPos, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
+    PlaceAnimation, SolutionAnimation, Solver, TutorialStep, UndoAction,
 };
 use crate::games::tiling::{BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, TRAY_COLUMNS, TRAY_COL_WIDTH, TRAY_OFFSET_X};
 use crate::meta::MetaState;
@@ -90,6 +95,24 @@ pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
     }
 }
 
+/// Kind of background solver task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolverKind {
+    Hint,
+    Solve,
+}
+
+/// Observable state of a background solver task, held on PuzzleApp while active.
+#[derive(Debug)]
+pub struct SolverTaskState {
+    pub kind: SolverKind,
+    pub cancel: CancelFlag,
+    pub started_at: Instant,
+    /// Drives the spinner animation.
+    pub tick_count: u32,
+}
+
+/// iced message type.
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectMode(GameMode),
@@ -124,6 +147,32 @@ pub enum Message {
     DismissBreakReminder,
     TutorialNext,
     TutorialSkip,
+    /// Background solver spinner animation tick.
+    SolverTick,
+    /// User clicked "Cancel" to abort the current background solve.
+    CancelSolver,
+    /// Background solve finished (covers cancel and no-solution outcomes).
+    SolveDone(SolveResult),
+    /// Background hint finished.
+    HintDone(SolveResult),
+}
+
+/// Flat, Cloneable solver result for crossing the message boundary.
+#[derive(Clone, Debug)]
+pub enum SolveResult {
+    Found(Vec<(usize, BoardPos, Block)>),
+    NoSolution,
+    Cancelled,
+}
+
+impl From<SolveOutcome> for SolveResult {
+    fn from(value: SolveOutcome) -> Self {
+        match value {
+            SolveOutcome::Found(steps) => SolveResult::Found(steps),
+            SolveOutcome::NoSolution => SolveResult::NoSolution,
+            SolveOutcome::Cancelled => SolveResult::Cancelled,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -132,6 +181,7 @@ pub struct PuzzleApp {
     pub meta: MetaState,
     pub pattern_select: bool,
     pub show_settings: bool,
+    pub solver_task: Option<SolverTaskState>,
 }
 
 impl PuzzleApp {
@@ -155,12 +205,15 @@ impl PuzzleApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectMode(mode) => {
+                self.cancel_active_solver();
                 self.tiling.start_game(mode);
             }
             Message::Reset => {
+                self.cancel_active_solver();
                 self.tiling.reset();
             }
             Message::NewGame => {
+                self.cancel_active_solver();
                 self.tiling.save_game(&self.meta);
                 self.tiling.new_game();
             }
@@ -403,39 +456,80 @@ impl PuzzleApp {
             }
             Message::InvalidFlashTick => {}
             Message::RequestHint => {
+                // Don't spawn a second solver task while one is already running.
+                if self.solver_task.is_some() {
+                    return Task::none();
+                }
+                // Layered hints: repeated clicks escalate 1->2->3 without re-solving.
                 if self.tiling.hint_highlight.is_some() && self.tiling.hint_level < 3 {
                     self.tiling.hint_level += 1;
-                } else {
-                    self.tiling.solution_anim = None;
-                    self.tiling.status_message = None;
-                    self.tiling.hint_count += 1;
-                    let remaining: Vec<(usize, Block)> = self.tiling.tray_blocks.clone();
-                    match Solver::hint(&self.tiling.board, &remaining) {
-                        Some((block_id, pos, block)) => {
+                    return Task::none();
+                }
+                self.tiling.solution_anim = None;
+                self.tiling.status_message = None;
+                return self.spawn_solver_task(SolverKind::Hint);
+            }
+            Message::RequestSolution => {
+                if self.solver_task.is_some() {
+                    return Task::none();
+                }
+                self.tiling.hint_highlight = None;
+                self.tiling.hint_level = 0;
+                self.tiling.solution_anim = None;
+                self.tiling.status_message = None;
+                return self.spawn_solver_task(SolverKind::Solve);
+            }
+            Message::CancelSolver => {
+                if let Some(task) = &self.solver_task {
+                    task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Message::SolverTick => {
+                if let Some(task) = &mut self.solver_task {
+                    task.tick_count = task.tick_count.wrapping_add(1);
+                }
+            }
+            Message::HintDone(result) => {
+                if self.solver_task.is_none() {
+                    return Task::none();
+                }
+                self.solver_task = None;
+                match result {
+                    SolveResult::Found(mut steps) => {
+                        if let Some((block_id, pos, block)) = steps.pop() {
                             self.tiling.hint_highlight = Some(HintHighlight {
                                 block_id,
                                 block,
                                 origin: pos,
                             });
                             self.tiling.hint_level = 1;
-                        }
-                        None => {
-                            self.tiling.hint_highlight = None;
-                            self.tiling.hint_level = 0;
+                            self.tiling.hint_count += 1;
+                        } else {
                             self.tiling.status_message =
-                                Some(I18n::t(&self.meta.language, I18nKey::NoSolution).to_string());
+                                Some(I18n::t(&self.meta.language, I18nKey::BoardFull).to_string());
                         }
+                    }
+                    SolveResult::NoSolution => {
+                        self.tiling.hint_highlight = None;
+                        self.tiling.hint_level = 0;
+                        self.tiling.status_message =
+                            Some(I18n::t(&self.meta.language, I18nKey::NoSolution).to_string());
+                    }
+                    SolveResult::Cancelled => {
+                        self.tiling.hint_highlight = None;
+                        self.tiling.hint_level = 0;
+                        self.tiling.status_message =
+                            Some(I18n::t(&self.meta.language, I18nKey::SolveCancelled).to_string());
                     }
                 }
             }
-            Message::RequestSolution => {
-                self.tiling.hint_highlight = None;
-                self.tiling.hint_level = 0;
-                self.tiling.solution_anim = None;
-                self.tiling.status_message = None;
-                let remaining: Vec<(usize, Block)> = self.tiling.tray_blocks.clone();
-                match Solver::solve(&self.tiling.board, &remaining) {
-                    Some(steps) => {
+            Message::SolveDone(result) => {
+                if self.solver_task.is_none() {
+                    return Task::none();
+                }
+                self.solver_task = None;
+                match result {
+                    SolveResult::Found(steps) => {
                         if steps.is_empty() {
                             self.tiling.status_message =
                                 Some(I18n::t(&self.meta.language, I18nKey::BoardFull).to_string());
@@ -444,9 +538,13 @@ impl PuzzleApp {
                             return Task::done(Message::SolutionAnimTick);
                         }
                     }
-                    None => {
+                    SolveResult::NoSolution => {
                         self.tiling.status_message =
                             Some(I18n::t(&self.meta.language, I18nKey::NoSolution).to_string());
+                    }
+                    SolveResult::Cancelled => {
+                        self.tiling.status_message =
+                            Some(I18n::t(&self.meta.language, I18nKey::SolveCancelled).to_string());
                     }
                 }
             }
@@ -684,27 +782,30 @@ impl PuzzleApp {
         let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
         let hint_label = format!("\u{2728} {}", I18n::t(lang, I18nKey::Hint));
         let settings_label = "\u{2699}";
-        header = header
-            .push(
-                button(text(undo_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::Undo),
-            )
-            .push(
-                button(text(redo_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::Redo),
-            )
-            .push(
-                button(text(hint_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::RequestHint),
-            )
-            .push(
-                button(text(settings_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::ToggleSettings),
-            );
+        header =
+            header
+                .push(
+                    button(text(undo_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::Undo),
+                )
+                .push(
+                    button(text(redo_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::Redo),
+                )
+                .push(button(text(hint_label).size(13)).padding([6, 14]).on_press_maybe(
+                    if self.solver_task.is_some() {
+                        None
+                    } else {
+                        Some(Message::RequestHint)
+                    },
+                ))
+                .push(
+                    button(text(settings_label).size(13))
+                        .padding([6, 14])
+                        .on_press(Message::ToggleSettings),
+                );
 
         let placed = self.tiling.board.placed_blocks.len();
         let remaining = self.tiling.tray_blocks.len();
@@ -747,7 +848,11 @@ impl PuzzleApp {
                     .on_press(Message::NewGame),
                 button(text(solve_label).size(12))
                     .padding([4, 10])
-                    .on_press(Message::RequestSolution),
+                    .on_press_maybe(if self.solver_task.is_some() {
+                        None
+                    } else {
+                        Some(Message::RequestSolution)
+                    }),
                 button(text(sound_label).size(12))
                     .padding([4, 10])
                     .on_press(Message::ToggleSound),
@@ -768,7 +873,9 @@ impl PuzzleApp {
         let hint_text = text(I18n::t(lang, I18nKey::Controls))
             .size(12)
             .color(Color::from_rgb(0.5, 0.52, 0.56));
-        let status_row: Element<'_, Message> = if let Some(ref msg) = self.tiling.status_message {
+        let status_row: Element<'_, Message> = if let Some(ref task) = self.solver_task {
+            self.view_solver_indicator(lang, task)
+        } else if let Some(ref msg) = self.tiling.status_message {
             text(msg.as_str())
                 .size(13)
                 .color(Color::from_rgb(0.85, 0.25, 0.25))
@@ -911,13 +1018,97 @@ impl PuzzleApp {
         use std::time::Duration;
         let need_anim = self.tiling.place_anim.is_some() || self.tiling.win_anim.is_some();
         let need_timer = self.tiling.phase == GamePhase::Playing;
+        let need_solver_spinner = self.solver_task.is_some();
+
+        let mut subs: Vec<Subscription<Message>> = Vec::new();
         if need_anim {
-            iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick)
+            subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         } else if need_timer {
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick)
-        } else {
-            Subscription::none()
+            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
         }
+        if need_solver_spinner {
+            subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SolverTick));
+        }
+        if subs.is_empty() {
+            Subscription::none()
+        } else {
+            Subscription::batch(subs)
+        }
+    }
+
+    /// Flip the cancel flag and drop the local task handle; any *Done message
+    /// arriving afterwards is no-op'd by the solver_task.is_none() guard.
+    fn cancel_active_solver(&mut self) {
+        if let Some(task) = self.solver_task.take() {
+            task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Spawn a background solver task: clone board + remaining blocks, run via
+    /// tokio::spawn_blocking, and deliver SolveDone/HintDone on completion.
+    fn spawn_solver_task(&mut self, kind: SolverKind) -> Task<Message> {
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        self.solver_task = Some(SolverTaskState {
+            kind,
+            cancel: Arc::clone(&cancel),
+            started_at: Instant::now(),
+            tick_count: 0,
+        });
+
+        let board = self.tiling.board.clone();
+        let remaining: Vec<(usize, Block)> = self.tiling.tray_blocks.clone();
+        let cancel_for_task = Arc::clone(&cancel);
+
+        let fut = async move {
+            let join_result = tokio::task::spawn_blocking(move || {
+                let outcome = match kind {
+                    SolverKind::Hint => Solver::hint_cancellable(&board, &remaining, &cancel_for_task),
+                    SolverKind::Solve => Solver::solve_cancellable(&board, &remaining, &cancel_for_task),
+                };
+                SolveResult::from(outcome)
+            })
+            .await;
+
+            // spawn_blocking returns Err only on thread panic; treat as Cancelled
+            // so the UI never crashes.
+            join_result.unwrap_or(SolveResult::Cancelled)
+        };
+
+        match kind {
+            SolverKind::Hint => Task::perform(fut, Message::HintDone),
+            SolverKind::Solve => Task::perform(fut, Message::SolveDone),
+        }
+    }
+
+    fn view_solver_indicator(&self, lang: &crate::core::Language, task: &SolverTaskState) -> Element<'_, Message> {
+        let dots = match task.tick_count % 4 {
+            0 => "",
+            1 => ".",
+            2 => "..",
+            _ => "...",
+        };
+        let kind_label = match task.kind {
+            SolverKind::Hint => I18n::t(lang, I18nKey::Hint),
+            SolverKind::Solve => I18n::t(lang, I18nKey::Solution),
+        };
+        let elapsed_ms = task.started_at.elapsed().as_millis();
+        let label = format!(
+            "\u{23F3} {} ({}){}  {}ms",
+            I18n::t(lang, I18nKey::Solving),
+            kind_label,
+            dots,
+            elapsed_ms
+        );
+        let cancel_label = format!("\u{2715} {}", I18n::t(lang, I18nKey::Cancel));
+        row![
+            text(label).size(13).color(Color::from_rgb(0.25, 0.45, 0.75)),
+            button(text(cancel_label).size(12))
+                .padding([4, 12])
+                .on_press(Message::CancelSolver),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center)
+        .into()
     }
 
     fn canvas_total_width(&self) -> f32 {
