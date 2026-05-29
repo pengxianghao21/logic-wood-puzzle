@@ -30,6 +30,7 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         pattern_select: false,
         show_settings: false,
         solver_task: None,
+        solver_token_seq: 0,
     }
 }
 

@@ -257,7 +257,8 @@ impl Solver {
     /// 求解（可中断）：给定当前底盘状态和剩余积木，找到一个完整解。
     ///
     /// `cancel` 翻转为 true 后，DFS 会尽快返回 [`SolveOutcome::Cancelled`]。
-    pub fn solve_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &CancelFlag) -> SolveOutcome {
+    /// 跨线程共享时把 [`CancelFlag`] (`Arc<AtomicBool>`) 解引用为 `&AtomicBool` 传入。
+    pub fn solve_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &AtomicBool) -> SolveOutcome {
         let rows = board.rows;
         let active_cols = board.active_cols;
 
@@ -315,29 +316,12 @@ impl Solver {
         }
     }
 
-    /// 求解：给定当前底盘状态和剩余积木，找到一个完整解（不可中断的便利包装）。
-    #[allow(dead_code)] // 测试与外部调用者仍可用此入口；UI 走 solve_cancellable
-    pub fn solve(board: &Board, remaining_blocks: &[(usize, Block)]) -> Option<Vec<(usize, BoardPos, Block)>> {
-        let cancel = Arc::new(AtomicBool::new(false));
-        match Self::solve_cancellable(board, remaining_blocks, &cancel) {
-            SolveOutcome::Found(sol) => Some(sol),
-            SolveOutcome::NoSolution | SolveOutcome::Cancelled => None,
-        }
-    }
-
     /// 提示（可中断）：找到下一步有效放置。
-    pub fn hint_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &CancelFlag) -> SolveOutcome {
+    pub fn hint_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &AtomicBool) -> SolveOutcome {
         match Self::solve_cancellable(board, remaining_blocks, cancel) {
             SolveOutcome::Found(mut sol) if !sol.is_empty() => SolveOutcome::Found(vec![sol.swap_remove(0)]),
             other => other,
         }
-    }
-
-    /// 提示：找到下一步有效放置（不可中断的便利包装）。
-    #[allow(dead_code)]
-    pub fn hint(board: &Board, remaining_blocks: &[(usize, Block)]) -> Option<(usize, BoardPos, Block)> {
-        let solution = Self::solve(board, remaining_blocks)?;
-        solution.into_iter().next()
     }
 }
 
@@ -369,6 +353,20 @@ mod tests {
         (board, blocks)
     }
 
+    /// Helper: 同步求解（用于不关心取消的测试场景）
+    fn solve_sync(board: &Board, blocks: &[(usize, Block)]) -> Option<Vec<(usize, BoardPos, Block)>> {
+        let cancel = AtomicBool::new(false);
+        match Solver::solve_cancellable(board, blocks, &cancel) {
+            SolveOutcome::Found(sol) => Some(sol),
+            _ => None,
+        }
+    }
+
+    /// Helper: 同步取一个 hint
+    fn hint_sync(board: &Board, blocks: &[(usize, Block)]) -> Option<(usize, BoardPos, Block)> {
+        solve_sync(board, blocks)?.into_iter().next()
+    }
+
     // Property 10: Hint Validity
     // **Validates: Requirements 10.1**
     proptest! {
@@ -378,7 +376,7 @@ mod tests {
         fn prop_hint_validity(_seed in 0u32..100) {
             let (board, blocks) = small_solvable_setup();
 
-            if let Some((block_id, pos, block)) = Solver::hint(&board, &blocks) {
+            if let Some((block_id, pos, block)) = hint_sync(&board, &blocks) {
                 prop_assert!(
                     board.is_valid_placement(&block, pos),
                     "Hint placement should be valid: block_id={}, pos={:?}", block_id, pos
@@ -400,7 +398,7 @@ mod tests {
         fn prop_solution_completeness(_seed in 0u32..100) {
             let (board, blocks) = small_solvable_setup();
 
-            if let Some(solution) = Solver::solve(&board, &blocks) {
+            if let Some(solution) = solve_sync(&board, &blocks) {
                 let mut test_board = board.clone();
                 for (block_id, pos, block) in &solution {
                     prop_assert!(
@@ -423,7 +421,7 @@ mod tests {
     #[test]
     fn test_solve_small_solvable() {
         let (board, blocks) = small_solvable_setup();
-        let solution = Solver::solve(&board, &blocks);
+        let solution = solve_sync(&board, &blocks);
         assert!(solution.is_some(), "Should find a solution for solvable config");
 
         let solution = solution.unwrap();
@@ -440,14 +438,14 @@ mod tests {
     #[test]
     fn test_solve_unsolvable_returns_none() {
         let (board, blocks) = unsolvable_setup();
-        let solution = Solver::solve(&board, &blocks);
+        let solution = solve_sync(&board, &blocks);
         assert!(solution.is_none(), "Should return None for unsolvable config");
     }
 
     #[test]
     fn test_hint_returns_valid_placement() {
         let (board, blocks) = small_solvable_setup();
-        let hint = Solver::hint(&board, &blocks);
+        let hint = hint_sync(&board, &blocks);
         assert!(hint.is_some(), "Should return a hint for solvable config");
 
         let (block_id, pos, block) = hint.unwrap();
@@ -464,7 +462,7 @@ mod tests {
     #[test]
     fn test_hint_unsolvable_returns_none() {
         let (board, blocks) = unsolvable_setup();
-        let hint = Solver::hint(&board, &blocks);
+        let hint = hint_sync(&board, &blocks);
         assert!(hint.is_none(), "Should return None for unsolvable config");
     }
 
@@ -543,39 +541,54 @@ mod tests {
 
     #[test]
     fn test_solve_cancellable_from_thread_returns_cancelled() {
-        // 集成测试：求解在后台线程跑，主线程在短延迟后翻转 cancel 标志，
-        // 验证求解器能在合理时间内停下来并返回 Cancelled。
-        //
-        // 为构造一个稳定耗时的工作负载：从全空 6×11 开始，故意把第 1 个积木列入末尾
-        // （打乱排序优势），使其搜索空间大到足以观察到取消。
+        // 集成测试：在后台线程跑求解，主线程在 0us / 1us / 2us / ... 之后翻转 cancel；
+        // 通过递减启动延迟保证至少一次 race 命中 backtrack 早期阶段，从而真正观察到
+        // SolveOutcome::Cancelled —— 否则在快机器上 solver 可能总是先 Found 再被取消。
         use std::thread;
         use std::time::{Duration, Instant};
 
+        const ATTEMPTS: usize = 8;
         let board = Board::new(11);
         let blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_clone = Arc::clone(&cancel);
 
-        let started = Instant::now();
-        let handle = thread::spawn(move || Solver::solve_cancellable(&board, &blocks, &cancel_clone));
+        let mut saw_cancelled = false;
+        for attempt in 0..ATTEMPTS {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_clone = Arc::clone(&cancel);
+            let board_clone = board.clone();
+            let blocks_clone = blocks.clone();
 
-        // 给主线程一点时间进入 backtrack，然后翻转 cancel
-        thread::sleep(Duration::from_millis(5));
-        cancel.store(true, Ordering::Relaxed);
+            let started = Instant::now();
+            let handle = thread::spawn(move || Solver::solve_cancellable(&board_clone, &blocks_clone, &cancel_clone));
 
-        let outcome = handle.join().expect("solver thread panicked");
-        let elapsed = started.elapsed();
+            // 第一次 0 延迟（争取在 spawn 立即被 cancel），后续递增到几毫秒
+            let delay_us = (attempt as u64) * 250;
+            if delay_us > 0 {
+                thread::sleep(Duration::from_micros(delay_us));
+            }
+            cancel.store(true, Ordering::Relaxed);
 
-        // 求解器要么在我们 cancel 之前就找到了解（fast path），要么观察到了 cancel。
-        // 两种结果都说明取消机制本身没有破坏求解；但当工作负载足够大时，应观察到
-        // Cancelled。这里用宽松断言：只要不是 NoSolution 就算通过，且必须在 5 秒内返回。
+            let outcome = handle.join().expect("solver thread panicked");
+            let elapsed = started.elapsed();
+
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "Solver did not return promptly after cancel: {elapsed:?}"
+            );
+            assert!(
+                !matches!(outcome, SolveOutcome::NoSolution),
+                "Full board with full inventory must be either Found or Cancelled, got {outcome:?}"
+            );
+
+            if matches!(outcome, SolveOutcome::Cancelled) {
+                saw_cancelled = true;
+                break;
+            }
+        }
+
         assert!(
-            elapsed < Duration::from_secs(5),
-            "Solver did not return promptly after cancel: {elapsed:?}"
-        );
-        assert!(
-            !matches!(outcome, SolveOutcome::NoSolution),
-            "Full board with full inventory must be either Found or Cancelled, got {outcome:?}"
+            saw_cancelled,
+            "Solver never returned Cancelled across {ATTEMPTS} attempts — cancel signal might be ignored",
         );
     }
 }
