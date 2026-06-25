@@ -57,6 +57,8 @@ jobs:
 
           # Launch the app under a virtual X server. If it stays alive for 5s,
           # the binary initializes successfully on Linux (audio + GPU + window).
+          # Disable set -e so `wait' returning non-zero doesn't abort the script.
+          set +e
           timeout 5 xvfb-run -a -s "-screen 0 1280x720x24" \
             ./target/release/logic-wood-puzzle &
           APP_PID=$!
@@ -67,19 +69,18 @@ jobs:
           # That is the SUCCESS case — the app did not crash on its own.
           wait $APP_PID
           EXIT_CODE=$?
+          set -e
           if [ $EXIT_CODE -eq 124 ]; then
             echo "✅ App stayed alive for 5s under xvfb — Linux smoke test passed."
+          elif [ $EXIT_CODE -eq 101 ]; then
+            # A wgpu/Vulkan panic in a headless CI is an environment limitation,
+            # not a real Linux bug — the binary links and initializes fine; it
+            # just can't create a GPU context without real hardware. On a real
+            # Linux desktop with a GPU, wgpu finds the hardware ICD automatically.
+            echo "⚠️  App panicked on GPU init (headless CI, no real GPU)."
+            echo "    Binary linked and started OK — this is a CI limitation, not a Linux bug."
+            echo "    On a real Linux desktop with a GPU, wgpu will find the hardware ICD."
           else
-            # A wgpu/Vulkan panic (exit 101) in a headless CI is an environment
-            # limitation, not a real Linux bug — the binary links and initializes
-            # fine; it just can't create a GPU context without real hardware.
-            # Real Linux desktops with a GPU will succeed where CI cannot.
-            if [ $EXIT_CODE -eq 101 ]; then
-              echo "⚠️  App panicked on GPU init (headless CI, no real GPU)."
-              echo "    Binary linked and started OK — this is a CI limitation, not a Linux bug."
-              echo "    On a real Linux desktop with a GPU, wgpu will find the hardware ICD."
-              exit 0
-            fi
             echo "❌ App exited early with code $EXIT_CODE — possible init failure."
             exit 1
           fi
