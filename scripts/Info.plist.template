@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Logic Wood Puzzle</string>
+    <key>CFBundleDisplayName</key>
+    <string>Logic Wood Puzzle</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.pengxianghao21.logic-wood-puzzle</string>
+    <key>CFBundleVersion</key>
+    <string>0.1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleExecutable</key>
+    <string>logic-wood-puzzle</string>
+    <key>CFBundleIconFile</key>
+    <string>logo</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>10.12</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.puzzle-games</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright (c) 2025 pengxianghao21. MIT License.</string>
+</dict>
+</plist>
