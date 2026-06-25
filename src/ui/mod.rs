@@ -527,7 +527,7 @@ impl PuzzleApp {
         Task::none()
     }
 
-    pub fn view(&self) -> Element<Message> {
+    pub fn view(&self) -> Element<'_, Message> {
         if self.pattern_select {
             return self.view_pattern_select();
         }
@@ -552,7 +552,7 @@ impl PuzzleApp {
         }
     }
 
-    fn view_tutorial(&self) -> Element<Message> {
+    fn view_tutorial(&self) -> Element<'_, Message> {
         use crate::game::TutorialStep;
         let lang = &self.game.language;
         let step_key = match self.game.phase {
@@ -605,7 +605,7 @@ impl PuzzleApp {
             .into()
     }
 
-    fn view_mode_selection(&self) -> Element<Message> {
+    fn view_mode_selection(&self) -> Element<'_, Message> {
         let lang = &self.game.language;
         let has_save = crate::game::GameState::data_dir_has_save();
 
@@ -656,7 +656,7 @@ impl PuzzleApp {
             .into()
     }
 
-    fn view_pattern_select(&self) -> Element<Message> {
+    fn view_pattern_select(&self) -> Element<'_, Message> {
         let lang = &self.game.language;
         let mut content = column![
             text(I18n::t(lang, I18nKey::Creative))
@@ -690,7 +690,7 @@ impl PuzzleApp {
             .into()
     }
 
-    fn view_playing(&self) -> Element<Message> {
+    fn view_playing(&self) -> Element<'_, Message> {
         let lang = &self.game.language;
         let mode_label = match &self.game.mode {
             GameMode::FullBoard => I18n::t(lang, I18nKey::FullChallenge).to_string(),
@@ -777,7 +777,7 @@ impl PuzzleApp {
             .align_y(iced::Alignment::Center);
 
         // 设置面板（展开/收起）
-        let settings_row: Element<Message> = if self.show_settings {
+        let settings_row: Element<'_, Message> = if self.show_settings {
             let reset_label = format!("\u{1F504} {}", I18n::t(lang, I18nKey::Reset));
             let new_game_label = format!("\u{1F195} {}", I18n::t(lang, I18nKey::NewGame));
             let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
@@ -811,7 +811,7 @@ impl PuzzleApp {
         let hint_text = text(I18n::t(lang, I18nKey::Controls))
             .size(12)
             .color(Color::from_rgb(0.5, 0.52, 0.56));
-        let status_row: Element<Message> = if let Some(ref msg) = self.game.status_message {
+        let status_row: Element<'_, Message> = if let Some(ref msg) = self.game.status_message {
             text(msg.as_str())
                 .size(13)
                 .color(Color::from_rgb(0.85, 0.25, 0.25))
@@ -916,7 +916,7 @@ impl PuzzleApp {
         }
     }
 
-    fn view_won(&self) -> Element<Message> {
+    fn view_won(&self) -> Element<'_, Message> {
         let lang = &self.game.language;
         let canvas_width = self.canvas_total_width();
         let canvas_height = self.canvas_total_height();
