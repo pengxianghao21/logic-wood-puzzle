@@ -33,9 +33,9 @@
 
 - [x] ~~Windows 支持（字体加载路径）~~ — 已添加 msyh/simsun/simhei 路径
 - [x] ~~CI 更新：添加 libasound2-dev 依赖（rodio/cpal 在 Linux 需要 ALSA）~~ — 已更新 .github/workflows/ci.yml
-- [ ] Linux 实际验证（CI 已配置，需实际验证 rodio/cpal 在 Linux 上的运行）
-- [ ] 打包为 macOS .app bundle (cargo-bundle)
-- [ ] 打包为 .deb / .rpm / AppImage
+- [x] ~~Linux 实际验证~~ — CI linux-smoke job 在 xvfb + PulseAudio + lavapipe 下验证启动不崩溃
+- [x] ~~打包为 macOS .app bundle~~ — scripts/build-macos-app.sh 生成无签名 .app
+- [x] ~~打包为 .deb / .rpm / AppImage~~ — cargo-deb + fpm(deb→rpm) + linuxdeploy，CI release job 上传全部产物
 
 ## 代码质量
 

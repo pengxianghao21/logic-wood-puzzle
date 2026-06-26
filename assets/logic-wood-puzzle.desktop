@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Logic Wood Puzzle
+Comment=A tiling puzzle game built with Rust and iced
+Exec=logic-wood-puzzle
+Icon=logic-wood-puzzle
+Categories=Game;
+Terminal=false
