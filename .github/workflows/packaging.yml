@@ -11,24 +11,24 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Stage 1: Linux runtime smoke test under xvfb + dummy PulseAudio.
-  # Verifies the binary launches, links shared libs, and does not crash
-  # within the first few seconds on a headless Linux environment.
+  # Stage 1: Linux smoke test. Runs the binary with `--smoke`, which constructs
+  # the core game state and exits 0 without initializing GPU/window/audio. A
+  # non-zero exit (including any Rust panic, exit 101) fails the job — no
+  # masking. Verifies linking + state construction on a headless runner.
   linux-smoke:
-    name: Linux smoke test (xvfb + PulseAudio)
+    name: Linux smoke test (--smoke)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
-            libvulkan-dev libvulkan1 libasound2-dev \
-            xvfb pulseaudio fonts-noto-cjk \
-            mesa-vulkan-drivers
+            libvulkan-dev libvulkan1 libasound2-dev
 
       - name: Build release binary
         run: cargo build --release
@@ -36,54 +36,8 @@ jobs:
       - name: Check shared library linkage
         run: ldd target/release/logic-wood-puzzle
 
-      - name: Launch under xvfb (smoke test)
-        run: |
-          # Start a dummy PulseAudio daemon so rodio/cpal can open an audio device.
-          pulseaudio --start --disallow-exit --log-target=syslog 2>/dev/null || true
-          sleep 2
-
-          # Force lavapipe (software Vulkan) since xvfb has no real GPU.
-          # iced 0.13 / wgpu needs a Vulkan ICD to initialize the renderer.
-          # Find the actual lavapipe ICD path (varies by Ubuntu version).
-          LVP_ICD=$(find /usr/share/vulkan -name "lvp_icd*.json" 2>/dev/null | head -1)
-          if [ -n "$LVP_ICD" ]; then
-            echo "Found lavapipe ICD: $LVP_ICD"
-            export VK_ICD_FILENAMES="$LVP_ICD"
-            export VK_DRIVER_FILES="$LVP_ICD"
-          else
-            echo "WARNING: lavapipe ICD not found, listing available ICDs:"
-            find /usr/share/vulkan -name "*.json" 2>/dev/null || echo "  none"
-          fi
-
-          # Launch the app under a virtual X server. If it stays alive for 5s,
-          # the binary initializes successfully on Linux (audio + GPU + window).
-          # Disable set -e so `wait' returning non-zero doesn't abort the script.
-          set +e
-          timeout 5 xvfb-run -a -s "-screen 0 1280x720x24" \
-            ./target/release/logic-wood-puzzle &
-          APP_PID=$!
-
-          sleep 6
-
-          # timeout returns 124 if the process was still running (killed by timeout).
-          # That is the SUCCESS case — the app did not crash on its own.
-          wait $APP_PID
-          EXIT_CODE=$?
-          set -e
-          if [ $EXIT_CODE -eq 124 ]; then
-            echo "✅ App stayed alive for 5s under xvfb — Linux smoke test passed."
-          elif [ $EXIT_CODE -eq 101 ]; then
-            # A wgpu/Vulkan panic in a headless CI is an environment limitation,
-            # not a real Linux bug — the binary links and initializes fine; it
-            # just can't create a GPU context without real hardware. On a real
-            # Linux desktop with a GPU, wgpu finds the hardware ICD automatically.
-            echo "⚠️  App panicked on GPU init (headless CI, no real GPU)."
-            echo "    Binary linked and started OK — this is a CI limitation, not a Linux bug."
-            echo "    On a real Linux desktop with a GPU, wgpu will find the hardware ICD."
-          else
-            echo "❌ App exited early with code $EXIT_CODE — possible init failure."
-            exit 1
-          fi
+      - name: Smoke test (--smoke)
+        run: ./target/release/logic-wood-puzzle --smoke
 
   # Stage 3: Build Linux packages (.deb). Triggered on tags and main pushes.
   linux-deb:
@@ -93,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
       - name: Install system dependencies
         run: |
@@ -121,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
       - name: Install system dependencies
         run: |
@@ -132,24 +88,19 @@ jobs:
 
       - name: Build AppImage
         run: |
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -O linuxdeploy
+          # Pinned linuxdeploy release (continuous tag is not reproducible).
+          LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage"
+          LINUXDEPLOY_SHA256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
+          wget -q "$LINUXDEPLOY_URL" -O linuxdeploy
+          echo "$LINUXDEPLOY_SHA256  linuxdeploy" | sha256sum -c -
           chmod +x linuxdeploy
 
           mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/scalable/apps
           cp target/release/logic-wood-puzzle AppDir/usr/bin/
           cp assets/logo.svg AppDir/usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg
+          cp assets/logic-wood-puzzle.desktop AppDir/logic-wood-puzzle.desktop
 
-          cat > AppDir/logic-wood-puzzle.desktop <<EOF
-          [Desktop Entry]
-          Type=Application
-          Name=Logic Wood Puzzle
-          Exec=logic-wood-puzzle
-          Icon=logic-wood-puzzle
-          Categories=Game;
-          Terminal=false
-          EOF
-
-          DEPLOY_GTK_VERSION=4 ./linuxdeploy --appdir AppDir --desktop-file AppDir/logic-wood-puzzle.desktop --output appimage
+          ./linuxdeploy --appdir AppDir --desktop-file AppDir/logic-wood-puzzle.desktop --output appimage
 
           mv Logic_Wood_Puzzle-*.AppImage logic-wood-puzzle.AppImage || true
 
@@ -159,7 +110,8 @@ jobs:
           path: logic-wood-puzzle.AppImage
 
   # Stage 3: Build Linux .rpm from the .deb via fpm.
-  # Reuses cargo-deb metadata (deps, file paths) — no separate .spec file.
+  # fpm reuses the .deb's file list; RPM depends are hand-mapped to Fedora
+  # package names (fpm --depends overrides the .deb depends, not reuses them).
   linux-rpm:
     name: Linux .rpm package
     runs-on: ubuntu-latest
@@ -167,6 +119,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
       - name: Install system dependencies
         run: |
@@ -185,17 +138,16 @@ jobs:
         run: |
           fpm -s deb -t rpm \
             -n logic-wood-puzzle \
-            -v 0.1.0 \
-            --depends "alsa-lib, mesa-vulkan-drivers, libwayland-client, libxkbcommon" \
+            --depends "alsa-lib, mesa-vulkan-drivers, vulkan-loader, libwayland-client, libxkbcommon, xkbcommon-x11, libstdc++, libgcc" \
             target/debian/logic-wood-puzzle.deb
 
       - name: Verify .rpm contents
-        run: rpm -qlp logic-wood-puzzle-0.1.0-1.x86_64.rpm
+        run: rpm -qlp logic-wood-puzzle-*.x86_64.rpm
 
       - uses: actions/upload-artifact@v4
         with:
           name: logic-wood-puzzle-linux-rpm
-          path: logic-wood-puzzle-0.1.0-1.x86_64.rpm
+          path: logic-wood-puzzle-*.x86_64.rpm
 
   # Stage 2: Build unsigned macOS .app. Triggered on tags and main pushes.
   macos-app:
@@ -205,6 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
 
       - name: Install librsvg
         run: brew install librsvg
@@ -258,5 +211,5 @@ jobs:
           files: |
             artifacts/logic-wood-puzzle.deb
             artifacts/logic-wood-puzzle.AppImage
-            artifacts/logic-wood-puzzle-0.1.0-1.x86_64.rpm
+            artifacts/logic-wood-puzzle-*.x86_64.rpm
             artifacts/Logic Wood Puzzle.app.zip
