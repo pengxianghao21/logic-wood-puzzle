@@ -25,20 +25,32 @@ pub struct MetaState {
     pub show_break_reminder: bool,
     /// Game plugin registry — holds all available GamePlugin impls.
     pub registry: Registry,
+    /// Root data directory for persistence. `None` disables disk I/O (tests,
+    /// headless envs without a data dir). Production uses `dirs::data_dir()`.
+    pub(crate) data_dir: Option<std::path::PathBuf>,
 }
 
 impl MetaState {
-    /// Create a new MetaState with defaults (Chinese, sound on, no best times).
+    /// Create a new MetaState with defaults (Chinese, sound on), persisting to
+    /// the platform data directory.
     pub fn new() -> Self {
+        Self::with_data_dir(Self::data_dir())
+    }
+
+    /// Build a MetaState pinned to an explicit data directory. `None` makes the
+    /// state fully in-memory — used by tests so they never touch the developer's
+    /// real `best_times.json`.
+    pub(crate) fn with_data_dir(dir: Option<std::path::PathBuf>) -> Self {
         MetaState {
             language: Language::Chinese,
             cjk_available: false,
             sound_enabled: true,
-            best_times: Self::load_best_times(),
+            best_times: Self::load_best_times(dir.as_deref()),
             show_help: false,
             break_reminder_at: None,
             show_break_reminder: false,
             registry: Registry::new(),
+            data_dir: dir,
         }
     }
 
@@ -64,19 +76,15 @@ impl MetaState {
             .unwrap_or(false)
     }
 
-    fn load_best_times() -> HashMap<String, f64> {
-        Self::data_dir()
-            .and_then(|dir| {
-                let path = dir.join("best_times.json");
-                std::fs::read_to_string(path).ok()
-            })
+    fn load_best_times(dir: Option<&std::path::Path>) -> HashMap<String, f64> {
+        dir.and_then(|d| std::fs::read_to_string(d.join("best_times.json")).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
 
-    fn save_best_times(times: &HashMap<String, f64>) {
-        if let Some(dir) = Self::data_dir() {
-            let _ = std::fs::create_dir_all(&dir);
+    fn save_best_times(&self, times: &HashMap<String, f64>) {
+        if let Some(dir) = &self.data_dir {
+            let _ = std::fs::create_dir_all(dir);
             let path = dir.join("best_times.json");
             if let Ok(json) = serde_json::to_string_pretty(times) {
                 let _ = std::fs::write(path, json);
@@ -104,7 +112,7 @@ impl ProgressionSink for MetaState {
         };
         if is_best {
             self.best_times.insert(key.to_string(), elapsed_secs);
-            Self::save_best_times(&self.best_times);
+            self.save_best_times(&self.best_times);
         }
     }
 }
@@ -115,9 +123,9 @@ mod tests {
 
     #[test]
     fn test_progression_sink_records_best_time() {
-        let mut meta = MetaState::new();
-        // Clear any loaded best times from disk so the test is deterministic.
-        meta.best_times.clear();
+        // with_data_dir(None) ⇒ fully in-memory: the test never reads or
+        // overwrites the developer's real best_times.json.
+        let mut meta = MetaState::with_data_dir(None);
 
         meta.record_completion("test_mode", 60.0);
         assert_eq!(meta.best_time("test_mode"), Some(60.0));
@@ -133,7 +141,7 @@ mod tests {
 
     #[test]
     fn test_toggle_language() {
-        let mut meta = MetaState::new();
+        let mut meta = MetaState::with_data_dir(None);
         assert_eq!(meta.language, Language::Chinese);
         meta.toggle_language();
         assert_eq!(meta.language, Language::English);

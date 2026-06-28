@@ -1,9 +1,11 @@
-// Core game kinds and progression primitives.
-// Skeletons — concrete fields filled in #5 (meta/progression).
-
-use serde::{Deserialize, Serialize};
+// Core game kinds. Progression primitives (Tier/Stars) land with #5
+// (meta/progression); re-adding them then is a one-line change.
 
 /// Which game is active. Used by the Registry to look up the right GamePlugin.
+///
+/// Variants beyond `Tiling` are forward declarations for the Phase B games
+/// (memory / sudoku / sokoban); they are constructed when their plugins land.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GameKind {
     Tiling,
@@ -11,11 +13,3 @@ pub enum GameKind {
     Sudoku,
     Sokoban,
 }
-
-/// Progression tier (skeleton for #5 — wood-coin/level system).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tier(pub u32);
-
-/// Star rating for a completed level (skeleton for #5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stars(pub u8);

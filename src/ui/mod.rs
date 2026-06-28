@@ -9,7 +9,7 @@ mod draw;
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
-use crate::core::{Game, ProgressionSink};
+use crate::core::{Game, GameKind, ProgressionSink};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
 use crate::games::tiling::{
     Block, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel, PlaceAnimation,
@@ -135,18 +135,6 @@ pub struct PuzzleApp {
 }
 
 impl PuzzleApp {
-    pub fn new() -> (Self, Task<Message>) {
-        (
-            PuzzleApp {
-                tiling: TilingState::new(),
-                meta: MetaState::new(),
-                pattern_select: false,
-                show_settings: false,
-            },
-            Task::none(),
-        )
-    }
-
     pub fn title(&self) -> String {
         String::from("益智木质拼图 - Logic Wood Puzzle")
     }
@@ -567,6 +555,19 @@ impl PuzzleApp {
         let lang = &self.meta.language;
         let has_save = MetaState::data_dir_has_save();
 
+        // Registry→UI consumption (🟡 should-fix): the registered game's
+        // display_name drives a visible label. TODO(Phase B): a game-picker
+        // driven by `registry.all()`/`level_list()` lands when Memory arrives;
+        // the mode buttons below are GameMode-specific (Creative isn't in
+        // level_list(), whose entries are display Strings), so they can't be
+        // derived from it yet.
+        let game_label = self
+            .meta
+            .registry
+            .get(GameKind::Tiling)
+            .map(|plugin| plugin.display_name().to_string())
+            .unwrap_or_default();
+
         let btn_full = button(text(I18n::t(lang, I18nKey::FullBoard)).size(16))
             .padding([10, 24])
             .on_press(Message::SelectMode(GameMode::FullBoard));
@@ -587,6 +588,7 @@ impl PuzzleApp {
             text(I18n::t(lang, I18nKey::Title))
                 .size(38)
                 .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(game_label).size(14).color(Color::from_rgb(0.5, 0.52, 0.56)),
             text(I18n::t(lang, I18nKey::SelectMode))
                 .size(18)
                 .color(Color::from_rgb(0.45, 0.47, 0.52)),

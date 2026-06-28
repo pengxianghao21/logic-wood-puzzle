@@ -115,7 +115,7 @@ impl GamePlugin for TilingPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meta::Registry;
+    use crate::meta::registry::Registry;
 
     #[test]
     fn test_tiling_plugin_registered_in_registry() {

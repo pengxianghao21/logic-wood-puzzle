@@ -1,24 +1,12 @@
 // Core trait definitions — architectural seams for Phase A.
 //
-// These are SHELLS: the concrete implementations land in #3 (DifficultyScorer),
-// #4 (HintProvider), and #5 (ProgressionSink / meta fields). Defining them now
-// gives the GameState split and module migration a clean place to land.
+// `Game`, `GamePlugin`, and `ProgressionSink` are live today (impl'd by tiling
+// and meta). Difficulty/hint traits land with their concrete features (#3/#4).
 
 use iced::widget::canvas;
 use iced::{mouse, Rectangle};
 
 use super::kinds::GameKind;
-
-/// Scores difficulty of a level/mode (skeleton — impl in #3).
-pub trait DifficultyScorer {
-    fn difficulty_score(&self) -> u32;
-}
-
-/// Provides hints for a game (skeleton — impl in #4).
-pub trait HintProvider {
-    type Hint;
-    fn next_hint(&self) -> Option<Self::Hint>;
-}
 
 /// Sink for progression events — the single entry point for recording a level
 /// completion. Implemented by `MetaState`; called via `complete_level()`.

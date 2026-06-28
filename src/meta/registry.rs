@@ -1,8 +1,8 @@
 // Registry: maps GameKind → GamePlugin.
 //
 // The meta layer holds one Registry. At runtime, looking up a GameKind
-// returns the plugin that provides display name, level list, and (in #3/#4)
-// the DifficultyScorer / HintProvider impls.
+// returns the plugin that provides display name and level list. Difficulty /
+// hint hooks land with #3/#4.
 
 use crate::core::{GameKind, GamePlugin};
 

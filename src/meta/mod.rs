@@ -6,6 +6,4 @@
 pub mod registry;
 pub mod state;
 
-#[allow(unused_imports)]
-pub use registry::Registry;
 pub use state::MetaState;
