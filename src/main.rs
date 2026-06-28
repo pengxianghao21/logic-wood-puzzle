@@ -1,52 +1,42 @@
-mod block;
-mod board;
-mod game;
-mod solver;
+mod core;
+mod games;
+mod meta;
 mod sound;
 mod ui;
 
-use game::Language;
+use core::Language;
+use games::tiling;
+use meta::MetaState;
 use ui::PuzzleApp;
 
-/// Returns true if `--smoke` is present in the given arg list.
-///
-/// `--smoke` is a CI self-check: construct the core game state and exit 0
-/// immediately, bypassing GPU/window init. Used by the linux-smoke CI job to
-/// verify the binary links and core state construction succeeds without a
-/// real display — a real Rust panic (exit 101) is surfaced as a failure
-/// instead of being masked as a "headless CI limitation".
 fn has_smoke_flag(args: &[String]) -> bool {
     args.iter().any(|a| a == "--smoke")
 }
 
-/// Build the initial `PuzzleApp` (game state + tutorial gate), shared by the
-/// real entry point and the `--smoke` self-check so they cannot drift.
 fn build_initial_state(cjk_available: bool) -> PuzzleApp {
-    let mut game = game::GameState::new();
-    game.cjk_available = cjk_available;
-    // 如果没有 CJK 字体，默认使用英文
+    let mut tiling = tiling::TilingState::new();
+    let mut meta = MetaState::new();
+    meta.cjk_available = cjk_available;
     if !cjk_available {
-        game.language = Language::English;
+        meta.language = Language::English;
     }
-    // 首次启动显示教程
+    meta.registry.register(Box::new(tiling::TilingPlugin));
     if PuzzleApp::should_show_tutorial() {
-        game.phase = game::GamePhase::Tutorial(game::TutorialStep::Welcome);
+        tiling.phase = tiling::GamePhase::Tutorial(tiling::TutorialStep::Welcome);
     }
     PuzzleApp {
-        game,
+        tiling,
+        meta,
         pattern_select: false,
         show_settings: false,
     }
 }
 
-/// 加载系统中文字体 (macOS / Linux / Windows)，返回 (字体数据, 字体族名)
 fn load_cjk_font() -> Option<(Vec<u8>, &'static str)> {
     let candidates: &[(&str, &str)] = &[
-        // macOS
         ("/System/Library/Fonts/PingFang.ttc", "PingFang SC"),
         ("/System/Library/Fonts/STHeiti Light.ttc", "STHeiti"),
         ("/System/Library/Fonts/Hiragino Sans GB.ttc", "Hiragino Sans GB"),
-        // Linux (Ubuntu/Debian)
         (
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "Noto Sans CJK SC",
@@ -61,7 +51,6 @@ fn load_cjk_font() -> Option<(Vec<u8>, &'static str)> {
             "Droid Sans Fallback",
         ),
         ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "WenQuanYi Zen Hei"),
-        // Windows
         ("C:\\Windows\\Fonts\\msyh.ttc", "Microsoft YaHei"),
         ("C:\\Windows\\Fonts\\simsun.ttc", "SimSun"),
         ("C:\\Windows\\Fonts\\simhei.ttf", "SimHei"),
@@ -77,9 +66,6 @@ fn load_cjk_font() -> Option<(Vec<u8>, &'static str)> {
 fn main() -> Result<(), iced::Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if has_smoke_flag(&args) {
-        // Verify linking + core state construction, then exit. Audio is lazy
-        // (spawned in sound::play) and GPU only initializes in
-        // iced::application().run(), so neither is touched here.
         let _app = build_initial_state(load_cjk_font().is_some());
         println!("smoke: core state constructed OK");
         return Ok(());

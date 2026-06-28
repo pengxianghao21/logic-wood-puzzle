@@ -1,6 +1,7 @@
 // 多语言支持 — 类型安全的 i18n key
 
-use super::{LadderLevel, Language};
+use super::state::LadderLevel;
+use crate::core::Language;
 
 /// 多语言 key（编译期类型安全，避免字符串拼写错误）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
