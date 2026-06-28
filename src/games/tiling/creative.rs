@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Language;
+use crate::core::Language;
 
 /// 创意模式图案
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -6,8 +6,8 @@
 // 3. 最少变体优先排序（最受约束的积木先放）
 // 4. 避免不必要的 clone
 
-use crate::block::{Block, BlockType, CellOffset};
-use crate::board::{Board, BoardPos};
+use super::block::{Block, BlockType, CellOffset};
+use super::board::{Board, BoardPos};
 
 /// 求解器
 pub struct Solver;
@@ -270,8 +270,8 @@ impl Solver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::{Block, BlockType};
-    use crate::board::Board;
+    use crate::games::tiling::block::{Block, BlockType};
+    use crate::games::tiling::board::Board;
     use proptest::prelude::*;
 
     /// Helper: create a small board and matching blocks for testing

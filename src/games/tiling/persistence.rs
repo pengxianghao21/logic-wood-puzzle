@@ -1,14 +1,17 @@
-// 持久化：存档和最佳成绩
+// Persistence: save/load game state.
+//
+// save_game/load_game need both TilingState (board, tray, mode) and
+// MetaState (language). best_times persistence moved to MetaState.
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-use crate::block::{Block, BlockType};
-use crate::board::{Board, BoardPos};
+use super::block::{Block, BlockType};
+use super::board::{Board, BoardPos};
+use super::state::{GameMode, GamePhase, TilingState};
+use crate::core::Language;
+use crate::meta::MetaState;
 
-use super::{GameMode, GamePhase, GameState, Language};
-
-/// 存档数据结构
 #[derive(Serialize, Deserialize)]
 struct SaveData {
     mode: GameMode,
@@ -37,44 +40,9 @@ struct SavedTrayBlock {
     flipped: bool,
 }
 
-impl GameState {
-    /// 获取持久化目录
-    fn data_dir() -> Option<std::path::PathBuf> {
-        dirs::data_dir().map(|d| d.join("logic-wood-puzzle"))
-    }
-
-    /// 检查是否有存档
-    pub fn data_dir_has_save() -> bool {
-        Self::data_dir()
-            .map(|dir| dir.join("save.json").exists())
-            .unwrap_or(false)
-    }
-
-    /// 加载最佳成绩
-    pub(super) fn load_best_times() -> std::collections::HashMap<String, f64> {
-        Self::data_dir()
-            .and_then(|dir| {
-                let path = dir.join("best_times.json");
-                std::fs::read_to_string(path).ok()
-            })
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    /// 保存最佳成绩
-    pub(super) fn save_best_times(times: &std::collections::HashMap<String, f64>) {
-        if let Some(dir) = Self::data_dir() {
-            let _ = std::fs::create_dir_all(&dir);
-            let path = dir.join("best_times.json");
-            if let Ok(json) = serde_json::to_string_pretty(times) {
-                let _ = std::fs::write(path, json);
-            }
-        }
-    }
-
-    /// 保存游戏状态
-    pub fn save_game(&self) {
-        if let Some(dir) = Self::data_dir() {
+impl TilingState {
+    pub fn save_game(&self, meta: &MetaState) {
+        if let Some(dir) = MetaState::data_dir() {
             let _ = std::fs::create_dir_all(&dir);
             let save = SaveData {
                 mode: self.mode,
@@ -103,7 +71,7 @@ impl GameState {
                     })
                     .collect(),
                 elapsed_secs: self.elapsed_secs,
-                language: self.language.clone(),
+                language: meta.language.clone(),
             };
             let path = dir.join("save.json");
             if let Ok(json) = serde_json::to_string_pretty(&save) {
@@ -112,9 +80,8 @@ impl GameState {
         }
     }
 
-    /// 加载游戏状态
-    pub fn load_game(&mut self) -> bool {
-        let save: SaveData = match Self::data_dir()
+    pub fn load_game(&mut self, meta: &mut MetaState) -> bool {
+        let save: SaveData = match MetaState::data_dir()
             .and_then(|dir| std::fs::read_to_string(dir.join("save.json")).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
         {
@@ -125,12 +92,10 @@ impl GameState {
         self.mode = save.mode;
         self.phase = GamePhase::Playing;
         self.board = Board::new(save.board_active_cols);
-        self.language = save.language;
+        meta.language = save.language;
         self.elapsed_secs = save.elapsed_secs;
-        // 恢复 start_time 使计时器从保存的时间继续
         self.start_time = Some(Instant::now() - std::time::Duration::from_secs_f64(save.elapsed_secs));
 
-        // 恢复已放置的积木
         for sp in &save.placed {
             let mut block = Block::new(sp.block_type);
             block.rotation = sp.rotation;
@@ -143,7 +108,6 @@ impl GameState {
             self.board.try_place(sp.block_id, &block, origin);
         }
 
-        // 恢复托盘
         self.tray_blocks = save
             .tray
             .iter()
@@ -164,8 +128,7 @@ impl GameState {
         self.solution_anim = None;
         self.status_message = None;
 
-        // 删除存档文件
-        if let Some(dir) = Self::data_dir() {
+        if let Some(dir) = MetaState::data_dir() {
             let _ = std::fs::remove_file(dir.join("save.json"));
         }
 

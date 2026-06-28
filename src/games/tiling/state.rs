@@ -1,16 +1,110 @@
-// 游戏状态核心方法
+// TilingState: tiling-specific game state.
+//
+// Split from the former monolithic GameState. Game-agnostic fields
+// (language, sound, best_times, break-reminder) moved to MetaState.
+// TilingState owns only the board, tray, drag, undo/redo, and animation state.
 
 use std::time::Instant;
 
-use crate::block::{Block, BlockType};
-use crate::board::Board;
+use serde::{Deserialize, Serialize};
 
-use super::animation::WinAnimation;
+use super::animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation, UndoAction, WinAnimation};
+use super::block::{Block, BlockType};
+use super::board::Board;
 use super::creative::CreativePattern;
-use super::{GameMode, GamePhase, GameState, LadderLevel, Language, UndoAction};
+use crate::meta::MetaState;
 
-impl GameState {
-    /// 根据模式初始化游戏
+/// Tiling game mode (internal to the tiling game, NOT the GameKind selection layer).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum GameMode {
+    FullBoard,
+    Ladder(LadderLevel),
+    FreePlay,
+}
+
+/// Ladder challenge level.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LadderLevel {
+    Level1, // 6x4 = 24 cells
+    Level2, // 6x6 = 36 cells
+    Level3, // 6x9 = 54 cells
+    Level4, // 6x10 = 60 cells
+    Level5, // 6x11 = 66 cells (full)
+}
+
+/// Game phase.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GamePhase {
+    ModeSelection,
+    Tutorial(TutorialStep),
+    Playing,
+    Won,
+}
+
+/// Tutorial step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TutorialStep {
+    Welcome,
+    Rotate,
+    Remove,
+    Hint,
+    Ready,
+}
+
+/// Tiling game state (board + tray + drag + undo/redo + animations).
+#[derive(Clone, Debug)]
+pub struct TilingState {
+    pub phase: GamePhase,
+    pub mode: GameMode,
+    pub board: Board,
+    pub tray_blocks: Vec<(usize, Block)>,
+    pub dragging: Option<DragState>,
+    pub selected_block: Option<usize>,
+    pub hint_highlight: Option<HintHighlight>,
+    pub hint_level: u8,
+    pub solution_anim: Option<SolutionAnimation>,
+    pub status_message: Option<String>,
+    pub undo_stack: Vec<UndoAction>,
+    pub redo_stack: Vec<UndoAction>,
+    pub start_time: Option<Instant>,
+    pub elapsed_secs: f64,
+    pub hint_count: u32,
+    pub attempt_count: u32,
+    pub creative_pattern: Option<CreativePattern>,
+    pub place_anim: Option<PlaceAnimation>,
+    pub win_anim: Option<WinAnimation>,
+}
+
+impl TilingState {
+    pub fn new() -> Self {
+        TilingState {
+            phase: GamePhase::ModeSelection,
+            mode: GameMode::FullBoard,
+            board: Board::new(12),
+            tray_blocks: Vec::new(),
+            dragging: None,
+            selected_block: None,
+            hint_highlight: None,
+            hint_level: 0,
+            solution_anim: None,
+            status_message: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            start_time: None,
+            elapsed_secs: 0.0,
+            hint_count: 0,
+            attempt_count: 0,
+            creative_pattern: None,
+            place_anim: None,
+            win_anim: None,
+        }
+    }
+
+    /// Tray start x-coordinate (depends on board width).
+    pub fn tray_start_x(&self) -> f32 {
+        super::BOARD_OFFSET_X + self.board.active_cols as f32 * super::CELL_SIZE + super::TRAY_OFFSET_X
+    }
+
     pub fn start_game(&mut self, mode: GameMode) {
         self.mode = mode;
         self.phase = GamePhase::Playing;
@@ -26,17 +120,13 @@ impl GameState {
         self.elapsed_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
-        self.show_help = false;
         self.creative_pattern = None;
         self.place_anim = None;
         self.win_anim = None;
 
         let (active_cols, blocks) = match &mode {
             GameMode::FullBoard => (11, Block::create_inventory()),
-            GameMode::Ladder(level) => {
-                let (cols, blocks) = Self::ladder_config(level);
-                (cols, blocks)
-            }
+            GameMode::Ladder(level) => Self::ladder_config(level),
             GameMode::FreePlay => (11, Block::create_inventory()),
         };
 
@@ -44,12 +134,9 @@ impl GameState {
         self.tray_blocks = blocks.into_iter().enumerate().collect();
     }
 
-    /// 获取阶梯闯关各级别的配置（active_cols, 积木子集）
     fn ladder_config(level: &LadderLevel) -> (usize, Vec<Block>) {
         match level {
             LadderLevel::Level1 => {
-                // 6×4 = 24 cells
-                // 2×C(4) + 4×D(3) = 8 + 12 = 20, + B(4) = 24
                 let blocks = vec![
                     Block::new(BlockType::C),
                     Block::new(BlockType::C),
@@ -62,8 +149,6 @@ impl GameState {
                 (4, blocks)
             }
             LadderLevel::Level2 => {
-                // 6×6 = 36 cells
-                // 2×A(3) + 2×C(4) + 2×E(4) + 1×F(4) + 1×G(4) + 1×J(5) + 1×Filler(1) = 6+8+8+4+4+5+1 = 36
                 let blocks = vec![
                     Block::new(BlockType::A),
                     Block::new(BlockType::A),
@@ -79,9 +164,6 @@ impl GameState {
                 (6, blocks)
             }
             LadderLevel::Level3 => {
-                // 6×9 = 54 cells
-                // 2×A(3) + 2×B(4) + 2×C(4) + 2×D(3) + 2×E(4) + 1×F(4) + 1×G(4) + 2×H(4) + 1×I(2)
-                // = 6+8+8+6+8+4+4+8+2 = 54
                 let blocks = vec![
                     Block::new(BlockType::A),
                     Block::new(BlockType::A),
@@ -102,9 +184,6 @@ impl GameState {
                 (9, blocks)
             }
             LadderLevel::Level4 => {
-                // 6×10 = 60 cells
-                // 2×A(3) + 2×B(4) + 2×C(4) + 2×D(3) + 2×E(4) + 1×F(4) + 1×G(4) + 2×H(4) + 1×I(2) + 1×J(5) + 1×Filler(1)
-                // = 6+8+8+6+8+4+4+8+2+5+1 = 60
                 let blocks = vec![
                     Block::new(BlockType::A),
                     Block::new(BlockType::A),
@@ -126,20 +205,15 @@ impl GameState {
                 ];
                 (10, blocks)
             }
-            LadderLevel::Level5 => {
-                // 6×11 = 66 cells — same as full board
-                (11, Block::create_inventory())
-            }
+            LadderLevel::Level5 => (11, Block::create_inventory()),
         }
     }
 
-    /// 重置当前游戏：清空底盘，恢复托盘
     pub fn reset(&mut self) {
         let mode = self.mode;
         self.start_game(mode);
     }
 
-    /// 新游戏：返回模式选择界面
     pub fn new_game(&mut self) {
         self.phase = GamePhase::ModeSelection;
         self.board.clear();
@@ -156,13 +230,11 @@ impl GameState {
         self.elapsed_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
-        self.show_help = false;
         self.creative_pattern = None;
         self.place_anim = None;
         self.win_anim = None;
     }
 
-    /// 启动创意模式
     pub fn start_creative(&mut self, pattern: CreativePattern) {
         self.mode = GameMode::FreePlay;
         self.phase = GamePhase::Playing;
@@ -178,7 +250,6 @@ impl GameState {
         self.elapsed_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
-        self.show_help = false;
         self.place_anim = None;
         self.win_anim = None;
         self.creative_pattern = Some(pattern);
@@ -187,7 +258,6 @@ impl GameState {
         self.tray_blocks = Block::create_inventory().into_iter().enumerate().collect();
     }
 
-    /// 检查创意模式是否完成（图案区域全部填满）
     pub fn check_creative_complete(&self) -> bool {
         if let Some(ref pattern) = self.creative_pattern {
             let targets = pattern.target_cells();
@@ -199,7 +269,6 @@ impl GameState {
         }
     }
 
-    /// 生成胜利粒子
     pub fn spawn_win_particles(&mut self) {
         let mut particles = Vec::new();
         let colors = [
@@ -212,8 +281,8 @@ impl GameState {
             iced::Color::from_rgb(0.60, 0.35, 0.75),
             iced::Color::from_rgb(0.90, 0.55, 0.70),
         ];
-        let center_x = 24.0 + (self.board.active_cols as f32 * 45.0) / 2.0;
-        let center_y = 14.0 + (self.board.rows as f32 * 45.0) / 2.0;
+        let center_x = super::BOARD_OFFSET_X + (self.board.active_cols as f32 * super::CELL_SIZE) / 2.0;
+        let center_y = super::BOARD_OFFSET_Y + (self.board.rows as f32 * super::CELL_SIZE) / 2.0;
         let mut seed: u32 = 12345;
         for i in 0..60 {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
@@ -235,14 +304,13 @@ impl GameState {
         });
     }
 
-    /// 更新粒子动画
     pub fn tick_win_anim(&mut self) {
         if let Some(ref mut anim) = self.win_anim {
             anim.frames_remaining = anim.frames_remaining.saturating_sub(1);
             for p in &mut anim.particles {
                 p.x += p.vx;
                 p.y += p.vy;
-                p.vy += 0.05; // 重力
+                p.vy += 0.05;
                 p.life -= 1.0 / 90.0;
             }
             anim.particles.retain(|p| p.life > 0.0);
@@ -252,30 +320,26 @@ impl GameState {
         }
     }
 
-    /// 获取当前活跃底盘面积
     pub fn active_area(&self) -> usize {
         self.board.rows * self.board.active_cols
     }
 
-    /// 获取托盘中积木的总面积
     pub fn tray_total_area(&self) -> usize {
         self.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum()
     }
 
-    /// 更新计时器
-    pub fn tick_timer(&mut self) {
+    /// Update timer + break reminder (needs MetaState for reminder state).
+    pub fn tick_timer(&mut self, meta: &mut MetaState) {
         if let Some(start) = self.start_time {
             self.elapsed_secs = start.elapsed().as_secs_f64();
-            // 每 30 分钟（1800 秒）提醒休息
-            let last = self.break_reminder_at.unwrap_or(0.0);
-            if self.elapsed_secs - last >= 1800.0 && !self.show_break_reminder {
-                self.show_break_reminder = true;
-                self.break_reminder_at = Some(self.elapsed_secs);
+            let last = meta.break_reminder_at.unwrap_or(0.0);
+            if self.elapsed_secs - last >= 1800.0 && !meta.show_break_reminder {
+                meta.show_break_reminder = true;
+                meta.break_reminder_at = Some(self.elapsed_secs);
             }
         }
     }
 
-    /// 格式化已用时间
     pub fn format_elapsed(&self) -> String {
         let secs = self.elapsed_secs as u64;
         let mins = secs / 60;
@@ -283,7 +347,6 @@ impl GameState {
         format!("{mins:02}:{s:02}")
     }
 
-    /// 模式的字符串 key（用于 best_times）
     pub fn mode_key(mode: &GameMode) -> String {
         match mode {
             GameMode::FullBoard => "full".to_string(),
@@ -292,27 +355,12 @@ impl GameState {
         }
     }
 
-    /// 记录完成时间，如果是最佳成绩则更新
-    pub fn record_completion(&mut self) {
+    /// Best time for the current mode (needs MetaState for the best_times map).
+    pub fn best_time_for_current(&self, meta: &MetaState) -> Option<f64> {
         let key = Self::mode_key(&self.mode);
-        let elapsed = self.elapsed_secs;
-        let is_best = match self.best_times.get(&key) {
-            Some(&prev) => elapsed < prev,
-            None => true,
-        };
-        if is_best {
-            self.best_times.insert(key, elapsed);
-            Self::save_best_times(&self.best_times);
-        }
+        meta.best_times.get(&key).copied()
     }
 
-    /// 获取当前模式的最佳成绩
-    pub fn best_time_for_current(&self) -> Option<f64> {
-        let key = Self::mode_key(&self.mode);
-        self.best_times.get(&key).copied()
-    }
-
-    /// 撤销上一步操作
     pub fn undo(&mut self) {
         if let Some(action) = self.undo_stack.pop() {
             match action.clone() {
@@ -322,7 +370,6 @@ impl GameState {
                     origin: _,
                     tray_index,
                 } => {
-                    // 撤销放置 = 从底盘移除，放回托盘
                     if let Some(placed) = self.board.remove_block(block_id) {
                         let idx = tray_index.min(self.tray_blocks.len());
                         self.tray_blocks.insert(idx, (placed.block_id, placed.block));
@@ -333,7 +380,6 @@ impl GameState {
                     block,
                     origin,
                 } => {
-                    // 撤销移除 = 放回底盘，从托盘移除
                     if self.board.try_place(block_id, &block, origin) {
                         if let Some(idx) = self.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                             self.tray_blocks.remove(idx);
@@ -342,14 +388,12 @@ impl GameState {
                 }
             }
             self.redo_stack.push(action);
-            // 撤销后如果之前是 Won 状态，回到 Playing
             if self.phase == GamePhase::Won {
                 self.phase = GamePhase::Playing;
             }
         }
     }
 
-    /// 重做上一步撤销的操作
     pub fn redo(&mut self) {
         if let Some(action) = self.redo_stack.pop() {
             match action.clone() {
@@ -359,7 +403,6 @@ impl GameState {
                     origin,
                     tray_index: _,
                 } => {
-                    // 重做放置 = 放到底盘，从托盘移除
                     if let Some(idx) = self.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                         self.tray_blocks.remove(idx);
                     }
@@ -373,7 +416,6 @@ impl GameState {
                     block: _,
                     origin: _,
                 } => {
-                    // 重做移除 = 从底盘移除，放回托盘
                     if let Some(placed) = self.board.remove_block(block_id) {
                         self.tray_blocks.push((placed.block_id, placed.block));
                     }
@@ -382,12 +424,162 @@ impl GameState {
             self.undo_stack.push(action);
         }
     }
+}
 
-    /// 切换语言
-    pub fn toggle_language(&mut self) {
-        self.language = match self.language {
-            Language::Chinese => Language::English,
-            Language::English => Language::Chinese,
-        };
+impl Default for TilingState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::board::BoardPos;
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_game_mode() -> impl Strategy<Value = GameMode> {
+        prop_oneof![
+            Just(GameMode::FullBoard),
+            Just(GameMode::Ladder(LadderLevel::Level1)),
+            Just(GameMode::Ladder(LadderLevel::Level2)),
+            Just(GameMode::Ladder(LadderLevel::Level3)),
+            Just(GameMode::Ladder(LadderLevel::Level4)),
+            Just(GameMode::Ladder(LadderLevel::Level5)),
+            Just(GameMode::FreePlay),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        #[test]
+        fn prop_block_area_conservation(mode in arb_game_mode()) {
+            let mut state = TilingState::new();
+            state.start_game(mode);
+
+            let board_area = state.active_area();
+            let block_area = state.tray_total_area();
+
+            prop_assert_eq!(block_area, board_area,
+                "Block total area ({}) must equal active board area ({})",
+                block_area, board_area);
+        }
+    }
+
+    #[test]
+    fn test_fullboard_mode() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::FullBoard);
+        assert_eq!(state.phase, GamePhase::Playing);
+        assert_eq!(state.board.rows, 6);
+        assert_eq!(state.board.active_cols, 11);
+        assert_eq!(state.tray_blocks.len(), 19);
+    }
+
+    #[test]
+    fn test_ladder_level1() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        assert_eq!(state.board.active_cols, 4);
+        let area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(area, 6 * 4);
+    }
+
+    #[test]
+    fn test_ladder_level2() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level2));
+        assert_eq!(state.board.active_cols, 6);
+        let area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(area, 6 * 6);
+    }
+
+    #[test]
+    fn test_ladder_level3() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level3));
+        assert_eq!(state.board.active_cols, 9);
+        let area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(area, 6 * 9);
+    }
+
+    #[test]
+    fn test_ladder_level4() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level4));
+        assert_eq!(state.board.active_cols, 10);
+        let area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(area, 6 * 10);
+    }
+
+    #[test]
+    fn test_ladder_level5() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level5));
+        assert_eq!(state.board.active_cols, 11);
+        let area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(area, 6 * 11);
+    }
+
+    #[test]
+    fn test_reset_clears_board_restores_tray() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::FullBoard);
+        let tray_count = state.tray_blocks.len();
+
+        let (id, block) = state.tray_blocks[0].clone();
+        let origin = BoardPos { row: 0, col: 0 };
+        if state.board.is_valid_placement(&block, origin) {
+            state.board.try_place(id, &block, origin);
+            state.tray_blocks.remove(0);
+        }
+
+        state.reset();
+        assert_eq!(state.tray_blocks.len(), tray_count);
+        assert!(!state.board.is_full());
+        assert_eq!(state.phase, GamePhase::Playing);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        #[test]
+        fn prop_tray_board_round_trip(mode in arb_game_mode()) {
+            let mut state = TilingState::new();
+            state.start_game(mode);
+
+            let tray_count_before = state.tray_blocks.len();
+            if tray_count_before == 0 {
+                return Ok(());
+            }
+
+            let (block_id, block) = state.tray_blocks[0].clone();
+
+            let origin = BoardPos { row: 0, col: 0 };
+            if state.board.is_valid_placement(&block, origin) {
+                state.board.try_place(block_id, &block, origin);
+                state.tray_blocks.remove(0);
+
+                prop_assert_eq!(state.tray_blocks.len(), tray_count_before - 1,
+                    "Tray should have one fewer block after placement");
+
+                let removed = state.board.remove_block(block_id);
+                prop_assert!(removed.is_some(), "Should be able to remove placed block");
+
+                let removed = removed.unwrap();
+                state.tray_blocks.insert(0, (removed.block_id, removed.block));
+
+                prop_assert_eq!(state.tray_blocks.len(), tray_count_before,
+                    "Tray should be restored after round-trip");
+
+                for &(dr, dc) in &block.cells {
+                    let r = (origin.row as i8 + dr) as usize;
+                    let c = (origin.col as i8 + dc) as usize;
+                    prop_assert_eq!(state.board.grid[r][c], None,
+                        "Cell ({},{}) should be empty after removal", r, c);
+                }
+            }
+        }
     }
 }

@@ -3,14 +3,14 @@
 use iced::widget::canvas;
 use iced::{Color, Point, Size};
 
-use crate::block::Block;
-use crate::board::Board;
-use crate::game::{GameState, HintHighlight, I18n, I18nKey};
-
-use super::{
-    cjk_font, compute_tray_layout, CanvasState, BG_BOTTOM, BG_TOP, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_EMPTY_COLOR,
-    CELL_SIZE, GRID_COLOR, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, PANEL_BG, PANEL_BORDER, SHADOW_COLOR, TRAY_CELL_SIZE,
+use crate::games::tiling::compute_tray_layout;
+use crate::games::tiling::{Block, Board, HintHighlight, I18n, I18nKey, TilingCanvasState, TilingState};
+use crate::games::tiling::{
+    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE,
 };
+use crate::meta::MetaState;
+
+use super::{cjk_font, BG_BOTTOM, BG_TOP, CELL_EMPTY_COLOR, GRID_COLOR, PANEL_BG, PANEL_BORDER, SHADOW_COLOR};
 
 /// Liquid Glass 风格积木单元格：渐变填充 + 高光 + 阴影 + 内发光
 pub fn draw_glass_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
@@ -176,7 +176,7 @@ pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
 }
 
 /// 绘制无效放置闪烁效果
-pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &CanvasState, board: &Board) {
+pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board) {
     if state.invalid_flash_remaining > 0 {
         let alpha = (state.invalid_flash_remaining as f32 / INVALID_FLASH_FRAMES as f32) * 0.4;
         let flash_color = Color::from_rgba(1.0, 0.15, 0.15, alpha);
@@ -260,11 +260,10 @@ pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight, hint
 }
 
 /// 绘制拖拽预览和跟随鼠标的积木
-pub fn draw_drag_preview(frame: &mut canvas::Frame, game: &GameState) {
-    if let Some(ref drag) = game.dragging {
-        // 吸附预览
+pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
+    if let Some(ref drag) = tiling.dragging {
         if let Some(snap) = drag.snap_pos {
-            let valid = game.board.is_valid_placement(&drag.block, snap);
+            let valid = tiling.board.is_valid_placement(&drag.block, snap);
             let preview_color = if valid {
                 let base = Block::color(drag.block.block_type);
                 Color::from_rgba(base.r, base.g, base.b, 0.35)
@@ -312,19 +311,19 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, game: &GameState) {
 }
 
 /// 绘制托盘（多列布局）
-pub fn draw_tray(frame: &mut canvas::Frame, game: &GameState, tray_start_x: f32) {
+pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaState, tray_start_x: f32) {
     frame.fill_text(canvas::Text {
-        content: I18n::t(&game.language, I18nKey::Tray).to_string(),
+        content: I18n::t(&meta.language, I18nKey::Tray).to_string(),
         position: Point::new(tray_start_x, BOARD_OFFSET_Y - 2.0),
         color: Color::from_rgb(0.4, 0.42, 0.48),
         size: iced::Pixels(13.0),
-        font: cjk_font(game.cjk_available),
+        font: cjk_font(meta.cjk_available),
         ..canvas::Text::default()
     });
 
-    let layout = compute_tray_layout(&game.tray_blocks, tray_start_x);
+    let layout = compute_tray_layout(&tiling.tray_blocks, tray_start_x);
     for (id, bx, by) in &layout {
-        if let Some((_, block)) = game.tray_blocks.iter().find(|(bid, _)| bid == id) {
+        if let Some((_, block)) = tiling.tray_blocks.iter().find(|(bid, _)| bid == id) {
             let color = Block::color(block.block_type);
             for &(r, c) in &block.cells {
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
@@ -336,19 +335,18 @@ pub fn draw_tray(frame: &mut canvas::Frame, game: &GameState, tray_start_x: f32)
 }
 
 /// 绘制创意模式图案轮廓（目标区域高亮）
-pub fn draw_creative_pattern(frame: &mut canvas::Frame, game: &GameState) {
-    if let Some(ref pattern) = game.creative_pattern {
+pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
+    if let Some(ref pattern) = tiling.creative_pattern {
         let targets = pattern.target_cells();
         let border_color = Color::from_rgba(0.3, 0.7, 0.9, 0.35);
         let border_stroke = canvas::Stroke::default()
             .with_color(Color::from_rgba(0.3, 0.6, 0.85, 0.5))
             .with_width(1.5);
         for &(r, c) in &targets {
-            if r < game.board.rows && c < game.board.active_cols {
+            if r < tiling.board.rows && c < tiling.board.active_cols {
                 let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
                 let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-                // 只高亮空格子（未被积木占据的目标格）
-                if game.board.grid[r][c].is_none() {
+                if tiling.board.grid[r][c].is_none() {
                     frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), border_color);
                     frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), border_stroke);
                 }
@@ -358,9 +356,14 @@ pub fn draw_creative_pattern(frame: &mut canvas::Frame, game: &GameState) {
 }
 
 /// 绘制放置成功微弹动画（缩放效果）
-pub fn draw_place_animation(frame: &mut canvas::Frame, game: &GameState) {
-    if let Some(ref anim) = game.place_anim {
-        if let Some(pb) = game.board.placed_blocks.iter().find(|pb| pb.block_id == anim.block_id) {
+pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
+    if let Some(ref anim) = tiling.place_anim {
+        if let Some(pb) = tiling
+            .board
+            .placed_blocks
+            .iter()
+            .find(|pb| pb.block_id == anim.block_id)
+        {
             // 弹性缩放：从 1.08 缩回 1.0
             let progress = 1.0 - (anim.frames_remaining as f32 / 8.0);
             let scale = 1.0 + 0.08 * (1.0 - progress) * (std::f32::consts::PI * progress).sin();
@@ -386,8 +389,8 @@ pub fn draw_place_animation(frame: &mut canvas::Frame, game: &GameState) {
 }
 
 /// 绘制胜利粒子效果
-pub fn draw_win_particles(frame: &mut canvas::Frame, game: &GameState) {
-    if let Some(ref anim) = game.win_anim {
+pub fn draw_win_particles(frame: &mut canvas::Frame, tiling: &TilingState) {
+    if let Some(ref anim) = tiling.win_anim {
         for p in &anim.particles {
             let alpha = p.life.max(0.0);
             let size = 3.0 + 4.0 * alpha;

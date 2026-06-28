@@ -1,6 +1,6 @@
 // Board module: 底盘网格管理、放置验证
 
-use crate::block::Block;
+use super::block::Block;
 
 /// 底盘上的坐标
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -119,7 +119,7 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::{BlockType, ALL_BLOCK_TYPES};
+    use crate::games::tiling::block::{BlockType, ALL_BLOCK_TYPES};
     use proptest::prelude::*;
 
     fn arb_block_type() -> impl Strategy<Value = BlockType> {

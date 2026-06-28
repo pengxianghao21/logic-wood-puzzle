@@ -1,7 +1,7 @@
 // 动画和拖拽状态
 
-use crate::block::Block;
-use crate::board::BoardPos;
+use super::block::Block;
+use super::board::BoardPos;
 
 /// 拖拽状态
 #[derive(Clone, Debug)]
