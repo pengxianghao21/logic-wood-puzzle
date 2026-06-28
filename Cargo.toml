@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "益智木质拼图 - A tiling puzzle game built with Rust and iced"
 license = "MIT"
-repository = "https://github.com/user/logic-wood-puzzle"
+repository = "https://github.com/pengxianghao21/logic-wood-puzzle"
 keywords = ["puzzle", "game", "tiling", "iced"]
 categories = ["games"]
 
@@ -17,3 +17,19 @@ rodio = "0.19"
 
 [dev-dependencies]
 proptest = "1.5"
+
+# cargo-deb metadata for .deb packaging.
+# Build with: cargo deb --output target/debian/logic-wood-puzzle_0.1.0_amd64.deb
+[package.metadata.deb]
+maintainer = "pengxianghao21 <pengxiang.hao21@gmail.com>"
+copyright = "2025, pengxianghao21 <pengxiang.hao21@gmail.com>"
+license-file = ["LICENSE", "0"]
+depends = "libasound2, libc6, libgcc-s1, libstdc++6, libvulkan1, libwayland-client0, libxkbcommon0"
+section = "games"
+priority = "optional"
+assets = [
+    ["target/release/logic-wood-puzzle", "usr/bin/logic-wood-puzzle", "755"],
+    ["assets/logo.svg", "usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg", "644"],
+    ["assets/logic-wood-puzzle.desktop", "usr/share/applications/logic-wood-puzzle.desktop", "644"],
+    ["README.md", "usr/share/doc/logic-wood-puzzle/README.md", "644"],
+]
