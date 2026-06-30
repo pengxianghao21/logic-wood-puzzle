@@ -209,7 +209,7 @@ impl Solver {
         poll_counter: &mut u32,
     ) -> SearchResult {
         *poll_counter = poll_counter.wrapping_add(1);
-        if *poll_counter % CANCEL_POLL_INTERVAL == 0 && cancel.load(Ordering::Relaxed) {
+        if (*poll_counter).is_multiple_of(CANCEL_POLL_INTERVAL) && cancel.load(Ordering::Relaxed) {
             return SearchResult::Cancelled;
         }
 
