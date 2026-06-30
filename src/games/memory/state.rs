@@ -269,8 +269,9 @@ impl MemoryState {
     /// flip was accepted.
     ///
     /// When the second card is flipped: a match promotes both to `Matched` and
-    /// clears the turn; a mismatch locks input until `resolve_mismatch()` is
-    /// called (the UI drives the timing via `tick`).
+    /// clears the turn; a mismatch locks input and arms the show timer, so
+    /// `tick` auto-resolves (flips both back) after `mismatch_show_secs`. The
+    /// UI never has to arm the timer itself — `tick` is self-sufficient.
     pub fn flip_card(&mut self, index: usize) -> bool {
         if self.input_locked {
             return false;
@@ -303,8 +304,13 @@ impl MemoryState {
                     self.phase = MemoryPhase::Won;
                 }
             } else {
-                // Mismatch — lock until the UI resolves.
+                // Mismatch — lock input and arm the show timer here so `tick`
+                // is self-sufficient: it counts this down and auto-resolves
+                // after `mismatch_show_secs`. preview_remaining is ≤0 after the
+                // preview phase, so without arming, `tick` would resolve on the
+                // very next frame and the player would never see the 2nd card.
                 self.input_locked = true;
+                self.preview_remaining = self.difficulty.mismatch_show_secs();
             }
         }
         true
@@ -353,12 +359,6 @@ impl MemoryState {
             }
             MemoryPhase::Won | MemoryPhase::DifficultySelection => {}
         }
-    }
-
-    /// Arm the mismatch timer (called by `flip_card` indirectly via the UI
-    /// layer when it detects `input_locked` just became true).
-    pub fn arm_mismatch_timer(&mut self) {
-        self.preview_remaining = self.difficulty.mismatch_show_secs();
     }
 
     // --- hints (PRD §六) ---------------------------------------------------
@@ -725,8 +725,14 @@ mod tests {
         assert_eq!(s.flipped_this_turn.len(), 2);
         // Input locked — further flips rejected.
         assert!(!s.flip_card(0));
-        s.arm_mismatch_timer();
-        s.tick(s.difficulty.mismatch_show_secs() + 0.01);
+        // Regression (review #1): flip_card must arm the show timer itself;
+        // otherwise preview_remaining stays ≤0 from preview and tick resolves
+        // on the next frame, so the player never sees the 2nd card.
+        s.tick(s.difficulty.mismatch_show_secs() - 0.01);
+        assert!(s.input_locked, "mismatch must stay visible for the show period");
+        assert_eq!(s.cards[a].state, CardState::FaceUp);
+        assert_eq!(s.cards[b].state, CardState::FaceUp);
+        s.tick(0.02);
         assert!(!s.input_locked, "input must unlock after mismatch resolves");
         assert_eq!(s.cards[a].state, CardState::FaceDown);
         assert_eq!(s.cards[b].state, CardState::FaceDown);
