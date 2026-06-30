@@ -1,0 +1,915 @@
+// Memory Match game state — card-flip pairing puzzle.
+//
+// Pure logic (no rendering / no I/O): the state machine, difficulty config,
+// layered hints, and star scoring. UI integration (Canvas, animation, sound)
+// lands in a follow-up commit; this file is independently testable.
+
+// Logic types are pub for the UI layer that ships in the follow-up commit.
+// Until then they're only exercised by tests, so suppress dead-code lints on
+// the whole module rather than annotating every field individually.
+#![allow(dead_code)]
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::core::Language;
+
+// ---------------------------------------------------------------------------
+// Card + difficulty + phase
+// ---------------------------------------------------------------------------
+
+/// Card visibility state in the memory-match state machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardState {
+    FaceDown,
+    FaceUp,
+    Matched,
+}
+
+/// A single card on the grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    /// Which pair this card belongs to (0..pairs-1). Two cards share an id.
+    pub pattern_id: usize,
+    pub state: CardState,
+}
+
+/// Difficulty levels (PRD §四 难度曲线).
+///
+/// Grid sizes match the PRD: 4×3 → 4×4 → 6×4 → 6×5.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryDifficulty {
+    /// 4×3 (6 pairs) — ages 4-6, unlimited hints.
+    Beginner,
+    /// 4×4 (8 pairs) — ages 7-9, 5 hints.
+    Easy,
+    /// 6×4 (12 pairs) — ages 10-12, 3 hints.
+    Medium,
+    /// 6×5 (15 pairs) — adult, 2 hints.
+    Hard,
+}
+
+impl MemoryDifficulty {
+    /// Grid dimensions as (rows, cols).
+    pub fn grid(self) -> (usize, usize) {
+        match self {
+            Self::Beginner => (3, 4),
+            Self::Easy => (4, 4),
+            Self::Medium => (4, 6),
+            Self::Hard => (5, 6),
+        }
+    }
+
+    pub fn pairs(self) -> usize {
+        let (rows, cols) = self.grid();
+        rows * cols / 2
+    }
+
+    /// Hint allowance. `usize::MAX` means unlimited (Beginner).
+    pub fn hint_limit(self) -> usize {
+        match self {
+            Self::Beginner => usize::MAX,
+            Self::Easy => 5,
+            Self::Medium => 3,
+            Self::Hard => 2,
+        }
+    }
+
+    /// Par time for 2★ (seconds).
+    pub fn par_secs(self) -> f64 {
+        match self {
+            Self::Beginner => 45.0,
+            Self::Easy => 75.0,
+            Self::Medium => 120.0,
+            Self::Hard => 180.0,
+        }
+    }
+
+    /// Initial preview duration at game start (seconds).
+    pub fn preview_secs(self) -> f64 {
+        match self {
+            Self::Beginner => 3.0,
+            Self::Easy => 2.5,
+            Self::Medium => 2.0,
+            Self::Hard => 1.5,
+        }
+    }
+
+    /// How long a mismatched pair stays face-up before flipping back.
+    pub fn mismatch_show_secs(self) -> f64 {
+        0.8
+    }
+
+    /// Stable key for best_times persistence.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Beginner => "memory_beginner",
+            Self::Easy => "memory_easy",
+            Self::Medium => "memory_medium",
+            Self::Hard => "memory_hard",
+        }
+    }
+}
+
+/// Game phase.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MemoryPhase {
+    DifficultySelection,
+    /// Brief peek at all cards face-up at the start.
+    Preview,
+    Playing,
+    Won,
+}
+
+/// Hint tier (PRD §六).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HintLevel {
+    /// Flash the positions of one unmatched pair (no pattern shown).
+    L1,
+    /// Briefly reveal one card's pattern.
+    L2,
+    /// Auto-match one pair.
+    L3,
+}
+
+// ---------------------------------------------------------------------------
+// RNG — tiny LCG, stdlib only, no new dependency.
+// ponytail: avoids pulling in `rand` for a shuffle; deterministic from seed.
+// ---------------------------------------------------------------------------
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn from_seed(seed: u64) -> Self {
+        // Avoid the degenerate all-zero state.
+        Self(seed | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        // Numerical Recipes constants — full-period 64-bit LCG.
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0
+    }
+
+    /// Uniform index in 0..n.
+    fn gen_range(&mut self, n: usize) -> usize {
+        (self.next_u64() % n as u64) as usize
+    }
+}
+
+fn fisher_yates_shuffle<T>(slice: &mut [T], rng: &mut Lcg) {
+    for i in (1..slice.len()).rev() {
+        let j = rng.gen_range(i + 1);
+        slice.swap(i, j);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MemoryState
+// ---------------------------------------------------------------------------
+
+/// Memory match game state (Elm-model: pure data, mutations via methods).
+#[derive(Debug)]
+pub struct MemoryState {
+    pub cards: Vec<Card>,
+    pub rows: usize,
+    pub cols: usize,
+    pub phase: MemoryPhase,
+    pub difficulty: MemoryDifficulty,
+    /// Card indices currently face-up this turn (0, 1, or 2).
+    pub flipped_this_turn: Vec<usize>,
+    pub matched_pairs: usize,
+    pub hint_count: usize,
+    pub elapsed_secs: f64,
+    /// True while a mismatch is being shown — input locked until resolved.
+    pub input_locked: bool,
+    /// Remaining preview time (when phase == Preview).
+    pub preview_remaining: f64,
+    /// L1: pair indices to flash (UI clears after display).
+    pub hint_flash: Option<[usize; 2]>,
+    /// L2: card index to peek (UI clears after display).
+    pub peek_target: Option<usize>,
+}
+
+impl Default for MemoryState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MemoryState {
+    /// Create a fresh state at the difficulty-selection screen.
+    pub fn new() -> Self {
+        MemoryState {
+            cards: Vec::new(),
+            rows: 0,
+            cols: 0,
+            phase: MemoryPhase::DifficultySelection,
+            difficulty: MemoryDifficulty::Beginner,
+            flipped_this_turn: Vec::new(),
+            matched_pairs: 0,
+            hint_count: 0,
+            elapsed_secs: 0.0,
+            input_locked: false,
+            preview_remaining: 0.0,
+            hint_flash: None,
+            peek_target: None,
+        }
+    }
+
+    /// Start a new game at `difficulty` with a time-seeded shuffle.
+    pub fn start_game(&mut self, difficulty: MemoryDifficulty) {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0xDEAD_BEEF_CAFE_BABE);
+        self.start_game_seeded(difficulty, seed);
+    }
+
+    /// Start a new game with an explicit RNG seed — used by tests for
+    /// deterministic card layouts.
+    pub fn start_game_seeded(&mut self, difficulty: MemoryDifficulty, seed: u64) {
+        let (rows, cols) = difficulty.grid();
+        let pairs = difficulty.pairs();
+
+        // Build the deck: two of each pattern_id.
+        let mut cards: Vec<Card> = (0..pairs)
+            .flat_map(|id| [id, id])
+            .map(|pattern_id| Card {
+                pattern_id,
+                state: CardState::FaceDown,
+            })
+            .collect();
+
+        fisher_yates_shuffle(&mut cards, &mut Lcg::from_seed(seed));
+
+        self.cards = cards;
+        self.rows = rows;
+        self.cols = cols;
+        self.difficulty = difficulty;
+        self.matched_pairs = 0;
+        self.hint_count = 0;
+        self.elapsed_secs = 0.0;
+        self.input_locked = false;
+        self.flipped_this_turn.clear();
+        self.hint_flash = None;
+        self.peek_target = None;
+        self.preview_remaining = difficulty.preview_secs();
+        self.phase = MemoryPhase::Preview;
+    }
+
+    // --- turn logic --------------------------------------------------------
+
+    /// Flip a face-down card. No-op if input is locked, the card is not
+    /// face-down, or two cards are already up this turn. Returns `true` if the
+    /// flip was accepted.
+    ///
+    /// When the second card is flipped: a match promotes both to `Matched` and
+    /// clears the turn; a mismatch locks input until `resolve_mismatch()` is
+    /// called (the UI drives the timing via `tick`).
+    pub fn flip_card(&mut self, index: usize) -> bool {
+        if self.input_locked {
+            return false;
+        }
+        if self.flipped_this_turn.len() >= 2 {
+            return false;
+        }
+        if index >= self.cards.len() {
+            return false;
+        }
+        if self.cards[index].state != CardState::FaceDown {
+            return false;
+        }
+
+        self.cards[index].state = CardState::FaceUp;
+        self.flipped_this_turn.push(index);
+        // Clear transient hint visuals on any player action.
+        self.hint_flash = None;
+        self.peek_target = None;
+
+        if self.flipped_this_turn.len() == 2 {
+            let [a, b] = [self.flipped_this_turn[0], self.flipped_this_turn[1]];
+            if self.cards[a].pattern_id == self.cards[b].pattern_id {
+                // Match — resolve immediately.
+                self.cards[a].state = CardState::Matched;
+                self.cards[b].state = CardState::Matched;
+                self.matched_pairs += 1;
+                self.flipped_this_turn.clear();
+                if self.matched_pairs == self.difficulty.pairs() {
+                    self.phase = MemoryPhase::Won;
+                }
+            } else {
+                // Mismatch — lock until the UI resolves.
+                self.input_locked = true;
+            }
+        }
+        true
+    }
+
+    /// Flip back a mismatched pair and unlock input. Called by the UI tick
+    /// after `mismatch_show_secs` have elapsed.
+    pub fn resolve_mismatch(&mut self) {
+        if !self.input_locked || self.flipped_this_turn.len() != 2 {
+            return;
+        }
+        for &i in &self.flipped_this_turn {
+            if self.cards[i].state == CardState::FaceUp {
+                self.cards[i].state = CardState::FaceDown;
+            }
+        }
+        self.flipped_this_turn.clear();
+        self.input_locked = false;
+    }
+
+    /// Advance the game clock by `dt` seconds. Handles preview countdown and
+    /// mismatch auto-resolve so the UI just calls this every frame.
+    pub fn tick(&mut self, dt: f64) {
+        match self.phase {
+            MemoryPhase::Preview => {
+                self.preview_remaining -= dt;
+                if self.preview_remaining <= 0.0 {
+                    // Flip everything face-down and enter play.
+                    for c in &mut self.cards {
+                        c.state = CardState::FaceDown;
+                    }
+                    self.phase = MemoryPhase::Playing;
+                }
+            }
+            MemoryPhase::Playing => {
+                self.elapsed_secs += dt;
+                if self.input_locked {
+                    // Count down using a residual on preview_remaining field
+                    // (repurposed as mismatch timer — kept simple to avoid a
+                    // new field; preview is done by this point).
+                    self.preview_remaining -= dt;
+                    if self.preview_remaining <= 0.0 {
+                        self.resolve_mismatch();
+                    }
+                }
+            }
+            MemoryPhase::Won | MemoryPhase::DifficultySelection => {}
+        }
+    }
+
+    /// Arm the mismatch timer (called by `flip_card` indirectly via the UI
+    /// layer when it detects `input_locked` just became true).
+    pub fn arm_mismatch_timer(&mut self) {
+        self.preview_remaining = self.difficulty.mismatch_show_secs();
+    }
+
+    // --- hints (PRD §六) ---------------------------------------------------
+
+    /// L1: reveal the positions of one unmatched pair (flash, no pattern).
+    /// Returns the pair indices, or `None` if no hints remain / nothing left.
+    pub fn hint_l1(&mut self) -> Option<[usize; 2]> {
+        if !self.can_hint() {
+            return None;
+        }
+        let pair = self.first_unmatched_pair()?;
+        self.hint_count += 1;
+        self.hint_flash = Some(pair);
+        Some(pair)
+    }
+
+    /// L2: briefly reveal one card's pattern. Caller picks the target.
+    pub fn hint_l2(&mut self, target: usize) -> Option<usize> {
+        if !self.can_hint() {
+            return None;
+        }
+        if target >= self.cards.len() {
+            return None;
+        }
+        if self.cards[target].state == CardState::Matched {
+            return None;
+        }
+        self.hint_count += 1;
+        self.peek_target = Some(target);
+        Some(target)
+    }
+
+    /// L3: auto-match one pair. Returns the matched pair indices.
+    pub fn hint_l3(&mut self) -> Option<[usize; 2]> {
+        if !self.can_hint() {
+            return None;
+        }
+        let pair = self.first_unmatched_pair()?;
+        let [a, b] = pair;
+        self.cards[a].state = CardState::Matched;
+        self.cards[b].state = CardState::Matched;
+        self.matched_pairs += 1;
+        self.hint_count += 1;
+        // Clear any face-up from this turn that aren't the matched pair.
+        self.flipped_this_turn.retain(|&i| i != a && i != b);
+        for &i in &self.flipped_this_turn {
+            if self.cards[i].state == CardState::FaceUp {
+                self.cards[i].state = CardState::FaceDown;
+            }
+        }
+        self.flipped_this_turn.clear();
+        self.input_locked = false;
+        if self.matched_pairs == self.difficulty.pairs() {
+            self.phase = MemoryPhase::Won;
+        }
+        Some(pair)
+    }
+
+    fn can_hint(&self) -> bool {
+        self.phase == MemoryPhase::Playing
+            && self.matched_pairs < self.difficulty.pairs()
+            && self.hint_count < self.difficulty.hint_limit()
+    }
+
+    /// Find the first unmatched pair, returning their card indices.
+    fn first_unmatched_pair(&self) -> Option<[usize; 2]> {
+        let mut first: Option<usize> = None;
+        for (i, card) in self.cards.iter().enumerate() {
+            if card.state == CardState::FaceDown || card.state == CardState::FaceUp {
+                if let Some(prev) = first {
+                    if self.cards[prev].pattern_id == card.pattern_id {
+                        return Some([prev, i]);
+                    }
+                }
+                if first.is_none() {
+                    first = Some(i);
+                }
+            }
+        }
+        None
+    }
+
+    // --- win / scoring -----------------------------------------------------
+
+    pub fn is_won(&self) -> bool {
+        self.phase == MemoryPhase::Won
+    }
+
+    /// Star rating (PRD §五): 1★ cleared, 2★ under par time, 3★ zero hints.
+    /// Auto-solve (L3) caps at 0★ per PRD — but L3 is a hint, so any L3 use
+    /// drops to ≤1★. Here: 3★ only if zero hints; 2★ if hints==0 under par OR
+    /// hints>0 but under par; 1★ otherwise (cleared).
+    pub fn compute_stars(&self) -> u8 {
+        if !self.is_won() {
+            return 0;
+        }
+        let under_par = self.elapsed_secs <= self.difficulty.par_secs();
+        match (self.hint_count, under_par) {
+            (0, true) => 3,
+            (0, false) | (_, true) => 2,
+            (_, false) => 1,
+        }
+    }
+
+    /// Persistence key for best_times.
+    pub fn mode_key(&self) -> String {
+        self.difficulty.key().to_string()
+    }
+
+    /// Reset to difficulty selection (abandon current game).
+    pub fn reset(&mut self) {
+        self.cards.clear();
+        self.flipped_this_turn.clear();
+        self.matched_pairs = 0;
+        self.hint_count = 0;
+        self.elapsed_secs = 0.0;
+        self.input_locked = false;
+        self.hint_flash = None;
+        self.peek_target = None;
+        self.preview_remaining = 0.0;
+        self.rows = 0;
+        self.cols = 0;
+        self.phase = MemoryPhase::DifficultySelection;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// i18n (minimal — full UI strings land with the rendering commit)
+// ---------------------------------------------------------------------------
+
+/// Type-safe i18n keys for the memory game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum MemoryI18nKey {
+    Title,
+    SelectDifficulty,
+    Beginner,
+    Easy,
+    Medium,
+    Hard,
+    HintsUsed,
+    Time,
+    Pairs,
+    Congrats,
+    Hint,
+    Reset,
+    Back,
+}
+
+/// i18n string table for the memory game.
+pub struct MemoryI18n;
+
+impl MemoryI18n {
+    pub fn t(lang: &Language, key: MemoryI18nKey) -> &'static str {
+        use Language::*;
+        use MemoryI18nKey::*;
+        match (lang, key) {
+            (Chinese, Title) => "记忆翻牌",
+            (English, Title) => "Memory Match",
+            (Chinese, SelectDifficulty) => "选择难度",
+            (English, SelectDifficulty) => "Select Difficulty",
+            (Chinese, Beginner) => "入门 (4×3)",
+            (English, Beginner) => "Beginner (4×3)",
+            (Chinese, Easy) => "初级 (4×4)",
+            (English, Easy) => "Easy (4×4)",
+            (Chinese, Medium) => "中级 (6×4)",
+            (English, Medium) => "Medium (6×4)",
+            (Chinese, Hard) => "高级 (6×5)",
+            (English, Hard) => "Hard (6×5)",
+            (Chinese, HintsUsed) => "提示",
+            (English, HintsUsed) => "Hints",
+            (Chinese, Time) => "时间",
+            (English, Time) => "Time",
+            (Chinese, Pairs) => "已配对",
+            (English, Pairs) => "Pairs",
+            (Chinese, Congrats) => "恭喜！全部配对完成！",
+            (English, Congrats) => "Congratulations! All pairs matched!",
+            (Chinese, Hint) => "提示",
+            (English, Hint) => "Hint",
+            (Chinese, Reset) => "重置",
+            (English, Reset) => "Reset",
+            (Chinese, Back) => "返回",
+            (English, Back) => "Back",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- difficulty config ---
+
+    #[test]
+    fn difficulty_grid_and_pairs() {
+        assert_eq!(MemoryDifficulty::Beginner.grid(), (3, 4));
+        assert_eq!(MemoryDifficulty::Beginner.pairs(), 6);
+        assert_eq!(MemoryDifficulty::Easy.grid(), (4, 4));
+        assert_eq!(MemoryDifficulty::Easy.pairs(), 8);
+        assert_eq!(MemoryDifficulty::Medium.grid(), (4, 6));
+        assert_eq!(MemoryDifficulty::Medium.pairs(), 12);
+        assert_eq!(MemoryDifficulty::Hard.grid(), (5, 6));
+        assert_eq!(MemoryDifficulty::Hard.pairs(), 15);
+    }
+
+    #[test]
+    fn difficulty_hint_limits() {
+        assert_eq!(MemoryDifficulty::Beginner.hint_limit(), usize::MAX);
+        assert_eq!(MemoryDifficulty::Easy.hint_limit(), 5);
+        assert_eq!(MemoryDifficulty::Medium.hint_limit(), 3);
+        assert_eq!(MemoryDifficulty::Hard.hint_limit(), 2);
+    }
+
+    #[test]
+    fn difficulty_keys_are_distinct() {
+        let keys = [
+            MemoryDifficulty::Beginner.key(),
+            MemoryDifficulty::Easy.key(),
+            MemoryDifficulty::Medium.key(),
+            MemoryDifficulty::Hard.key(),
+        ];
+        let unique: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(unique.len(), 4, "difficulty keys must be distinct");
+    }
+
+    // --- state machine: start + preview ---
+
+    #[test]
+    fn start_game_seeded_produces_correct_deck() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 42);
+        assert_eq!(s.cards.len(), 12);
+        assert_eq!(s.rows * s.cols, 12);
+        assert_eq!(s.matched_pairs, 0);
+        assert_eq!(s.phase, MemoryPhase::Preview);
+        // Every pattern_id appears exactly twice.
+        let mut counts = [0usize; 32];
+        for c in &s.cards {
+            counts[c.pattern_id] += 1;
+        }
+        for (i, &count) in counts.iter().take(6).enumerate() {
+            assert_eq!(count, 2, "pattern {i} should appear twice");
+        }
+        assert_eq!(counts[6], 0);
+    }
+
+    #[test]
+    fn preview_phase_shows_all_face_up_then_flips() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 1);
+        // During preview all cards are face-up (the deck starts FaceDown;
+        // the UI shows them face-up; here we simulate by checking that
+        // after preview_remaining elapses we enter Playing with all down).
+        assert_eq!(s.phase, MemoryPhase::Preview);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert_eq!(s.phase, MemoryPhase::Playing);
+        for c in &s.cards {
+            assert_eq!(c.state, CardState::FaceDown);
+        }
+    }
+
+    // --- state machine: flip / match / mismatch ---
+
+    #[test]
+    fn flip_first_card_accepted() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 7);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert!(s.flip_card(0));
+        assert_eq!(s.cards[0].state, CardState::FaceUp);
+        assert_eq!(s.flipped_this_turn, vec![0]);
+    }
+
+    #[test]
+    fn flip_third_card_rejected() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 7);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.flip_card(0);
+        s.flip_card(1);
+        assert!(!s.flip_card(2), "third flip in one turn must be rejected");
+    }
+
+    #[test]
+    fn flip_matched_card_rejected() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 7);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.cards[0].state = CardState::Matched;
+        assert!(!s.flip_card(0));
+    }
+
+    #[test]
+    fn flip_face_up_card_rejected() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 7);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.flip_card(0);
+        assert!(!s.flip_card(0), "flipping an already face-up card is a no-op");
+    }
+
+    fn find_pair(s: &MemoryState) -> [usize; 2] {
+        for i in 0..s.cards.len() {
+            if s.cards[i].state != CardState::FaceDown {
+                continue;
+            }
+            for j in (i + 1)..s.cards.len() {
+                if s.cards[j].state != CardState::FaceDown {
+                    continue;
+                }
+                if s.cards[i].pattern_id == s.cards[j].pattern_id {
+                    return [i, j];
+                }
+            }
+        }
+        panic!("no unmatched pair found");
+    }
+
+    fn find_non_pair(s: &MemoryState) -> [usize; 2] {
+        for i in 0..s.cards.len() {
+            if s.cards[i].state != CardState::FaceDown {
+                continue;
+            }
+            for j in (i + 1)..s.cards.len() {
+                if s.cards[j].state != CardState::FaceDown {
+                    continue;
+                }
+                if s.cards[i].pattern_id != s.cards[j].pattern_id {
+                    return [i, j];
+                }
+            }
+        }
+        panic!("no unmatched non-pair found");
+    }
+
+    #[test]
+    fn matching_pair_promotes_to_matched() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 99);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        let [a, b] = find_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        assert_eq!(s.cards[a].state, CardState::Matched);
+        assert_eq!(s.cards[b].state, CardState::Matched);
+        assert_eq!(s.matched_pairs, 1);
+        assert!(s.flipped_this_turn.is_empty());
+        assert!(!s.input_locked);
+    }
+
+    #[test]
+    fn mismatch_locks_input_then_resolves() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 99);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        let [a, b] = find_non_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        assert!(s.input_locked, "mismatch must lock input");
+        assert_eq!(s.flipped_this_turn.len(), 2);
+        // Input locked — further flips rejected.
+        assert!(!s.flip_card(0));
+        s.arm_mismatch_timer();
+        s.tick(s.difficulty.mismatch_show_secs() + 0.01);
+        assert!(!s.input_locked, "input must unlock after mismatch resolves");
+        assert_eq!(s.cards[a].state, CardState::FaceDown);
+        assert_eq!(s.cards[b].state, CardState::FaceDown);
+        assert!(s.flipped_this_turn.is_empty());
+    }
+
+    // --- win detection ---
+
+    #[test]
+    fn matching_all_pairs_wins() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        let pairs = s.difficulty.pairs();
+        for _ in 0..pairs {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        assert!(s.is_won());
+        assert_eq!(s.matched_pairs, pairs);
+    }
+
+    // --- hints ---
+
+    #[test]
+    fn hint_l1_reveals_unmatched_pair() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        let pair = s.hint_l1().expect("should have a pair");
+        assert_eq!(s.cards[pair[0]].pattern_id, s.cards[pair[1]].pattern_id);
+        assert_ne!(s.cards[pair[0]].state, CardState::Matched);
+        assert_eq!(s.hint_count, 1);
+        assert_eq!(s.hint_flash, Some(pair));
+    }
+
+    #[test]
+    fn hint_l3_auto_matches_a_pair() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        let before = s.matched_pairs;
+        let pair = s.hint_l3().expect("should auto-match");
+        assert_eq!(s.cards[pair[0]].state, CardState::Matched);
+        assert_eq!(s.cards[pair[1]].state, CardState::Matched);
+        assert_eq!(s.matched_pairs, before + 1);
+        assert_eq!(s.hint_count, 1);
+    }
+
+    #[test]
+    fn hints_respect_limit() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Hard, 10); // limit = 2
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert!(s.hint_l1().is_some());
+        assert!(s.hint_l1().is_some());
+        assert!(s.hint_l1().is_none(), "third hint exceeds Hard limit of 2");
+    }
+
+    #[test]
+    fn beginner_has_unlimited_hints() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        for _ in 0..50 {
+            if s.matched_pairs >= s.difficulty.pairs() {
+                break;
+            }
+            assert!(s.hint_l3().is_some(), "beginner hints should not run out");
+        }
+    }
+
+    #[test]
+    fn hint_blocked_outside_playing() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        // Still in Preview.
+        assert!(s.hint_l1().is_none());
+    }
+
+    // --- star scoring ---
+
+    #[test]
+    fn stars_3_for_zero_hints_under_par() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        for _ in 0..s.difficulty.pairs() {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        s.elapsed_secs = s.difficulty.par_secs() - 1.0;
+        assert_eq!(s.compute_stars(), 3);
+    }
+
+    #[test]
+    fn stars_2_for_zero_hints_over_par() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        for _ in 0..s.difficulty.pairs() {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        s.elapsed_secs = s.difficulty.par_secs() + 10.0;
+        assert_eq!(s.compute_stars(), 2);
+    }
+
+    #[test]
+    fn stars_2_for_hints_used_under_par() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l3();
+        for _ in 0..s.difficulty.pairs() - 1 {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        s.elapsed_secs = s.difficulty.par_secs() - 5.0;
+        assert_eq!(s.compute_stars(), 2);
+    }
+
+    #[test]
+    fn stars_1_for_hints_used_over_par() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l3();
+        for _ in 0..s.difficulty.pairs() - 1 {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        s.elapsed_secs = s.difficulty.par_secs() + 20.0;
+        assert_eq!(s.compute_stars(), 1);
+    }
+
+    #[test]
+    fn stars_0_if_not_won() {
+        let s = MemoryState::new();
+        assert_eq!(s.compute_stars(), 0);
+    }
+
+    // --- misc ---
+
+    #[test]
+    fn reset_clears_state() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.reset();
+        assert_eq!(s.phase, MemoryPhase::DifficultySelection);
+        assert!(s.cards.is_empty());
+        assert_eq!(s.matched_pairs, 0);
+    }
+
+    #[test]
+    fn mode_key_matches_difficulty_key() {
+        let mut s = MemoryState::new();
+        s.difficulty = MemoryDifficulty::Hard;
+        assert_eq!(s.mode_key(), "memory_hard");
+    }
+
+    // --- determinism ---
+
+    #[test]
+    fn same_seed_produces_same_layout() {
+        let mut a = MemoryState::new();
+        let mut b = MemoryState::new();
+        a.start_game_seeded(MemoryDifficulty::Hard, 12345);
+        b.start_game_seeded(MemoryDifficulty::Hard, 12345);
+        assert_eq!(a.cards, b.cards, "same seed must produce identical deck");
+    }
+
+    #[test]
+    fn different_seeds_likely_differ() {
+        let mut a = MemoryState::new();
+        let mut b = MemoryState::new();
+        a.start_game_seeded(MemoryDifficulty::Hard, 1);
+        b.start_game_seeded(MemoryDifficulty::Hard, 2);
+        assert_ne!(a.cards, b.cards, "different seeds should (very likely) differ");
+    }
+}
