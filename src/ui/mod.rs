@@ -217,6 +217,27 @@ impl PuzzleApp {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // SolveDone/HintDone apply against the board snapshot taken at spawn;
+        // letting the user mutate the board mid-solve would diverge live state
+        // from that snapshot and corrupt the animation (lost/duplicated blocks).
+        if self.solver_task.is_some()
+            && matches!(
+                message,
+                Message::StartDrag(_)
+                    | Message::PickUpBlock(_)
+                    | Message::ReturnBlockToTray(_)
+                    | Message::DragMove(_, _)
+                    | Message::EndDrag
+                    | Message::RotateBlock
+                    | Message::FlipBlock
+                    | Message::RotateHovered(_)
+                    | Message::FlipHovered(_)
+                    | Message::Undo
+                    | Message::Redo
+            )
+        {
+            return Task::none();
+        }
         match message {
             Message::SelectMode(mode) => {
                 self.cancel_active_solver();
@@ -1318,5 +1339,49 @@ mod tests {
 
         assert!(app.solver_task.is_none(), "active token result was not consumed");
         assert!(app.tiling.status_message.is_some());
+    }
+
+    // Board interaction must be no-op'd while a solver task is running: the
+    // SolveDone handler applies against the spawn-time snapshot, so any mid-solve
+    // mutation would diverge live state and corrupt the animation.
+    #[test]
+    fn board_interaction_is_blocked_while_solver_active() {
+        let mut app = fresh_app();
+        let _ = app.spawn_solver_task(SolverKind::Solve);
+        let token = app.solver_task.as_ref().unwrap().token;
+        let tray_before = app.tiling.tray_blocks.len();
+        let placed_before = app.tiling.board.placed_blocks.len();
+
+        for msg in [
+            Message::EndDrag,
+            Message::RotateBlock,
+            Message::FlipBlock,
+            Message::Undo,
+            Message::Redo,
+        ] {
+            let _ = app.update(msg);
+        }
+
+        assert!(
+            app.solver_task.is_some(),
+            "solver task was cleared by a blocked message"
+        );
+        assert_eq!(app.solver_task.as_ref().unwrap().token, token);
+        assert_eq!(app.tiling.tray_blocks.len(), tray_before, "tray mutated mid-solve");
+        assert_eq!(
+            app.tiling.board.placed_blocks.len(),
+            placed_before,
+            "board mutated mid-solve"
+        );
+    }
+
+    // Non-board messages still flow while a solver is active.
+    #[test]
+    fn non_board_messages_flow_while_solver_active() {
+        let mut app = fresh_app();
+        let _ = app.spawn_solver_task(SolverKind::Solve);
+
+        let _ = app.update(Message::ToggleSettings);
+        assert!(app.show_settings, "ToggleSettings was blocked by the solver guard");
     }
 }
