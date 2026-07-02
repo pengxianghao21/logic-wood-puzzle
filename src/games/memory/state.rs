@@ -76,29 +76,35 @@ impl MemoryDifficulty {
         }
     }
 
-    /// Par time for 2★ (seconds).
+    /// Par time for 2★ (seconds). PRD §四.
     pub fn par_secs(self) -> f64 {
         match self {
-            Self::Beginner => 45.0,
-            Self::Easy => 75.0,
-            Self::Medium => 120.0,
-            Self::Hard => 180.0,
+            Self::Beginner => 60.0,
+            Self::Easy => 90.0,
+            Self::Medium => 150.0,
+            Self::Hard => 240.0,
         }
     }
 
-    /// Initial preview duration at game start (seconds).
+    /// Initial preview duration at game start (seconds). PRD §四: 0 means no
+    /// preview (Medium/Hard skip straight to play).
     pub fn preview_secs(self) -> f64 {
         match self {
-            Self::Beginner => 3.0,
-            Self::Easy => 2.5,
-            Self::Medium => 2.0,
-            Self::Hard => 1.5,
+            Self::Beginner => 2.0,
+            Self::Easy => 1.0,
+            Self::Medium | Self::Hard => 0.0,
         }
     }
 
-    /// How long a mismatched pair stays face-up before flipping back.
+    /// How long a mismatched pair stays face-up before flipping back (seconds).
+    /// PRD §四: decreases with difficulty.
     pub fn mismatch_show_secs(self) -> f64 {
-        0.8
+        match self {
+            Self::Beginner => 1.5,
+            Self::Easy => 1.2,
+            Self::Medium => 0.9,
+            Self::Hard => 0.7,
+        }
     }
 
     /// Stable key for best_times persistence.
@@ -184,6 +190,11 @@ pub struct MemoryState {
     pub flipped_this_turn: Vec<usize>,
     pub matched_pairs: usize,
     pub hint_count: usize,
+    /// Highest hint tier unlocked so far (0=none, 1=after L1, 2=after L2,
+    /// 3=after L3). PRD §六: hints must progress L1→L2→L3, never skip.
+    pub hint_tier: u8,
+    /// True if `auto_solve()` was used — forces 0★ (PRD §5.2).
+    pub auto_solved: bool,
     pub elapsed_secs: f64,
     /// True while a mismatch is being shown — input locked until resolved.
     pub input_locked: bool,
@@ -213,6 +224,8 @@ impl MemoryState {
             flipped_this_turn: Vec::new(),
             matched_pairs: 0,
             hint_count: 0,
+            hint_tier: 0,
+            auto_solved: false,
             elapsed_secs: 0.0,
             input_locked: false,
             preview_remaining: 0.0,
@@ -258,8 +271,16 @@ impl MemoryState {
         self.flipped_this_turn.clear();
         self.hint_flash = None;
         self.peek_target = None;
-        self.preview_remaining = difficulty.preview_secs();
-        self.phase = MemoryPhase::Preview;
+        self.hint_tier = 0;
+        self.auto_solved = false;
+        let preview = difficulty.preview_secs();
+        self.preview_remaining = preview;
+        // Medium/Hard have no preview (PRD §四) — go straight to Playing.
+        self.phase = if preview > 0.0 {
+            MemoryPhase::Preview
+        } else {
+            MemoryPhase::Playing
+        };
     }
 
     // --- turn logic --------------------------------------------------------
@@ -362,38 +383,50 @@ impl MemoryState {
     }
 
     // --- hints (PRD §六) ---------------------------------------------------
+    // PRD §六: hints progress strictly L1→L2→L3 (one button, monotonic tier).
+    // hint_tier tracks the highest tier used; L1 requires tier 0, L2 requires
+    // tier 1, L3 requires tier ≥2. After L3 the tier stays at 3 so further
+    // hints are L3. Each use counts toward hint_limit (木屑 cost is a meta
+    // concern, deferred — see PRD §六 代价 column).
 
     /// L1: reveal the positions of one unmatched pair (flash, no pattern).
-    /// Returns the pair indices, or `None` if no hints remain / nothing left.
+    /// Only available as the first hint (PRD §六 tier progression).
     pub fn hint_l1(&mut self) -> Option<[usize; 2]> {
-        if !self.can_hint() {
+        if !self.can_hint() || self.hint_tier != 0 {
             return None;
         }
         let pair = self.first_unmatched_pair()?;
         self.hint_count += 1;
+        self.hint_tier = 1;
         self.hint_flash = Some(pair);
         Some(pair)
     }
 
-    /// L2: briefly reveal one card's pattern. Caller picks the target.
+    /// L2: briefly reveal one face-down card's pattern. Only available after
+    /// L1 (PRD §六). Rejects Matched, FaceUp, and cards flipped this turn —
+    /// L2 reveals an *unflipped* card (PRD §六).
     pub fn hint_l2(&mut self, target: usize) -> Option<usize> {
-        if !self.can_hint() {
+        if !self.can_hint() || self.hint_tier != 1 {
             return None;
         }
         if target >= self.cards.len() {
             return None;
         }
-        if self.cards[target].state == CardState::Matched {
+        if self.cards[target].state != CardState::FaceDown {
+            return None;
+        }
+        if self.flipped_this_turn.contains(&target) {
             return None;
         }
         self.hint_count += 1;
+        self.hint_tier = 2;
         self.peek_target = Some(target);
         Some(target)
     }
 
-    /// L3: auto-match one pair. Returns the matched pair indices.
+    /// L3: auto-match one pair. Only available after L2 (PRD §六).
     pub fn hint_l3(&mut self) -> Option<[usize; 2]> {
-        if !self.can_hint() {
+        if !self.can_hint() || self.hint_tier < 2 {
             return None;
         }
         let pair = self.first_unmatched_pair()?;
@@ -402,6 +435,7 @@ impl MemoryState {
         self.cards[b].state = CardState::Matched;
         self.matched_pairs += 1;
         self.hint_count += 1;
+        self.hint_tier = 3;
         // Clear any face-up from this turn that aren't the matched pair.
         self.flipped_this_turn.retain(|&i| i != a && i != b);
         for &i in &self.flipped_this_turn {
@@ -415,6 +449,24 @@ impl MemoryState {
             self.phase = MemoryPhase::Won;
         }
         Some(pair)
+    }
+
+    /// Auto-solve: match all remaining pairs at once. Forces 0★ (PRD §5.2/§六).
+    pub fn auto_solve(&mut self) {
+        if self.phase != MemoryPhase::Playing {
+            return;
+        }
+        while let Some([a, b]) = self.first_unmatched_pair() {
+            self.cards[a].state = CardState::Matched;
+            self.cards[b].state = CardState::Matched;
+            self.matched_pairs += 1;
+        }
+        self.flipped_this_turn.clear();
+        self.input_locked = false;
+        self.auto_solved = true;
+        if self.matched_pairs == self.difficulty.pairs() {
+            self.phase = MemoryPhase::Won;
+        }
     }
 
     fn can_hint(&self) -> bool {
@@ -447,13 +499,18 @@ impl MemoryState {
         self.phase == MemoryPhase::Won
     }
 
-    /// Star rating (PRD §五): 1★ cleared, 2★ under par time, 3★ zero hints.
-    /// Auto-solve (L3) caps at 0★ per PRD — but L3 is a hint, so any L3 use
-    /// drops to ≤1★. Here: 3★ only if zero hints; 2★ if hints==0 under par OR
-    /// hints>0 but under par; 1★ otherwise (cleared).
+    /// Star rating (PRD §5.2/§5.3):
+    /// - 0★ if not won, or if `auto_solve()` was used (PRD §5.2: auto-solve =
+    ///   no stars, level marked complete only).
+    /// - Beginner (PRD §5.3): 3★ if zero hints, else 1★. No 2★ (timer hidden).
+    /// - Other difficulties: 3★ = zero hints + under par; 2★ = under par;
+    ///   1★ = cleared.
     pub fn compute_stars(&self) -> u8 {
-        if !self.is_won() {
+        if !self.is_won() || self.auto_solved {
             return 0;
+        }
+        if self.difficulty == MemoryDifficulty::Beginner {
+            return if self.hint_count == 0 { 3 } else { 1 };
         }
         let under_par = self.elapsed_secs <= self.difficulty.par_secs();
         match (self.hint_count, under_par) {
@@ -474,6 +531,8 @@ impl MemoryState {
         self.flipped_this_turn.clear();
         self.matched_pairs = 0;
         self.hint_count = 0;
+        self.hint_tier = 0;
+        self.auto_solved = false;
         self.elapsed_secs = 0.0;
         self.input_locked = false;
         self.hint_flash = None;
@@ -775,12 +834,16 @@ mod tests {
         let mut s = MemoryState::new();
         s.start_game_seeded(MemoryDifficulty::Easy, 10);
         s.tick(s.difficulty.preview_secs() + 0.01);
+        // L3 requires L1→L2 first (PRD §六 tier progression).
+        s.hint_l1();
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
         let before = s.matched_pairs;
         let pair = s.hint_l3().expect("should auto-match");
         assert_eq!(s.cards[pair[0]].state, CardState::Matched);
         assert_eq!(s.cards[pair[1]].state, CardState::Matched);
         assert_eq!(s.matched_pairs, before + 1);
-        assert_eq!(s.hint_count, 1);
+        assert_eq!(s.hint_count, 3);
     }
 
     #[test]
@@ -788,9 +851,10 @@ mod tests {
         let mut s = MemoryState::new();
         s.start_game_seeded(MemoryDifficulty::Hard, 10); // limit = 2
         s.tick(s.difficulty.preview_secs() + 0.01);
-        assert!(s.hint_l1().is_some());
-        assert!(s.hint_l1().is_some());
-        assert!(s.hint_l1().is_none(), "third hint exceeds Hard limit of 2");
+        assert!(s.hint_l1().is_some(), "L1 is hint #1");
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        assert!(s.hint_l2(peek).is_some(), "L2 is hint #2");
+        assert!(s.hint_l3().is_none(), "L3 would be hint #3, exceeding Hard limit of 2");
     }
 
     #[test]
@@ -798,6 +862,10 @@ mod tests {
         let mut s = MemoryState::new();
         s.start_game_seeded(MemoryDifficulty::Beginner, 10);
         s.tick(s.difficulty.preview_secs() + 0.01);
+        // Progress through L1→L2 first (PRD §六), then L3 clears the rest.
+        s.hint_l1();
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
         for _ in 0..50 {
             if s.matched_pairs >= s.difficulty.pairs() {
                 break;
@@ -833,7 +901,7 @@ mod tests {
     #[test]
     fn stars_2_for_zero_hints_over_par() {
         let mut s = MemoryState::new();
-        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.start_game_seeded(MemoryDifficulty::Easy, 5);
         s.tick(s.difficulty.preview_secs() + 0.01);
         for _ in 0..s.difficulty.pairs() {
             let [a, b] = find_pair(&s);
@@ -847,8 +915,12 @@ mod tests {
     #[test]
     fn stars_2_for_hints_used_under_par() {
         let mut s = MemoryState::new();
-        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.start_game_seeded(MemoryDifficulty::Easy, 5);
         s.tick(s.difficulty.preview_secs() + 0.01);
+        // Advance tier L1→L2 so L3 is unlocked.
+        s.hint_l1();
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
         s.hint_l3();
         for _ in 0..s.difficulty.pairs() - 1 {
             let [a, b] = find_pair(&s);
@@ -862,8 +934,11 @@ mod tests {
     #[test]
     fn stars_1_for_hints_used_over_par() {
         let mut s = MemoryState::new();
-        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.start_game_seeded(MemoryDifficulty::Easy, 5);
         s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l1();
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
         s.hint_l3();
         for _ in 0..s.difficulty.pairs() - 1 {
             let [a, b] = find_pair(&s);
@@ -878,6 +953,150 @@ mod tests {
     fn stars_0_if_not_won() {
         let s = MemoryState::new();
         assert_eq!(s.compute_stars(), 0);
+    }
+
+    // --- PRD §四 difficulty params (review #2) ---
+
+    #[test]
+    fn difficulty_params_match_prd() {
+        use MemoryDifficulty::*;
+        // (preview_secs, mismatch_show_secs, par_secs)
+        assert_eq!(
+            (
+                Beginner.preview_secs(),
+                Beginner.mismatch_show_secs(),
+                Beginner.par_secs()
+            ),
+            (2.0, 1.5, 60.0)
+        );
+        assert_eq!(
+            (Easy.preview_secs(), Easy.mismatch_show_secs(), Easy.par_secs()),
+            (1.0, 1.2, 90.0)
+        );
+        assert_eq!(
+            (Medium.preview_secs(), Medium.mismatch_show_secs(), Medium.par_secs()),
+            (0.0, 0.9, 150.0)
+        );
+        assert_eq!(
+            (Hard.preview_secs(), Hard.mismatch_show_secs(), Hard.par_secs()),
+            (0.0, 0.7, 240.0)
+        );
+    }
+
+    #[test]
+    fn medium_and_hard_skip_preview() {
+        for &d in &[MemoryDifficulty::Medium, MemoryDifficulty::Hard] {
+            let mut s = MemoryState::new();
+            s.start_game_seeded(d, 1);
+            assert_eq!(s.phase, MemoryPhase::Playing, "{d:?} must skip preview");
+        }
+    }
+
+    // --- PRD §5.3 beginner star cap (review #3) ---
+
+    #[test]
+    fn beginner_with_hints_never_gets_2_stars() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l1();
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
+        s.hint_l3();
+        for _ in 0..s.difficulty.pairs() - 1 {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        // Beginner with hints: 1★ regardless of time (PRD §5.3).
+        s.elapsed_secs = s.difficulty.par_secs() - 100.0;
+        assert_eq!(s.compute_stars(), 1);
+        s.elapsed_secs = s.difficulty.par_secs() + 100.0;
+        assert_eq!(s.compute_stars(), 1);
+    }
+
+    #[test]
+    fn beginner_zero_hints_always_3_stars() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 5);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        for _ in 0..s.difficulty.pairs() {
+            let [a, b] = find_pair(&s);
+            s.flip_card(a);
+            s.flip_card(b);
+        }
+        // Time irrelevant for beginner 3★ (PRD §5.3).
+        s.elapsed_secs = s.difficulty.par_secs() + 999.0;
+        assert_eq!(s.compute_stars(), 3);
+    }
+
+    // --- PRD §六 hint tier progression (review #4) ---
+
+    #[test]
+    fn hint_tier_must_progress_l1_l2_l3() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        // Can't skip to L2 or L3 before L1.
+        assert!(s.hint_l2(0).is_none(), "L2 blocked before L1");
+        assert!(s.hint_l3().is_none(), "L3 blocked before L1");
+        // L1 unlocks L2.
+        assert!(s.hint_l1().is_some());
+        assert!(s.hint_l3().is_none(), "L3 blocked before L2");
+        // L1 can't be called twice.
+        assert!(s.hint_l1().is_none(), "L1 blocked after first use");
+        // L2 unlocks L3.
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        assert!(s.hint_l2(peek).is_some());
+        assert!(s.hint_l2(peek).is_none(), "L2 blocked after first use");
+        // L3 now usable, stays usable.
+        assert!(s.hint_l3().is_some());
+        assert!(s.hint_l3().is_some(), "L3 reusable after unlock");
+    }
+
+    // --- PRD §六 L2 rejects face-up (review #6) ---
+
+    #[test]
+    fn hint_l2_rejects_face_up_card() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l1(); // unlock L2
+                     // Flip a card face-up, then try to L2-peek it — must be rejected.
+        s.flip_card(0);
+        assert!(s.hint_l2(0).is_none(), "L2 must reject a FaceUp card");
+        // A different face-down card is fine.
+        let down = s
+            .cards
+            .iter()
+            .skip(1)
+            .position(|c| c.state == CardState::FaceDown)
+            .unwrap();
+        assert!(s.hint_l2(down + 1).is_some());
+    }
+
+    // --- PRD §5.2/§六 auto-solve (review #7) ---
+
+    #[test]
+    fn auto_solve_completes_game_with_zero_stars() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Medium, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert!(!s.is_won());
+        s.auto_solve();
+        assert!(s.is_won(), "auto_solve must match all pairs");
+        assert!(s.auto_solved);
+        assert_eq!(s.compute_stars(), 0, "auto-solve forces 0★ (PRD §5.2)");
+    }
+
+    #[test]
+    fn auto_solve_noop_outside_playing() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        // Still in Preview — auto_solve must be a no-op.
+        s.auto_solve();
+        assert!(!s.auto_solved);
+        assert!(!s.is_won());
     }
 
     // --- misc ---
