@@ -27,6 +27,8 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     }
     PuzzleApp {
         tiling,
+        memory: games::memory::MemoryState::new(),
+        active_game: core::GameKind::Tiling,
         meta,
         pattern_select: false,
         show_settings: false,

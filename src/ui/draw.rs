@@ -403,3 +403,108 @@ pub fn draw_win_particles(frame: &mut canvas::Frame, tiling: &TilingState) {
         }
     }
 }
+
+// === Memory Match rendering ===
+
+use crate::games::memory::{Card, CardState, MemoryState};
+
+/// Card pixel size for the memory grid.
+pub const MEM_CARD_SIZE: f32 = 80.0;
+/// Grid origin offset from the canvas top-left.
+pub const MEM_GRID_OFFSET_X: f32 = 80.0;
+pub const MEM_GRID_OFFSET_Y: f32 = 20.0;
+
+/// Distinct fill colors for each pattern_id (0..15), cycling through a
+/// warm wood-tone palette so paired cards are visually obvious.
+fn pattern_color(id: usize) -> Color {
+    const PALETTE: [(f32, f32, f32); 8] = [
+        (0.85, 0.55, 0.35), // terracotta
+        (0.70, 0.50, 0.30), // walnut
+        (0.90, 0.70, 0.40), // honey
+        (0.60, 0.45, 0.35), // chestnut
+        (0.80, 0.60, 0.45), // oak
+        (0.75, 0.45, 0.30), // mahogany
+        (0.88, 0.65, 0.35), // amber
+        (0.65, 0.40, 0.28), // dark walnut
+    ];
+    let (r, g, b) = PALETTE[id % PALETTE.len()];
+    Color::from_rgb(r, g, b)
+}
+
+/// Draw the full memory card grid: face-down cards (wood back), face-up
+/// (pattern color + id label), matched (faded), plus L1 flash + L2 peek.
+pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
+    let ox = MEM_GRID_OFFSET_X;
+    let oy = MEM_GRID_OFFSET_Y;
+    let cs = MEM_CARD_SIZE;
+    let gap = 6.0;
+
+    let grid_w = mem.cols as f32 * (cs + gap) - gap;
+    let grid_h = mem.rows as f32 * (cs + gap) - gap;
+    draw_glass_panel(frame, ox, oy, grid_w, grid_h);
+
+    for (i, card) in mem.cards.iter().enumerate() {
+        let row = i / mem.cols;
+        let col = i % mem.cols;
+        let x = ox + col as f32 * (cs + gap);
+        let y = oy + row as f32 * (cs + gap);
+        draw_memory_card(frame, x, y, cs, card);
+
+        // L1: flash the pair positions (both cards highlighted).
+        if let Some([a, b]) = mem.hint_flash {
+            if i == a || i == b {
+                let glow = Color::from_rgba(1.0, 0.85, 0.3, 0.4);
+                frame.fill_rectangle(Point::new(x, y), Size::new(cs, cs), glow);
+            }
+        }
+        // L2: peek target gets a brighter outline.
+        if mem.peek_target == Some(i) {
+            let stroke = canvas::Stroke::default()
+                .with_color(Color::from_rgba(1.0, 0.9, 0.4, 0.9))
+                .with_width(3.0);
+            frame.stroke_rectangle(Point::new(x + 1.0, y + 1.0), Size::new(cs - 2.0, cs - 2.0), stroke);
+        }
+    }
+}
+
+/// Draw a single memory card in its current state.
+fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: &Card) {
+    match card.state {
+        CardState::FaceDown => {
+            // Wood-tone card back — uniform, no pattern revealed.
+            draw_glass_cell(frame, x, y, size, Color::from_rgb(0.55, 0.42, 0.30));
+            // Decorative cross-hatch to read as a "card back".
+            let line_color = Color::from_rgba(0.4, 0.3, 0.2, 0.3);
+            let stroke = canvas::Stroke::default().with_color(line_color).with_width(1.0);
+            let mid = size / 2.0;
+            frame.stroke(
+                &canvas::Path::line(Point::new(x + 8.0, y + mid), Point::new(x + size - 8.0, y + mid)),
+                stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(Point::new(x + mid, y + 8.0), Point::new(x + mid, y + size - 8.0)),
+                stroke,
+            );
+        }
+        CardState::FaceUp => {
+            let color = pattern_color(card.pattern_id);
+            draw_glass_cell(frame, x, y, size, color);
+            // Pattern id label — large centered digit (UI layer draws text
+            // via canvas::Text in iced 0.13).
+            frame.fill_text(canvas::Text {
+                content: format!("{}", card.pattern_id + 1),
+                position: Point::new(x + size / 2.0, y + size / 2.0),
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.9),
+                size: iced::Pixels(size * 0.4),
+                font: iced::Font::DEFAULT,
+                horizontal_alignment: iced::alignment::Horizontal::Center,
+                vertical_alignment: iced::alignment::Vertical::Center,
+                ..Default::default()
+            });
+        }
+        CardState::Matched => {
+            // Faded — pair is done, visually recede.
+            draw_glass_cell(frame, x, y, size, Color::from_rgba(0.7, 0.7, 0.72, 0.3));
+        }
+    }
+}

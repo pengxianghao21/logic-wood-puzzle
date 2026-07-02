@@ -69,6 +69,10 @@ pub enum SoundEffect {
     Place,
     Error,
     Win,
+    /// Memory match — bright ascending two-note (pair found).
+    Match,
+    /// Memory mismatch — soft descending two-note (pair not found).
+    Mismatch,
 }
 
 /// 在后台线程播放音效（非阻塞）
@@ -97,6 +101,16 @@ pub fn play(effect: SoundEffect) {
                 sink.append(SineWave::new(659.0, 120, 0.5));
                 sink.append(SineWave::new(784.0, 120, 0.5));
                 sink.append(SineWave::new(1047.0, 250, 0.4));
+            }
+            SoundEffect::Match => {
+                // 明亮上升双音：E5 → G5
+                sink.append(SineWave::new(659.0, 80, 0.5));
+                sink.append(SineWave::new(784.0, 100, 0.45));
+            }
+            SoundEffect::Mismatch => {
+                // 柔和下降双音：A4 → F4
+                sink.append(SineWave::new(440.0, 90, 0.4));
+                sink.append(SineWave::new(349.0, 110, 0.35));
             }
         }
 
