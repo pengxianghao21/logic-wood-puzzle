@@ -13,7 +13,7 @@ use std::time::Instant;
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
-use crate::core::{Game, GameKind, ProgressionSink};
+use crate::core::{CompletionReport, Game, GameKind, HintLevel, ProgressionSink, Tier};
 use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
@@ -214,12 +214,28 @@ impl PuzzleApp {
         String::from("益智木质拼图 - Logic Wood Puzzle")
     }
 
-    /// Single entry point for level completion — replaces the two-site
-    /// record_completion() duplication (was ui/mod.rs:386 + 514).
-    fn complete_level(&mut self) {
-        let key = TilingState::mode_key(&self.tiling.mode);
-        let elapsed = self.tiling.elapsed_secs;
-        self.meta.record_completion(&key, elapsed);
+    /// Complete the current tiling level via the single meta entry point
+    /// (`MetaState::complete_level`). `auto_solved` marks an L4 SolutionAnim
+    /// completion (0★); otherwise the hint-max is derived from `hint_level`.
+    fn complete_tiling_level(&mut self, auto_solved: bool) {
+        let hint_max = if auto_solved {
+            Some(HintLevel::L4)
+        } else {
+            match self.tiling.hint_level {
+                0 => None,
+                1 => Some(HintLevel::L1),
+                2 => Some(HintLevel::L2),
+                _ => Some(HintLevel::L3),
+            }
+        };
+        let report = CompletionReport {
+            level_key: TilingState::mode_key(&self.tiling.mode),
+            elapsed_secs: self.tiling.elapsed_secs,
+            hint_count: self.tiling.hint_count,
+            hint_max,
+            tier: Tier::default(),
+        };
+        self.meta.complete_level(report);
         self.tiling.phase = GamePhase::Won;
         self.tiling.spawn_win_particles();
         if self.meta.sound_enabled {
@@ -446,7 +462,7 @@ impl PuzzleApp {
                                 self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full()
                             };
                             if is_win {
-                                self.complete_level();
+                                self.complete_tiling_level(false);
                             } else if self.meta.sound_enabled {
                                 sound::play(SoundEffect::Place);
                             }
@@ -612,7 +628,7 @@ impl PuzzleApp {
                         } else {
                             self.tiling.solution_anim = None;
                             if self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full() {
-                                self.complete_level();
+                                self.complete_tiling_level(true);
                             }
                         }
                     }
@@ -689,11 +705,27 @@ impl PuzzleApp {
         Task::none()
     }
 
-    /// Record a Memory level completion to meta (best_times + stars).
+    /// Record a Memory level completion via the single meta entry point. The
+    /// hint-max is derived from `hint_tier` (0-3) and `auto_solved` (L4).
     fn complete_memory_level(&mut self) {
-        let key = self.memory.mode_key();
-        let elapsed = self.memory.elapsed_secs;
-        self.meta.record_completion(&key, elapsed);
+        let hint_max = if self.memory.auto_solved {
+            Some(HintLevel::L4)
+        } else {
+            match self.memory.hint_tier {
+                0 => None,
+                1 => Some(HintLevel::L1),
+                2 => Some(HintLevel::L2),
+                _ => Some(HintLevel::L3),
+            }
+        };
+        let report = CompletionReport {
+            level_key: self.memory.mode_key(),
+            elapsed_secs: self.memory.elapsed_secs,
+            hint_count: self.memory.hint_count as u32,
+            hint_max,
+            tier: Tier::default(),
+        };
+        self.meta.complete_level(report);
         if self.meta.sound_enabled {
             sound::play(SoundEffect::Win);
         }

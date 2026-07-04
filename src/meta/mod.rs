@@ -1,8 +1,12 @@
-// Meta module: game-agnostic state and the game plugin registry.
+// Meta module: game-agnostic state, the game plugin registry, and the
+// cross-game progression layer (profile / coins / stars / exp / check-in / map).
 //
-// MetaState holds cross-game fields (language, sound, best-times, progression).
-// Registry maps GameKind → GamePlugin for runtime dispatch.
+// MetaState holds cross-game fields (language, sound, best-times, best-steps,
+// profile, world map) and implements ProgressionSink so `complete_level()` is
+// the single entry point for recording completions.
 
+pub mod map;
+pub mod profile;
 pub mod registry;
 pub mod state;
 
