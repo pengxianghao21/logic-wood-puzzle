@@ -21,11 +21,14 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         meta.language = Language::English;
     }
     meta.registry.register(Box::new(tiling::TilingPlugin));
+    meta.registry.register(Box::new(games::memory::MemoryPlugin));
     if PuzzleApp::should_show_tutorial() {
         tiling.phase = tiling::GamePhase::Tutorial(tiling::TutorialStep::Welcome);
     }
     PuzzleApp {
         tiling,
+        memory: games::memory::MemoryState::new(),
+        active_game: core::GameKind::Tiling,
         meta,
         pattern_select: false,
         show_settings: false,

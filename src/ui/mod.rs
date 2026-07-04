@@ -14,6 +14,7 @@ use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
 use crate::core::{Game, GameKind, ProgressionSink};
+use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
 use crate::games::tiling::{
@@ -154,6 +155,14 @@ pub enum Message {
     DismissBreakReminder,
     TutorialNext,
     TutorialSkip,
+    // --- Memory Match ---
+    SelectGame(GameKind),
+    MemorySelectDifficulty(MemoryDifficulty),
+    MemoryFlipCard(usize),
+    MemoryHint,
+    MemoryAutoSolve,
+    MemoryReset,
+    MemoryBackToGames,
     /// Background solver spinner animation tick.
     SolverTick,
     /// User clicked "Cancel" to abort the current background solve.
@@ -191,6 +200,8 @@ impl From<SolveOutcome> for SolveResult {
 #[derive(Debug)]
 pub struct PuzzleApp {
     pub tiling: TilingState,
+    pub memory: MemoryState,
+    pub active_game: GameKind,
     pub meta: MetaState,
     pub pattern_select: bool,
     pub show_settings: bool,
@@ -282,6 +293,10 @@ impl PuzzleApp {
                     }
                 }
                 self.tiling.tick_win_anim();
+                // Memory: advance preview countdown + mismatch auto-resolve.
+                if self.active_game == GameKind::Memory {
+                    self.memory.tick(1.0 / 60.0);
+                }
             }
             Message::ShowPatternSelect => {
                 self.pattern_select = true;
@@ -603,13 +618,97 @@ impl PuzzleApp {
                     }
                 }
             }
+            // --- Memory Match ---
+            Message::SelectGame(kind) => {
+                self.active_game = kind;
+                if kind == GameKind::Memory {
+                    self.memory.phase = MemoryPhase::DifficultySelection;
+                } else if kind == GameKind::Tiling {
+                    self.tiling.phase = GamePhase::ModeSelection;
+                }
+            }
+            Message::MemorySelectDifficulty(d) => {
+                self.memory.start_game(d);
+            }
+            Message::MemoryFlipCard(idx) => {
+                let flipped_two = self.memory.flipped_this_turn.len() == 1;
+                let accepted = self.memory.flip_card(idx);
+                if accepted && flipped_two {
+                    // Second card flipped — match or mismatch sound.
+                    if !self.memory.input_locked {
+                        if self.meta.sound_enabled {
+                            sound::play(SoundEffect::Match);
+                        }
+                        if self.memory.is_won() {
+                            self.complete_memory_level();
+                        }
+                    } else if self.meta.sound_enabled {
+                        sound::play(SoundEffect::Mismatch);
+                    }
+                }
+            }
+            Message::MemoryHint => {
+                // Single button cycles L1→L2→L3 (PRD §六 tier progression).
+                match self.memory.hint_tier {
+                    0 => {
+                        self.memory.hint_l1();
+                    }
+                    1 => {
+                        // L2: auto-pick the first face-down card as peek target.
+                        if let Some(idx) = self
+                            .memory
+                            .cards
+                            .iter()
+                            .position(|c| c.state == crate::games::memory::CardState::FaceDown)
+                        {
+                            self.memory.hint_l2(idx);
+                        }
+                    }
+                    _ => {
+                        self.memory.hint_l3();
+                        if self.memory.is_won() {
+                            self.complete_memory_level();
+                        }
+                    }
+                }
+            }
+            Message::MemoryAutoSolve => {
+                self.memory.auto_solve();
+                if self.memory.is_won() {
+                    self.complete_memory_level();
+                }
+            }
+            Message::MemoryReset => {
+                self.memory.reset();
+            }
+            Message::MemoryBackToGames => {
+                self.active_game = GameKind::Tiling;
+                self.tiling.phase = GamePhase::ModeSelection;
+            }
         }
         Task::none()
+    }
+
+    /// Record a Memory level completion to meta (best_times + stars).
+    fn complete_memory_level(&mut self) {
+        let key = self.memory.mode_key();
+        let elapsed = self.memory.elapsed_secs;
+        self.meta.record_completion(&key, elapsed);
+        if self.meta.sound_enabled {
+            sound::play(SoundEffect::Win);
+        }
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         if self.pattern_select {
             return self.view_pattern_select();
+        }
+        if self.active_game == GameKind::Memory {
+            return match self.memory.phase {
+                MemoryPhase::DifficultySelection => self.view_memory_difficulty_select(),
+                MemoryPhase::Preview | MemoryPhase::Playing => self.view_memory_playing(),
+                MemoryPhase::Won => self.view_memory_won(),
+            };
         }
         match self.tiling.phase {
             GamePhase::ModeSelection => self.view_mode_selection(),
@@ -713,6 +812,10 @@ impl PuzzleApp {
         let btn_creative = button(text(I18n::t(lang, I18nKey::Creative)).size(16))
             .padding([10, 24])
             .on_press(Message::ShowPatternSelect);
+        let memory_label = MemoryI18n::t(lang, MemoryI18nKey::Title);
+        let btn_memory = button(text(memory_label).size(16))
+            .padding([10, 24])
+            .on_press(Message::SelectGame(GameKind::Memory));
         let btn_lang = button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
             .padding([6, 14])
             .on_press(Message::ToggleLanguage);
@@ -729,6 +832,7 @@ impl PuzzleApp {
             btn_ladder,
             btn_free,
             btn_creative,
+            btn_memory,
         ]
         .spacing(18)
         .align_x(iced::Alignment::Center);
@@ -747,6 +851,164 @@ impl PuzzleApp {
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
             .into()
+    }
+
+    // === Memory Match views ===
+
+    fn view_memory_difficulty_select(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let diffs = [
+            MemoryDifficulty::Beginner,
+            MemoryDifficulty::Easy,
+            MemoryDifficulty::Medium,
+            MemoryDifficulty::Hard,
+        ];
+        let buttons: Vec<Element<'_, Message>> = diffs
+            .iter()
+            .map(|&d| {
+                let label = MemoryI18n::t(
+                    lang,
+                    match d {
+                        MemoryDifficulty::Beginner => MemoryI18nKey::Beginner,
+                        MemoryDifficulty::Easy => MemoryI18nKey::Easy,
+                        MemoryDifficulty::Medium => MemoryI18nKey::Medium,
+                        MemoryDifficulty::Hard => MemoryI18nKey::Hard,
+                    },
+                );
+                button(text(label).size(16))
+                    .padding([10, 24])
+                    .on_press(Message::MemorySelectDifficulty(d))
+                    .into()
+            })
+            .collect();
+        let btn_back: Element<'_, Message> = button(text(I18n::t(lang, I18nKey::Back)).size(13))
+            .padding([6, 14])
+            .on_press(Message::MemoryBackToGames)
+            .into();
+
+        let mut content = column![
+            text(MemoryI18n::t(lang, MemoryI18nKey::Title))
+                .size(32)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(MemoryI18n::t(lang, MemoryI18nKey::SelectDifficulty))
+                .size(18)
+                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+        ]
+        .spacing(18)
+        .align_x(iced::Alignment::Center);
+        for b in buttons {
+            content = content.push(b);
+        }
+        content = content.push(btn_back);
+        content = content.push(btn_lang_button(lang));
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn view_memory_playing(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let pairs = self.memory.difficulty.pairs();
+        // Hide timer during Preview (PRD §5.3: timer not meaningful until play).
+        let timer_str = if self.memory.phase == MemoryPhase::Preview {
+            "Preview".to_string()
+        } else {
+            format!("{:.0}s", self.memory.elapsed_secs)
+        };
+        let stats = format!(
+            "{}: {}/{}   {}: {}   {}: {}",
+            MemoryI18n::t(lang, MemoryI18nKey::Pairs),
+            self.memory.matched_pairs,
+            pairs,
+            MemoryI18n::t(lang, MemoryI18nKey::HintsUsed),
+            self.memory.hint_count,
+            MemoryI18n::t(lang, MemoryI18nKey::Time),
+            timer_str,
+        );
+        let hint_label = format!("\u{2728} {}", MemoryI18n::t(lang, MemoryI18nKey::Hint));
+        let reset_label = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
+        let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
+
+        let header = row![
+            text(MemoryI18n::t(lang, MemoryI18nKey::Title))
+                .size(18)
+                .color(Color::from_rgb(0.25, 0.27, 0.32)),
+            text(stats).size(14).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            button(text(hint_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::MemoryHint),
+            button(text(reset_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::MemoryReset),
+            button(text(back_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::MemoryBackToGames),
+            btn_lang_button(lang),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+
+        let cw = self.memory_canvas_width();
+        let ch = self.memory_canvas_height();
+        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
+            .width(Length::Fixed(cw))
+            .height(Length::Fixed(ch));
+
+        let content = column![header, game_canvas].spacing(8).padding(20);
+
+        container(content).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn view_memory_won(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let stars = self.memory.compute_stars();
+        let star_str = "\u{2605}".repeat(stars as usize);
+        let time_str = format!(
+            "{}: {:.0}s",
+            MemoryI18n::t(lang, MemoryI18nKey::Time),
+            self.memory.elapsed_secs
+        );
+        let play_again = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
+        let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
+
+        let content = column![
+            text(MemoryI18n::t(lang, MemoryI18nKey::Congrats))
+                .size(28)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(star_str).size(40).color(Color::from_rgb(0.9, 0.75, 0.2)),
+            text(time_str).size(16).color(Color::from_rgb(0.4, 0.42, 0.48)),
+            button(text(play_again).size(16))
+                .padding([10, 24])
+                .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
+            button(text(back_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::MemoryBackToGames),
+        ]
+        .spacing(16)
+        .align_x(iced::Alignment::Center);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn memory_canvas_width(&self) -> f32 {
+        let gap = 6.0;
+        let grid_w = self.memory.cols as f32 * (draw::MEM_CARD_SIZE + gap);
+        draw::MEM_GRID_OFFSET_X * 2.0 + grid_w
+    }
+
+    fn memory_canvas_height(&self) -> f32 {
+        let gap = 6.0;
+        let grid_h = self.memory.rows as f32 * (draw::MEM_CARD_SIZE + gap);
+        draw::MEM_GRID_OFFSET_Y * 2.0 + grid_h
     }
 
     fn view_pattern_select(&self) -> Element<'_, Message> {
@@ -1163,6 +1425,46 @@ impl PuzzleApp {
         let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
         (BOARD_OFFSET_Y + board_h + 24.0).max(500.0)
     }
+
+    /// Parse a canvas click into a Memory card-flip message. Converts cursor
+    /// position to grid (row, col) → card index; ignores clicks outside the grid
+    /// or when input is locked / not in Playing/Preview.
+    fn memory_handle_event(
+        &self,
+        ev: canvas::Event,
+        _bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (canvas::event::Status, Option<Message>) {
+        let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = ev else {
+            return (canvas::event::Status::Ignored, None);
+        };
+        let Some(pos) = cursor.position_in(_bounds) else {
+            return (canvas::event::Status::Ignored, None);
+        };
+        if self.memory.input_locked {
+            return (canvas::event::Status::Captured, None);
+        }
+        let gap = 6.0;
+        let cs = draw::MEM_CARD_SIZE;
+        let col = ((pos.x - draw::MEM_GRID_OFFSET_X) / (cs + gap)).floor() as i32;
+        let row = ((pos.y - draw::MEM_GRID_OFFSET_Y) / (cs + gap)).floor() as i32;
+        if col < 0 || row < 0 || col as usize >= self.memory.cols || row as usize >= self.memory.rows {
+            return (canvas::event::Status::Ignored, None);
+        }
+        let idx = row as usize * self.memory.cols + col as usize;
+        if idx >= self.memory.cards.len() {
+            return (canvas::event::Status::Ignored, None);
+        }
+        (canvas::event::Status::Captured, Some(Message::MemoryFlipCard(idx)))
+    }
+}
+
+/// Shared language-toggle button used by both Tiling and Memory views.
+fn btn_lang_button(lang: &crate::core::Language) -> Element<'static, Message> {
+    button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
+        .padding([6, 14])
+        .on_press(Message::ToggleLanguage)
+        .into()
 }
 
 impl canvas::Program<Message> for &PuzzleApp {
@@ -1175,6 +1477,9 @@ impl canvas::Program<Message> for &PuzzleApp {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> (canvas::event::Status, Option<Message>) {
+        if self.active_game == GameKind::Memory {
+            return self.memory_handle_event(ev, bounds, cursor);
+        }
         self.tiling.handle_event(state, ev, bounds, cursor)
     }
 
@@ -1184,6 +1489,9 @@ impl canvas::Program<Message> for &PuzzleApp {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        if self.active_game == GameKind::Memory {
+            return mouse::Interaction::Pointer;
+        }
         if self.tiling.dragging.is_some() {
             mouse::Interaction::Grabbing
         } else {
@@ -1200,10 +1508,14 @@ impl canvas::Program<Message> for &PuzzleApp {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let board = &self.tiling.board;
-
         draw::draw_glass_background(&mut frame, bounds.width, bounds.height);
 
+        if self.active_game == GameKind::Memory {
+            draw::draw_memory_grid(&mut frame, &self.memory);
+            return vec![frame.into_geometry()];
+        }
+
+        let board = &self.tiling.board;
         let board_w = board.active_cols as f32 * CELL_SIZE;
         let board_h = board.rows as f32 * CELL_SIZE;
 
@@ -1258,6 +1570,8 @@ mod tests {
     fn fresh_app() -> PuzzleApp {
         let mut app = PuzzleApp {
             tiling: TilingState::new(),
+            memory: crate::games::memory::MemoryState::new(),
+            active_game: GameKind::Tiling,
             meta: MetaState::new(),
             pattern_select: false,
             show_settings: false,
