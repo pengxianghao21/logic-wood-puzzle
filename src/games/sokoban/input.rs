@@ -24,6 +24,45 @@ impl Game for SokobanState {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> (canvas::event::Status, Option<Self::Message>) {
+        // Keyboard events don't depend on cursor position — handle them first
+        // so arrow/WASD/undo/redo/reset still fire when the cursor left the canvas.
+        if let canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
+            if modifiers.command() {
+                if let keyboard::Key::Character(c) = key.as_ref() {
+                    if c.eq_ignore_ascii_case("z") {
+                        if modifiers.shift() {
+                            return (canvas::event::Status::Captured, Some(SokobanMessage::Redo));
+                        }
+                        return (canvas::event::Status::Captured, Some(SokobanMessage::Undo));
+                    }
+                }
+            }
+            let dir = match key.as_ref() {
+                keyboard::Key::Named(k) => match k {
+                    keyboard::key::Named::ArrowUp => Some(Direction::Up),
+                    keyboard::key::Named::ArrowDown => Some(Direction::Down),
+                    keyboard::key::Named::ArrowLeft => Some(Direction::Left),
+                    keyboard::key::Named::ArrowRight => Some(Direction::Right),
+                    _ => None,
+                },
+                keyboard::Key::Character(c) => match c.to_lowercase().as_str() {
+                    "w" => Some(Direction::Up),
+                    "s" => Some(Direction::Down),
+                    "a" => Some(Direction::Left),
+                    "d" => Some(Direction::Right),
+                    "r" => {
+                        return (canvas::event::Status::Captured, Some(SokobanMessage::Reset));
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            return match dir {
+                Some(d) => (canvas::event::Status::Captured, Some(SokobanMessage::Move(d))),
+                None => (canvas::event::Status::Ignored, None),
+            };
+        }
+
         let cursor_pos = match cursor.position_in(bounds) {
             Some(p) => p,
             None => {
@@ -39,42 +78,6 @@ impl Game for SokobanState {
         }
 
         match event {
-            canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                if modifiers.command() {
-                    if let keyboard::Key::Character(c) = key.as_ref() {
-                        if c.eq_ignore_ascii_case("z") {
-                            if modifiers.shift() {
-                                return (canvas::event::Status::Captured, Some(SokobanMessage::Redo));
-                            }
-                            return (canvas::event::Status::Captured, Some(SokobanMessage::Undo));
-                        }
-                    }
-                }
-                let dir = match key.as_ref() {
-                    keyboard::Key::Named(k) => match k {
-                        keyboard::key::Named::ArrowUp => Some(Direction::Up),
-                        keyboard::key::Named::ArrowDown => Some(Direction::Down),
-                        keyboard::key::Named::ArrowLeft => Some(Direction::Left),
-                        keyboard::key::Named::ArrowRight => Some(Direction::Right),
-                        _ => None,
-                    },
-                    keyboard::Key::Character(c) => match c.to_lowercase().as_str() {
-                        "w" => Some(Direction::Up),
-                        "s" => Some(Direction::Down),
-                        "a" => Some(Direction::Left),
-                        "d" => Some(Direction::Right),
-                        "r" => {
-                            return (canvas::event::Status::Captured, Some(SokobanMessage::Reset));
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                match dir {
-                    Some(d) => (canvas::event::Status::Captured, Some(SokobanMessage::Move(d))),
-                    None => (canvas::event::Status::Ignored, None),
-                }
-            }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(target) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level) else {
                     return (canvas::event::Status::Ignored, None);
@@ -196,5 +199,58 @@ mod tests {
         let (status, msg) = s.handle_event(&mut cs, ev, bounds(), cursor_at(px, py));
         assert_eq!(status, canvas::event::Status::Ignored);
         assert_eq!(msg, None);
+    }
+
+    #[test]
+    fn keyboard_fires_when_cursor_outside_canvas() {
+        // Regression: arrow keys must still produce a Move message even when the
+        // cursor has left the canvas (keyboard input is position-independent).
+        let s = state();
+        let mut cs = SokobanCanvasState::default();
+        let ev = canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::ArrowUp),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::ArrowUp),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: None,
+        });
+        let cursor_outside = mouse::Cursor::Unavailable;
+        let (status, msg) = s.handle_event(&mut cs, ev, bounds(), cursor_outside);
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Move(Direction::Up)));
+    }
+
+    #[test]
+    fn undo_redo_keys_fire_when_cursor_outside_canvas() {
+        // Regression (same root cause): Cmd/Ctrl+Z / Cmd/Ctrl+Shift+Z must fire
+        // regardless of cursor position. Uses Modifiers::COMMAND (platform-correct:
+        // LOGO on macOS, CTRL elsewhere) to match the code's `modifiers.command()`.
+        let s = state();
+        let mut cs = SokobanCanvasState::default();
+        let z = keyboard::Key::Character("z".into());
+        let undo_ev = canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: z.clone(),
+            modified_key: z.clone(),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::COMMAND,
+            text: None,
+        });
+        let (status, msg) = s.handle_event(&mut cs, undo_ev, bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Undo));
+
+        let redo_ev = canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: z.clone(),
+            modified_key: z,
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::COMMAND.union(keyboard::Modifiers::SHIFT),
+            text: None,
+        });
+        let (status, msg) = s.handle_event(&mut cs, redo_ev, bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Redo));
     }
 }

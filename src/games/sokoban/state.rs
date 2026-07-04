@@ -136,13 +136,12 @@ impl SokobanState {
 
     /// Undo the last move. Returns true if something was undone.
     pub fn undo(&mut self) -> bool {
-        if self.phase == SokobanPhase::Won {
-            // Allow undo from the won state — player may want to keep exploring.
-            self.phase = SokobanPhase::Playing;
-        }
         let Some(record) = self.undo_stack.pop() else {
             return false;
         };
+        if self.phase == SokobanPhase::Won {
+            self.phase = SokobanPhase::Playing;
+        }
         match record {
             MoveRecord::Walk { from, to: _ } => {
                 self.player = from;
@@ -190,6 +189,7 @@ impl SokobanState {
         self.player = self.level.player;
         self.steps = 0;
         self.phase = SokobanPhase::Playing;
+        self.hint_count = 0;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.status_message = None;
@@ -465,5 +465,30 @@ mod tests {
         assert_eq!(s.move_player(Direction::Right), MoveOutcome::Moved);
         assert_eq!(s.move_player(Direction::Up), MoveOutcome::Moved);
         assert_eq!(s.move_player(Direction::Left), MoveOutcome::Won);
+    }
+
+    #[test]
+    fn undo_on_empty_stack_preserves_won_phase() {
+        // Regression: undo() returning false must NOT change phase from Won.
+        let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        s.move_player(Direction::Right);
+        s.move_player(Direction::Up);
+        s.move_player(Direction::Left);
+        assert_eq!(s.phase, SokobanPhase::Won);
+        // Clear the undo stack so the next undo is a no-op.
+        s.undo_stack.clear();
+        assert!(!s.undo());
+        assert_eq!(s.phase, SokobanPhase::Won, "no-op undo must not flip phase");
+    }
+
+    #[test]
+    fn reset_clears_hint_count() {
+        // Regression: reset() must zero hint_count alongside steps/phase/stacks.
+        let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        s.hint_count = 5;
+        s.move_player(Direction::Right);
+        s.reset();
+        assert_eq!(s.hint_count, 0);
+        assert_eq!(s.steps, 0);
     }
 }
