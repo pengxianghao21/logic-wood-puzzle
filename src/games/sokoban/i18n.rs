@@ -1,0 +1,100 @@
+// Sokoban i18n: type-safe bilingual keys (zh-CN / English).
+
+use crate::core::Language;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum I18nKey {
+    Title,
+    SelectLevel,
+    Reset,
+    Undo,
+    Redo,
+    Steps,
+    Par,
+    Best,
+    Won,
+    DeadlockWarn,
+    Controls,
+    Back,
+    LevelLabel,
+    Intro,
+    Beginner,
+}
+
+pub struct I18n;
+
+impl I18n {
+    pub fn t(lang: &Language, key: I18nKey) -> &'static str {
+        use I18nKey::*;
+        use Language::*;
+        match (lang, key) {
+            (Chinese, Title) => "推箱仓库",
+            (English, Title) => "Sokoban",
+            (Chinese, SelectLevel) => "选择关卡",
+            (English, SelectLevel) => "Select Level",
+            (Chinese, Reset) => "重置 (R)",
+            (English, Reset) => "Reset (R)",
+            (Chinese, Undo) => "撤销 (Ctrl+Z)",
+            (English, Undo) => "Undo (Ctrl+Z)",
+            (Chinese, Redo) => "重做 (Shift+Z)",
+            (English, Redo) => "Redo (Shift+Z)",
+            (Chinese, Steps) => "步数",
+            (English, Steps) => "Steps",
+            (Chinese, Par) => "目标",
+            (English, Par) => "Par",
+            (Chinese, Best) => "最佳",
+            (English, Best) => "Best",
+            (Chinese, Won) => "恭喜过关!",
+            (English, Won) => "Level Complete!",
+            (Chinese, DeadlockWarn) => "箱子卡死,建议撤销重来",
+            (English, DeadlockWarn) => "Box is stuck — try undoing",
+            #[cfg(target_os = "macos")]
+            (Chinese, Controls) => "方向键/WASD: 移动  Cmd+Z: 撤销  Shift+Z: 重做  R: 重置",
+            #[cfg(not(target_os = "macos"))]
+            (Chinese, Controls) => "方向键/WASD: 移动  Ctrl+Z: 撤销  Shift+Z: 重做  R: 重置",
+            #[cfg(target_os = "macos")]
+            (English, Controls) => "Arrows/WASD: Move  Cmd+Z: Undo  Shift+Z: Redo  R: Reset",
+            #[cfg(not(target_os = "macos"))]
+            (English, Controls) => "Arrows/WASD: Move  Ctrl+Z: Undo  Shift+Z: Redo  R: Reset",
+            (Chinese, Back) => "返回",
+            (English, Back) => "Back",
+            (Chinese, LevelLabel) => "第",
+            (English, LevelLabel) => "Lv",
+            (Chinese, Intro) => "入门",
+            (English, Intro) => "Intro",
+            (Chinese, Beginner) => "初级",
+            (English, Beginner) => "Beginner",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_has_both_languages() {
+        let keys = [
+            I18nKey::Title,
+            I18nKey::SelectLevel,
+            I18nKey::Reset,
+            I18nKey::Undo,
+            I18nKey::Redo,
+            I18nKey::Steps,
+            I18nKey::Par,
+            I18nKey::Best,
+            I18nKey::Won,
+            I18nKey::DeadlockWarn,
+            I18nKey::Controls,
+            I18nKey::Back,
+            I18nKey::LevelLabel,
+            I18nKey::Intro,
+            I18nKey::Beginner,
+        ];
+        for k in keys {
+            assert!(!I18n::t(&Language::Chinese, k).is_empty());
+            assert!(!I18n::t(&Language::English, k).is_empty());
+        }
+    }
+}

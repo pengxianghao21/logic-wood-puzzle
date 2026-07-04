@@ -5,6 +5,7 @@ mod sound;
 mod ui;
 
 use core::Language;
+use games::sokoban;
 use games::tiling;
 use meta::MetaState;
 use ui::PuzzleApp;
@@ -22,6 +23,7 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     }
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
+    meta.registry.register(Box::new(sokoban::SokobanPlugin));
     if PuzzleApp::should_show_tutorial() {
         tiling.phase = tiling::GamePhase::Tutorial(tiling::TutorialStep::Welcome);
     }
@@ -109,5 +111,18 @@ mod tests {
         assert!(has_smoke_flag(&["other".to_string(), "--smoke".to_string()]));
         assert!(!has_smoke_flag(&["--smoke-test".to_string()]));
         assert!(!has_smoke_flag(&["--verbose".to_string()]));
+    }
+
+    #[test]
+    fn build_initial_state_registers_tiling_and_sokoban() {
+        let app = build_initial_state(false);
+        assert!(app.meta.registry.get(core::GameKind::Tiling).is_some());
+        let sokoban = app
+            .meta
+            .registry
+            .get(core::GameKind::Sokoban)
+            .expect("Sokoban plugin must be registered");
+        assert_eq!(sokoban.display_name(), "推箱仓库 / Sokoban");
+        assert_eq!(sokoban.level_list().len(), 12);
     }
 }

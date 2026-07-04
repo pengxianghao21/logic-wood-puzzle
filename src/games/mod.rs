@@ -2,4 +2,5 @@
 // Phase B games land here as their plugins ship.
 
 pub mod memory;
+pub mod sokoban;
 pub mod tiling;
