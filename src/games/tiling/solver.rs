@@ -5,9 +5,40 @@
 // 2. 预计算每个积木变体在每个锚点的位掩码
 // 3. 最少变体优先排序（最受约束的积木先放）
 // 4. 避免不必要的 clone
+//
+// 取消支持：通过 `CancelFlag`（Arc<AtomicBool>）由调用方在 DFS 内层定期轮询，
+// UI 层把求解搬到后台 task 后即可中断。
 
 use super::block::{Block, BlockType, CellOffset};
 use super::board::{Board, BoardPos};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Cancel flag: the UI flips this and the solver observes it inside the DFS
+/// inner loop and returns promptly once the solve is moved to a background task.
+pub type CancelFlag = Arc<AtomicBool>;
+
+/// Solver outcome.
+#[derive(Clone, Debug)]
+pub enum SolveOutcome {
+    /// A complete solution was found.
+    Found(Vec<(usize, BoardPos, Block)>),
+    /// The current layout has no solution.
+    NoSolution,
+    /// The user cancelled the solve.
+    Cancelled,
+}
+
+/// Number of backtracking steps between cancel-flag checks.
+/// 2048 keeps the hot-path cost near zero (one Relaxed atomic load) while
+/// bounding cancellation latency to the millisecond range.
+const CANCEL_POLL_INTERVAL: u32 = 2048;
+
+enum SearchResult {
+    Found,
+    Exhausted,
+    Cancelled,
+}
 
 /// 求解器
 pub struct Solver;
@@ -164,17 +195,27 @@ impl Solver {
         }
     }
 
-    /// 内部回溯搜索（位图版本）
+    /// 内部回溯搜索（位图版本，支持取消）
+    ///
+    /// `poll_counter` 累计回溯调用次数，每 `CANCEL_POLL_INTERVAL` 次检查一次 cancel
+    /// 标志（Relaxed atomic load 在热路径上接近零开销）。
     fn backtrack_fast(
         occupied: &mut u128,
         full_mask: u128,
         blocks: &[SolverBlock],
         used: &mut Vec<bool>,
-        solution: &mut Vec<(usize, BoardPos, usize)>, // (block_idx, origin, variant_idx)
-    ) -> bool {
+        solution: &mut Vec<(usize, BoardPos, usize)>,
+        cancel: &AtomicBool,
+        poll_counter: &mut u32,
+    ) -> SearchResult {
+        *poll_counter = poll_counter.wrapping_add(1);
+        if (*poll_counter).is_multiple_of(CANCEL_POLL_INTERVAL) && cancel.load(Ordering::Relaxed) {
+            return SearchResult::Cancelled;
+        }
+
         let target_cell = match Self::first_empty_bit(*occupied, full_mask) {
             Some(c) => c,
-            None => return true, // 全部填满
+            None => return SearchResult::Found,
         };
 
         for block_idx in 0..blocks.len() {
@@ -183,39 +224,44 @@ impl Solver {
             }
 
             let sb = &blocks[block_idx];
-            // 只尝试覆盖 target_cell 的放置方案
             for &placement_idx in &sb.placements_for_cell[target_cell] {
                 let placement = &sb.all_placements[placement_idx];
 
-                // 检查是否与已占用格子冲突
                 if *occupied & placement.mask != 0 {
                     continue;
                 }
 
-                // 放置
                 *occupied |= placement.mask;
                 used[block_idx] = true;
                 solution.push((block_idx, placement.origin, placement.variant_idx));
 
-                if Self::backtrack_fast(occupied, full_mask, blocks, used, solution) {
-                    return true;
+                match Self::backtrack_fast(occupied, full_mask, blocks, used, solution, cancel, poll_counter) {
+                    SearchResult::Found => return SearchResult::Found,
+                    SearchResult::Cancelled => {
+                        solution.pop();
+                        used[block_idx] = false;
+                        *occupied &= !placement.mask;
+                        return SearchResult::Cancelled;
+                    }
+                    SearchResult::Exhausted => {
+                        solution.pop();
+                        used[block_idx] = false;
+                        *occupied &= !placement.mask;
+                    }
                 }
-
-                // 回溯
-                solution.pop();
-                used[block_idx] = false;
-                *occupied &= !placement.mask;
             }
         }
-        false
+        SearchResult::Exhausted
     }
 
-    /// 求解：给定当前底盘状态和剩余积木，找到一个完整解
-    pub fn solve(board: &Board, remaining_blocks: &[(usize, Block)]) -> Option<Vec<(usize, BoardPos, Block)>> {
+    /// 求解（可中断）：给定当前底盘状态和剩余积木，找到一个完整解。
+    ///
+    /// `cancel` 翻转为 true 后，DFS 会尽快返回 [`SolveOutcome::Cancelled`]。
+    /// 跨线程共享时把 [`CancelFlag`] (`Arc<AtomicBool>`) 解引用为 `&AtomicBool` 传入。
+    pub fn solve_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &AtomicBool) -> SolveOutcome {
         let rows = board.rows;
         let active_cols = board.active_cols;
 
-        // 预计算所有积木的变体和放置方案
         let mut blocks: Vec<SolverBlock> = remaining_blocks
             .iter()
             .map(|(id, block)| {
@@ -231,39 +277,51 @@ impl Solver {
             })
             .collect();
 
-        // 最少放置方案优先（最受约束的积木先尝试）
         blocks.sort_by_key(|sb| sb.all_placements.len());
 
         let mut occupied = Self::board_to_bitmask(board);
         let full_mask = Self::full_mask(rows, active_cols);
         let mut used = vec![false; blocks.len()];
         let mut solution_indices = Vec::new();
+        let mut poll_counter: u32 = 0;
 
-        if Self::backtrack_fast(&mut occupied, full_mask, &blocks, &mut used, &mut solution_indices) {
-            let solution = solution_indices
-                .iter()
-                .map(|&(block_idx, origin, variant_idx)| {
-                    let sb = &blocks[block_idx];
-                    let variant = &sb.variants[variant_idx];
-                    let block = Block {
-                        block_type: sb.block_type,
-                        cells: variant.cells.clone(),
-                        rotation: variant.rotation,
-                        flipped: variant.flipped,
-                    };
-                    (sb.block_id, origin, block)
-                })
-                .collect();
-            Some(solution)
-        } else {
-            None
+        match Self::backtrack_fast(
+            &mut occupied,
+            full_mask,
+            &blocks,
+            &mut used,
+            &mut solution_indices,
+            cancel,
+            &mut poll_counter,
+        ) {
+            SearchResult::Found => {
+                let solution = solution_indices
+                    .iter()
+                    .map(|&(block_idx, origin, variant_idx)| {
+                        let sb = &blocks[block_idx];
+                        let variant = &sb.variants[variant_idx];
+                        let block = Block {
+                            block_type: sb.block_type,
+                            cells: variant.cells.clone(),
+                            rotation: variant.rotation,
+                            flipped: variant.flipped,
+                        };
+                        (sb.block_id, origin, block)
+                    })
+                    .collect();
+                SolveOutcome::Found(solution)
+            }
+            SearchResult::Exhausted => SolveOutcome::NoSolution,
+            SearchResult::Cancelled => SolveOutcome::Cancelled,
         }
     }
 
-    /// 提示：找到下一步有效放置
-    pub fn hint(board: &Board, remaining_blocks: &[(usize, Block)]) -> Option<(usize, BoardPos, Block)> {
-        let solution = Self::solve(board, remaining_blocks)?;
-        solution.into_iter().next()
+    /// 提示（可中断）：找到下一步有效放置。
+    pub fn hint_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &AtomicBool) -> SolveOutcome {
+        match Self::solve_cancellable(board, remaining_blocks, cancel) {
+            SolveOutcome::Found(mut sol) if !sol.is_empty() => SolveOutcome::Found(vec![sol.swap_remove(0)]),
+            other => other,
+        }
     }
 }
 
@@ -295,6 +353,20 @@ mod tests {
         (board, blocks)
     }
 
+    /// Helper: 同步求解（用于不关心取消的测试场景）
+    fn solve_sync(board: &Board, blocks: &[(usize, Block)]) -> Option<Vec<(usize, BoardPos, Block)>> {
+        let cancel = AtomicBool::new(false);
+        match Solver::solve_cancellable(board, blocks, &cancel) {
+            SolveOutcome::Found(sol) => Some(sol),
+            _ => None,
+        }
+    }
+
+    /// Helper: 同步取一个 hint
+    fn hint_sync(board: &Board, blocks: &[(usize, Block)]) -> Option<(usize, BoardPos, Block)> {
+        solve_sync(board, blocks)?.into_iter().next()
+    }
+
     // Property 10: Hint Validity
     // **Validates: Requirements 10.1**
     proptest! {
@@ -304,7 +376,7 @@ mod tests {
         fn prop_hint_validity(_seed in 0u32..100) {
             let (board, blocks) = small_solvable_setup();
 
-            if let Some((block_id, pos, block)) = Solver::hint(&board, &blocks) {
+            if let Some((block_id, pos, block)) = hint_sync(&board, &blocks) {
                 prop_assert!(
                     board.is_valid_placement(&block, pos),
                     "Hint placement should be valid: block_id={}, pos={:?}", block_id, pos
@@ -326,7 +398,7 @@ mod tests {
         fn prop_solution_completeness(_seed in 0u32..100) {
             let (board, blocks) = small_solvable_setup();
 
-            if let Some(solution) = Solver::solve(&board, &blocks) {
+            if let Some(solution) = solve_sync(&board, &blocks) {
                 let mut test_board = board.clone();
                 for (block_id, pos, block) in &solution {
                     prop_assert!(
@@ -349,7 +421,7 @@ mod tests {
     #[test]
     fn test_solve_small_solvable() {
         let (board, blocks) = small_solvable_setup();
-        let solution = Solver::solve(&board, &blocks);
+        let solution = solve_sync(&board, &blocks);
         assert!(solution.is_some(), "Should find a solution for solvable config");
 
         let solution = solution.unwrap();
@@ -366,14 +438,14 @@ mod tests {
     #[test]
     fn test_solve_unsolvable_returns_none() {
         let (board, blocks) = unsolvable_setup();
-        let solution = Solver::solve(&board, &blocks);
+        let solution = solve_sync(&board, &blocks);
         assert!(solution.is_none(), "Should return None for unsolvable config");
     }
 
     #[test]
     fn test_hint_returns_valid_placement() {
         let (board, blocks) = small_solvable_setup();
-        let hint = Solver::hint(&board, &blocks);
+        let hint = hint_sync(&board, &blocks);
         assert!(hint.is_some(), "Should return a hint for solvable config");
 
         let (block_id, pos, block) = hint.unwrap();
@@ -390,7 +462,7 @@ mod tests {
     #[test]
     fn test_hint_unsolvable_returns_none() {
         let (board, blocks) = unsolvable_setup();
-        let hint = Solver::hint(&board, &blocks);
+        let hint = hint_sync(&board, &blocks);
         assert!(hint.is_none(), "Should return None for unsolvable config");
     }
 
@@ -426,5 +498,97 @@ mod tests {
     fn test_full_mask() {
         assert_eq!(Solver::full_mask(6, 4), (1u128 << 24) - 1);
         assert_eq!(Solver::full_mask(6, 11), (1u128 << 66) - 1);
+    }
+
+    #[test]
+    fn test_solve_cancellable_returns_found_when_solvable() {
+        let (board, blocks) = small_solvable_setup();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Solver::solve_cancellable(&board, &blocks, &cancel);
+        assert!(matches!(outcome, SolveOutcome::Found(_)));
+    }
+
+    #[test]
+    fn test_solve_cancellable_returns_no_solution_when_unsolvable() {
+        let (board, blocks) = unsolvable_setup();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = Solver::solve_cancellable(&board, &blocks, &cancel);
+        assert!(matches!(outcome, SolveOutcome::NoSolution));
+    }
+
+    #[test]
+    fn test_solve_cancellable_returns_cancelled_when_flag_preset() {
+        // 用满盘 6×11（19 个标准积木）— 即使被快速求出，poll 会在第一次 2048 节点时
+        // 命中预设的 cancel 标志，确保返回 Cancelled。
+        let board = Board::new(11);
+        let blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let outcome = Solver::solve_cancellable(&board, &blocks, &cancel);
+        assert!(
+            matches!(outcome, SolveOutcome::Cancelled),
+            "Expected Cancelled, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn test_hint_cancellable_returns_cancelled_when_flag_preset() {
+        let board = Board::new(11);
+        let blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let outcome = Solver::hint_cancellable(&board, &blocks, &cancel);
+        assert!(matches!(outcome, SolveOutcome::Cancelled));
+    }
+
+    #[test]
+    fn test_solve_cancellable_from_thread_returns_cancelled() {
+        // 集成测试：在后台线程跑求解，主线程在 0us / 1us / 2us / ... 之后翻转 cancel；
+        // 通过递减启动延迟保证至少一次 race 命中 backtrack 早期阶段，从而真正观察到
+        // SolveOutcome::Cancelled —— 否则在快机器上 solver 可能总是先 Found 再被取消。
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        const ATTEMPTS: usize = 8;
+        let board = Board::new(11);
+        let blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
+
+        let mut saw_cancelled = false;
+        for attempt in 0..ATTEMPTS {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_clone = Arc::clone(&cancel);
+            let board_clone = board.clone();
+            let blocks_clone = blocks.clone();
+
+            let started = Instant::now();
+            let handle = thread::spawn(move || Solver::solve_cancellable(&board_clone, &blocks_clone, &cancel_clone));
+
+            // 第一次 0 延迟（争取在 spawn 立即被 cancel），后续递增到几毫秒
+            let delay_us = (attempt as u64) * 250;
+            if delay_us > 0 {
+                thread::sleep(Duration::from_micros(delay_us));
+            }
+            cancel.store(true, Ordering::Relaxed);
+
+            let outcome = handle.join().expect("solver thread panicked");
+            let elapsed = started.elapsed();
+
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "Solver did not return promptly after cancel: {elapsed:?}"
+            );
+            assert!(
+                !matches!(outcome, SolveOutcome::NoSolution),
+                "Full board with full inventory must be either Found or Cancelled, got {outcome:?}"
+            );
+
+            if matches!(outcome, SolveOutcome::Cancelled) {
+                saw_cancelled = true;
+                break;
+            }
+        }
+
+        assert!(
+            saw_cancelled,
+            "Solver never returned Cancelled across {ATTEMPTS} attempts — cancel signal might be ignored",
+        );
     }
 }

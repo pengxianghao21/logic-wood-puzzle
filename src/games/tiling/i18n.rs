@@ -50,6 +50,11 @@ pub enum I18nKey {
     TutorialReady,
     TutorialNext,
     TutorialSkip,
+    SaveCorrupted,
+    SaveVersionUnsupported,
+    Solving,
+    Cancel,
+    SolveCancelled,
 }
 
 /// 多语言字符串表
@@ -172,6 +177,16 @@ impl I18n {
             (English, TutorialNext) => "Next",
             (Chinese, TutorialSkip) => "跳过教程",
             (English, TutorialSkip) => "Skip Tutorial",
+            (Chinese, SaveCorrupted) => "上次的存档已损坏，已备份",
+            (English, SaveCorrupted) => "Previous save was corrupted; a backup was created.",
+            (Chinese, SaveVersionUnsupported) => "存档版本过新，无法加载，已备份",
+            (English, SaveVersionUnsupported) => "Save file version too new to load; a backup was created.",
+            (Chinese, Solving) => "求解中",
+            (English, Solving) => "Solving",
+            (Chinese, Cancel) => "取消",
+            (English, Cancel) => "Cancel",
+            (Chinese, SolveCancelled) => "已取消",
+            (English, SolveCancelled) => "Cancelled",
         }
     }
 
