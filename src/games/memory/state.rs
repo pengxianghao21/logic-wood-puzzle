@@ -204,6 +204,10 @@ pub struct MemoryState {
     pub hint_flash: Option<[usize; 2]>,
     /// L2: card index to peek (UI clears after display).
     pub peek_target: Option<usize>,
+    /// L1 flash remaining time (PRD §六: 0.8s). Cleared by `tick`.
+    pub hint_flash_remaining: f64,
+    /// L2 peek remaining time (PRD §六: 0.6s). Cleared by `tick`.
+    pub peek_remaining: f64,
 }
 
 impl Default for MemoryState {
@@ -231,6 +235,8 @@ impl MemoryState {
             preview_remaining: 0.0,
             hint_flash: None,
             peek_target: None,
+            hint_flash_remaining: 0.0,
+            peek_remaining: 0.0,
         }
     }
 
@@ -271,12 +277,19 @@ impl MemoryState {
         self.flipped_this_turn.clear();
         self.hint_flash = None;
         self.peek_target = None;
+        self.hint_flash_remaining = 0.0;
+        self.peek_remaining = 0.0;
         self.hint_tier = 0;
         self.auto_solved = false;
         let preview = difficulty.preview_secs();
         self.preview_remaining = preview;
         // Medium/Hard have no preview (PRD §四) — go straight to Playing.
         self.phase = if preview > 0.0 {
+            // PRD §四 "闪现": show all cards face-up during preview, then tick
+            // flips them back to FaceDown when the preview timer elapses.
+            for c in &mut self.cards {
+                c.state = CardState::FaceUp;
+            }
             MemoryPhase::Preview
         } else {
             MemoryPhase::Playing
@@ -368,6 +381,19 @@ impl MemoryState {
             }
             MemoryPhase::Playing => {
                 self.elapsed_secs += dt;
+                // L1 flash / L2 peek auto-clear (PRD §六 timed visuals).
+                if self.hint_flash_remaining > 0.0 {
+                    self.hint_flash_remaining -= dt;
+                    if self.hint_flash_remaining <= 0.0 {
+                        self.hint_flash = None;
+                    }
+                }
+                if self.peek_remaining > 0.0 {
+                    self.peek_remaining -= dt;
+                    if self.peek_remaining <= 0.0 {
+                        self.peek_target = None;
+                    }
+                }
                 if self.input_locked {
                     // Count down using a residual on preview_remaining field
                     // (repurposed as mismatch timer — kept simple to avoid a
@@ -399,6 +425,7 @@ impl MemoryState {
         self.hint_count += 1;
         self.hint_tier = 1;
         self.hint_flash = Some(pair);
+        self.hint_flash_remaining = 0.8; // PRD §六: flash 0.8s
         Some(pair)
     }
 
@@ -421,6 +448,7 @@ impl MemoryState {
         self.hint_count += 1;
         self.hint_tier = 2;
         self.peek_target = Some(target);
+        self.peek_remaining = 0.6; // PRD §六: peek 0.6s
         Some(target)
     }
 
@@ -537,6 +565,8 @@ impl MemoryState {
         self.input_locked = false;
         self.hint_flash = None;
         self.peek_target = None;
+        self.hint_flash_remaining = 0.0;
+        self.peek_remaining = 0.0;
         self.preview_remaining = 0.0;
         self.rows = 0;
         self.cols = 0;
@@ -672,10 +702,13 @@ mod tests {
     fn preview_phase_shows_all_face_up_then_flips() {
         let mut s = MemoryState::new();
         s.start_game_seeded(MemoryDifficulty::Beginner, 1);
-        // During preview all cards are face-up (the deck starts FaceDown;
-        // the UI shows them face-up; here we simulate by checking that
-        // after preview_remaining elapses we enter Playing with all down).
+        // Regression (review #1): during preview all cards must be FaceUp
+        // (PRD §四 "闪现"). Previously they stayed FaceDown — the player saw
+        // only card backs and tick's flip-to-FaceDown was a no-op.
         assert_eq!(s.phase, MemoryPhase::Preview);
+        for c in &s.cards {
+            assert_eq!(c.state, CardState::FaceUp, "cards must be face-up during preview");
+        }
         s.tick(s.difficulty.preview_secs() + 0.01);
         assert_eq!(s.phase, MemoryPhase::Playing);
         for c in &s.cards {
@@ -880,6 +913,33 @@ mod tests {
         s.start_game_seeded(MemoryDifficulty::Easy, 10);
         // Still in Preview.
         assert!(s.hint_l1().is_none());
+    }
+
+    #[test]
+    fn hint_visuals_auto_clear_after_timeout() {
+        // Regression (review #2): L1 flash + L2 peek must auto-clear via tick,
+        // not persist forever.
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        s.hint_l1();
+        assert!(s.hint_flash.is_some());
+        assert!(s.hint_flash_remaining > 0.0);
+        // 0.8s flash — tick just under, still visible.
+        s.tick(0.79);
+        assert!(s.hint_flash.is_some(), "flash must persist for 0.8s");
+        // Cross the threshold — cleared.
+        s.tick(0.02);
+        assert!(s.hint_flash.is_none(), "flash must clear after 0.8s");
+
+        // L2 peek — same pattern (0.6s).
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
+        assert!(s.peek_target.is_some());
+        s.tick(0.59);
+        assert!(s.peek_target.is_some(), "peek must persist for 0.6s");
+        s.tick(0.02);
+        assert!(s.peek_target.is_none(), "peek must clear after 0.6s");
     }
 
     // --- star scoring ---

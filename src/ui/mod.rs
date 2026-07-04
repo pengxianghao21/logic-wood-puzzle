@@ -207,12 +207,7 @@ impl PuzzleApp {
                 self.tiling.tick_win_anim();
                 // Memory: advance preview countdown + mismatch auto-resolve.
                 if self.active_game == GameKind::Memory {
-                    let was_locked = self.memory.input_locked;
                     self.memory.tick(1.0 / 60.0);
-                    if was_locked && !self.memory.input_locked && self.meta.sound_enabled {
-                        // Mismatch just resolved — no sound (the mismatch sound
-                        // already played on flip).
-                    }
                 }
             }
             Message::ShowPatternSelect => {
@@ -503,13 +498,11 @@ impl PuzzleApp {
                 self.memory.start_game(d);
             }
             Message::MemoryFlipCard(idx) => {
-                let was_locked = self.memory.input_locked;
                 let flipped_two = self.memory.flipped_this_turn.len() == 1;
                 let accepted = self.memory.flip_card(idx);
                 if accepted && flipped_two {
                     // Second card flipped — match or mismatch sound.
                     if !self.memory.input_locked {
-                        // Match resolved immediately.
                         if self.meta.sound_enabled {
                             sound::play(SoundEffect::Match);
                         }
@@ -520,7 +513,6 @@ impl PuzzleApp {
                         sound::play(SoundEffect::Mismatch);
                     }
                 }
-                let _ = was_locked;
             }
             Message::MemoryHint => {
                 // Single button cycles L1→L2→L3 (PRD §六 tier progression).
@@ -788,7 +780,12 @@ impl PuzzleApp {
     fn view_memory_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let pairs = self.memory.difficulty.pairs();
-        let timer_str = format!("{:.0}s", self.memory.elapsed_secs);
+        // Hide timer during Preview (PRD §5.3: timer not meaningful until play).
+        let timer_str = if self.memory.phase == MemoryPhase::Preview {
+            "Preview".to_string()
+        } else {
+            format!("{:.0}s", self.memory.elapsed_secs)
+        };
         let stats = format!(
             "{}: {}/{}   {}: {}   {}: {}",
             MemoryI18n::t(lang, MemoryI18nKey::Pairs),
