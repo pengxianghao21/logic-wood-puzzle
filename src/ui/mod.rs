@@ -315,7 +315,10 @@ impl PuzzleApp {
                 self.tiling.save_game(&self.meta);
             }
             Message::LoadGame => {
-                self.tiling.load_game(&mut self.meta);
+                if self.tiling.load_game(&mut self.meta) {
+                    self.active_game = GameKind::Tiling;
+                    self.on_home = false;
+                }
             }
             Message::Tick => {
                 self.tiling.tick_timer(&mut self.meta);
@@ -2088,5 +2091,35 @@ mod tests {
         assert_eq!(registry.all().count(), 1);
         registry.register(Box::new(crate::games::memory::MemoryPlugin));
         assert_eq!(registry.all().count(), 2);
+    }
+
+    // Regression (reviewer must-fix #1): LoadGame from collection home loaded
+    // the save into TilingState but left on_home=true, so the user was stuck
+    // on the home screen. On successful load, must leave home + route to Tiling.
+    #[test]
+    fn load_game_from_home_leaves_home_on_success() {
+        let mut app = PuzzleApp {
+            tiling: TilingState::new(),
+            memory: crate::games::memory::MemoryState::new(),
+            sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
+            soko_phase: SokoShellPhase::LevelSelection,
+            active_game: GameKind::Sokoban,
+            on_home: true,
+            meta: MetaState::new(),
+            pattern_select: false,
+            show_settings: false,
+            solver_task: None,
+            solver_token_seq: 0,
+        };
+        // TilingState::new() starts in ModeSelection, not Playing — so if
+        // phase becomes Playing after LoadGame, the load genuinely succeeded.
+        assert_ne!(app.tiling.phase, GamePhase::Playing);
+        let _ = app.update(Message::LoadGame);
+        if app.tiling.phase == GamePhase::Playing {
+            assert!(!app.on_home, "LoadGame must leave home on successful load");
+            assert_eq!(app.active_game, GameKind::Tiling);
+        } else {
+            assert!(app.on_home, "LoadGame must stay home when no save exists");
+        }
     }
 }
