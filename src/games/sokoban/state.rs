@@ -60,6 +60,9 @@ pub struct SokobanState {
     pub steps: u32,
     pub phase: SokobanPhase,
     pub hint_count: u32,
+    /// True if the level was cleared via auto-solve (LOG-8 HintProvider L4).
+    /// Forces 0★ (LOG-25): the level is marked complete but earns no stars.
+    pub auto_solved: bool,
     pub status_message: Option<String>,
     undo_stack: Vec<MoveRecord>,
     redo_stack: Vec<MoveRecord>,
@@ -77,6 +80,7 @@ impl SokobanState {
             steps: 0,
             phase: SokobanPhase::Playing,
             hint_count: 0,
+            auto_solved: false,
             status_message: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -190,6 +194,7 @@ impl SokobanState {
         self.steps = 0;
         self.phase = SokobanPhase::Playing;
         self.hint_count = 0;
+        self.auto_solved = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.status_message = None;
@@ -244,6 +249,27 @@ impl SokobanState {
     /// Difficulty tier of the current level.
     pub fn difficulty(&self) -> Difficulty {
         self.level.difficulty
+    }
+
+    /// Star rating (LOG-25):
+    /// - 0★ if not won, or if cleared via auto-solve (LOG-8 L4).
+    /// - 3★ if won with zero hints used.
+    /// - 2★ if won with steps <= par.
+    /// - 1★ if won otherwise.
+    ///
+    /// Undo/reset never affect this — they don't touch `hint_count`, and the
+    /// caller records the result only at the moment of victory.
+    pub fn compute_stars(&self) -> u8 {
+        if self.phase != SokobanPhase::Won || self.auto_solved {
+            return 0;
+        }
+        if self.hint_count == 0 {
+            return 3;
+        }
+        match self.par() {
+            Some(par) if self.steps <= par => 2,
+            _ => 1,
+        }
     }
 
     /// Whether the player can currently undo.
@@ -490,5 +516,73 @@ mod tests {
         s.reset();
         assert_eq!(s.hint_count, 0);
         assert_eq!(s.steps, 0);
+    }
+
+    // --- LOG-25: star scoring ---
+
+    fn win_intro1_zero_hints() -> SokobanState {
+        // Intro 1 par = 4; the R,U,L(push) solution is 3 steps (<= par).
+        let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        s.move_player(Direction::Right);
+        s.move_player(Direction::Up);
+        s.move_player(Direction::Left);
+        assert_eq!(s.phase, SokobanPhase::Won);
+        s
+    }
+
+    #[test]
+    fn stars_zero_if_not_won() {
+        let s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        assert_eq!(s.compute_stars(), 0);
+    }
+
+    #[test]
+    fn stars_three_for_zero_hints_under_par() {
+        let s = win_intro1_zero_hints();
+        assert_eq!(s.hint_count, 0);
+        assert!(s.steps <= s.par().unwrap());
+        assert_eq!(s.compute_stars(), 3);
+    }
+
+    #[test]
+    fn stars_two_for_hints_used_under_par() {
+        let mut s = win_intro1_zero_hints();
+        // A hint was used during the run but steps are still within par.
+        s.hint_count = 1;
+        assert_eq!(s.compute_stars(), 2);
+    }
+
+    #[test]
+    fn stars_one_for_hints_used_over_par() {
+        let mut s = win_intro1_zero_hints();
+        s.hint_count = 1;
+        s.steps = s.par().unwrap() + 5;
+        assert_eq!(s.compute_stars(), 1);
+    }
+
+    #[test]
+    fn stars_zero_if_auto_solved() {
+        let mut s = win_intro1_zero_hints();
+        // Auto-solve forces 0★ even with zero hints and par steps.
+        s.auto_solved = true;
+        assert_eq!(s.compute_stars(), 0);
+    }
+
+    #[test]
+    fn reset_clears_auto_solved() {
+        let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        s.auto_solved = true;
+        s.reset();
+        assert!(!s.auto_solved);
+    }
+
+    #[test]
+    fn undo_does_not_touch_hint_count() {
+        // Undo/reset never deduct stars because they don't touch hint_count.
+        let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
+        s.hint_count = 2;
+        s.move_player(Direction::Right);
+        s.undo();
+        assert_eq!(s.hint_count, 2);
     }
 }

@@ -13,8 +13,12 @@ use super::kinds::GameKind;
 ///
 /// Replaces the previous two-site `record_completion()` duplication
 /// (ui/mod.rs:386 + 514).
+///
+/// `record_stars` (LOG-25) records the per-level star rating; `MetaState`
+/// keeps it as a per-level maximum so a worse run never deducts earned stars.
 pub trait ProgressionSink {
     fn record_completion(&mut self, key: &str, elapsed_secs: f64);
+    fn record_stars(&mut self, key: &str, stars: u8);
 }
 
 /// A pluggable game plugin registered in the meta-layer `Registry`.

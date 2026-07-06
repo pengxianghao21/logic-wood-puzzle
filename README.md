@@ -20,6 +20,7 @@ A desktop puzzle game built with Rust + [iced](https://github.com/iced-rs/iced) 
 - Layered hint system: area highlight → block type → exact position (progressive reveal)
 - Built-in solver: full solution animation (bitmap-optimized, solves large boards instantly)
 - Timer and best score tracking per mode (persisted locally)
+- Collection-wide progression: per-level star ratings (1–3★: clear / par steps / zero hints; auto-solve = 0★), wood-shavings hint currency (L2 costs 1 / L3 costs 3, first 3★ awards shavings), progressive unlock (Sokoban unlocks after Tiling Lv3 or Memory Beginner)
 - Sound effects: placement success, failure, victory (toggleable)
 - Block counter: placed/remaining count and area
 - Difficulty stats: attempt count, hint usage

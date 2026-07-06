@@ -694,6 +694,7 @@ impl PuzzleApp {
         let key = self.memory.mode_key();
         let elapsed = self.memory.elapsed_secs;
         self.meta.record_completion(&key, elapsed);
+        self.meta.record_stars(&key, self.memory.compute_stars());
         if self.meta.sound_enabled {
             sound::play(SoundEffect::Win);
         }
