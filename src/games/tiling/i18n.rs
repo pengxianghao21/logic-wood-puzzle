@@ -55,6 +55,15 @@ pub enum I18nKey {
     Solving,
     Cancel,
     SolveCancelled,
+    DeadEndSprout,
+    DeadEndArtisan,
+    DeadEndMaster,
+    NudgeSprout,
+    NudgeArtisan,
+    HintL1,
+    HintL2,
+    HintDisabled,
+    NudgeDismiss,
 }
 
 /// 多语言字符串表
@@ -187,6 +196,24 @@ impl I18n {
             (English, Cancel) => "Cancel",
             (Chinese, SolveCancelled) => "已取消",
             (English, SolveCancelled) => "Cancelled",
+            (Chinese, DeadEndSprout) => "这里好像走不通啦，撤回上一步试试？",
+            (English, DeadEndSprout) => "This doesn't seem to fit — try undoing your last move?",
+            (Chinese, DeadEndArtisan) => "当前局面无解，建议撤销",
+            (English, DeadEndArtisan) => "No solution from here — consider undoing.",
+            (Chinese, DeadEndMaster) => "无解",
+            (English, DeadEndMaster) => "No solution.",
+            (Chinese, NudgeSprout) => "需要帮忙吗？",
+            (English, NudgeSprout) => "Need a hand?",
+            (Chinese, NudgeArtisan) => "卡住了？轻点查看提示",
+            (English, NudgeArtisan) => "Stuck? Tap hint for a nudge.",
+            (Chinese, HintL1) => "这里很紧，能盖住它的放法最少",
+            (English, HintL1) => "This spot is tight — fewest ways to cover it.",
+            (Chinese, HintL2) => "这块积木的放法很少了，先处理它",
+            (English, HintL2) => "This block has few spots left — try it first.",
+            (Chinese, HintDisabled) => "该档位下不可用",
+            (English, HintDisabled) => "Not available at this tier.",
+            (Chinese, NudgeDismiss) => "我自己试试",
+            (English, NudgeDismiss) => "I'll try myself",
         }
     }
 

@@ -13,13 +13,13 @@ use std::time::Instant;
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
-use crate::core::{CompletionReport, Game, GameKind, HintLevel, ProgressionSink, Tier};
+use crate::core::{deadlock_threshold, CompletionReport, Game, GameKind, HintLevel, ProgressionSink, Tier};
 use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
 use crate::games::tiling::{
     Block, BoardPos, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
-    PlaceAnimation, SolutionAnimation, Solver, TutorialStep, UndoAction,
+    PlaceAnimation, SolutionAnimation, Solver, TilingHintProvider, TutorialStep, UndoAction,
 };
 use crate::games::tiling::{BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, TRAY_COLUMNS, TRAY_COL_WIDTH, TRAY_OFFSET_X};
 use crate::meta::MetaState;
@@ -177,6 +177,8 @@ pub enum Message {
         token: u64,
         result: SolveResult,
     },
+    /// User dismissed the behavioral-deadlock nudge overlay.
+    DismissDeadlockNudge,
 }
 
 /// Flat, Cloneable solver result for crossing the message boundary.
@@ -239,13 +241,128 @@ impl PuzzleApp {
             elapsed_secs: self.tiling.elapsed_secs,
             hint_count: self.tiling.hint_count,
             hint_max,
-            tier: Tier::default(),
+            tier: self.meta.tier,
         };
         self.meta.complete_level(report);
         self.tiling.phase = GamePhase::Won;
         self.tiling.spawn_win_particles();
         if self.meta.sound_enabled {
             sound::play(SoundEffect::Win);
+        }
+    }
+
+    /// Escalating hint: L1 (nudge) → L2 (direction) → L3 (exact). L1/L2 are
+    /// instant heuristics; L3 spawns the background solver. Each level is
+    /// resolved + charged via `charge_hint` (tier/cost/downgrade). FreePlay
+    /// caps at L2 (no solve target). LOG-8 Part 2.
+    fn handle_request_hint(&mut self) -> Task<Message> {
+        if self.solver_task.is_some() {
+            return Task::none();
+        }
+        let freeplay = self.tiling.mode == GameMode::FreePlay;
+        let cap = if freeplay { 2u8 } else { 3u8 };
+        if self.tiling.hint_level >= cap {
+            return Task::none();
+        }
+        let requested = match self.tiling.hint_level + 1 {
+            1 => HintLevel::L1,
+            2 => HintLevel::L2,
+            _ => HintLevel::L3,
+        };
+        let Some(level) = self.meta.charge_hint(requested, self.meta.tier) else {
+            self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
+            return Task::none();
+        };
+        self.tiling.hint_count = self.tiling.hint_count.saturating_add(1);
+        self.tiling.solution_anim = None;
+        self.tiling.status_message = None;
+        let lang = self.meta.language;
+        match level {
+            HintLevel::L1 => {
+                let result = TilingHintProvider::l1_nudge(&self.tiling.board, &self.tiling.tray_blocks);
+                match result {
+                    crate::core::HintResult::Ok(cells) => {
+                        self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
+                        self.tiling.hint_level = 1;
+                        self.tiling.status_message = Some(I18n::t(&lang, I18nKey::HintL1).to_string());
+                    }
+                    crate::core::HintResult::DeadEnd => {
+                        self.tiling.hint_highlight = None;
+                        self.tiling.hint_level = 0;
+                        self.tiling.status_message = Some(I18n::t(&lang, dead_end_key(self.meta.tier)).to_string());
+                    }
+                }
+                Task::none()
+            }
+            HintLevel::L2 => {
+                let result = TilingHintProvider::l2_direction(&self.tiling.board, &self.tiling.tray_blocks);
+                match result {
+                    crate::core::HintResult::Ok((block_id, block_type)) => {
+                        self.tiling.hint_highlight = Some(HintHighlight::Direction { block_id, block_type });
+                        self.tiling.hint_level = 2;
+                        self.tiling.status_message = Some(I18n::t(&lang, I18nKey::HintL2).to_string());
+                    }
+                    crate::core::HintResult::DeadEnd => {
+                        self.tiling.hint_highlight = None;
+                        self.tiling.hint_level = 0;
+                        self.tiling.status_message = Some(I18n::t(&lang, dead_end_key(self.meta.tier)).to_string());
+                    }
+                }
+                Task::none()
+            }
+            HintLevel::L3 => {
+                self.tiling.hint_level = 3;
+                self.spawn_solver_task(SolverKind::Hint)
+            }
+            HintLevel::L4 => self.spawn_solver_task(SolverKind::Hint),
+        }
+    }
+
+    /// L4 auto-solve: full solution animation. Disabled in FreePlay (no solve
+    /// target) and at Master tier. Charges via the meta seam.
+    fn handle_request_solution(&mut self) -> Task<Message> {
+        if self.solver_task.is_some() {
+            return Task::none();
+        }
+        if self.tiling.mode == GameMode::FreePlay {
+            self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
+            return Task::none();
+        }
+        if self.meta.charge_hint(HintLevel::L4, self.meta.tier).is_none() {
+            self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
+            return Task::none();
+        }
+        self.tiling.hint_highlight = None;
+        self.tiling.hint_level = 0;
+        self.tiling.solution_anim = None;
+        self.tiling.status_message = None;
+        self.spawn_solver_task(SolverKind::Solve)
+    }
+
+    /// Behavioral-deadlock check (LOG-8 §3.2): if the player has been idle past
+    /// the tier threshold, fire a one-shot L1 nudge + overlay. Master never
+    /// nudges. No-op while a solver task runs or a hint is already shown.
+    fn check_deadlock_nudge(&mut self) {
+        if self.tiling.phase != GamePhase::Playing || self.solver_task.is_some() {
+            return;
+        }
+        let Some(threshold) = deadlock_threshold(self.meta.tier) else {
+            return;
+        };
+        let Some(last) = self.tiling.last_input_time else {
+            return;
+        };
+        if last.elapsed().as_secs_f64() < threshold || self.tiling.deadlock_nudge_shown {
+            return;
+        }
+        self.tiling.deadlock_nudge_shown = true;
+        let nudge = TilingHintProvider::l1_nudge(&self.tiling.board, &self.tiling.tray_blocks);
+        if let crate::core::HintResult::Ok(cells) = nudge {
+            if self.tiling.hint_highlight.is_none() {
+                self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
+                self.tiling.hint_level = 1;
+            }
+            self.tiling.show_deadlock_nudge = true;
         }
     }
 
@@ -270,6 +387,19 @@ impl PuzzleApp {
             )
         {
             return Task::none();
+        }
+        // Any user-driven (non-timer) message resets the deadlock-idle timer
+        // and dismisses a visible nudge overlay (LOG-8 §3.2).
+        if !matches!(
+            message,
+            Message::Tick
+                | Message::SolverTick
+                | Message::SolutionAnimTick
+                | Message::InvalidFlashTick
+                | Message::SolveDone { .. }
+                | Message::HintDone { .. }
+        ) {
+            self.tiling.note_input();
         }
         match message {
             Message::SelectMode(mode) => {
@@ -319,6 +449,7 @@ impl PuzzleApp {
                 if self.active_game == GameKind::Memory {
                     self.memory.tick(1.0 / 60.0);
                 }
+                self.check_deadlock_nudge();
             }
             Message::ShowPatternSelect => {
                 self.pattern_select = true;
@@ -528,29 +659,10 @@ impl PuzzleApp {
             }
             Message::InvalidFlashTick => {}
             Message::RequestHint => {
-                // Don't spawn a second solver task while one is already running.
-                if self.solver_task.is_some() {
-                    return Task::none();
-                }
-                // Layered hints: repeated clicks escalate 1->2->3 without re-solving.
-                if self.tiling.hint_highlight.is_some() && self.tiling.hint_level < 3 {
-                    self.tiling.hint_level += 1;
-                    return Task::none();
-                }
-                self.tiling.solution_anim = None;
-                self.tiling.status_message = None;
-                self.tiling.hint_count += 1;
-                return self.spawn_solver_task(SolverKind::Hint);
+                return self.handle_request_hint();
             }
             Message::RequestSolution => {
-                if self.solver_task.is_some() {
-                    return Task::none();
-                }
-                self.tiling.hint_highlight = None;
-                self.tiling.hint_level = 0;
-                self.tiling.solution_anim = None;
-                self.tiling.status_message = None;
-                return self.spawn_solver_task(SolverKind::Solve);
+                return self.handle_request_solution();
             }
             Message::CancelSolver => {
                 if let Some(task) = &self.solver_task {
@@ -570,12 +682,12 @@ impl PuzzleApp {
                 match result {
                     SolveResult::Found(steps) => {
                         if let Some((block_id, pos, block)) = steps.into_iter().next() {
-                            self.tiling.hint_highlight = Some(HintHighlight {
+                            self.tiling.hint_highlight = Some(HintHighlight::Exact {
                                 block_id,
                                 block,
                                 origin: pos,
                             });
-                            self.tiling.hint_level = 1;
+                            // hint_level already 3 (set when L3 was requested).
                         } else {
                             self.tiling.status_message =
                                 Some(I18n::t(&self.meta.language, I18nKey::BoardFull).to_string());
@@ -585,7 +697,7 @@ impl PuzzleApp {
                         self.tiling.hint_highlight = None;
                         self.tiling.hint_level = 0;
                         self.tiling.status_message =
-                            Some(I18n::t(&self.meta.language, I18nKey::NoSolution).to_string());
+                            Some(I18n::t(&self.meta.language, dead_end_key(self.meta.tier)).to_string());
                     }
                     SolveResult::Cancelled => {
                         self.tiling.hint_highlight = None;
@@ -612,7 +724,7 @@ impl PuzzleApp {
                     }
                     SolveResult::NoSolution => {
                         self.tiling.status_message =
-                            Some(I18n::t(&self.meta.language, I18nKey::NoSolution).to_string());
+                            Some(I18n::t(&self.meta.language, dead_end_key(self.meta.tier)).to_string());
                     }
                     SolveResult::Cancelled => {
                         self.tiling.status_message =
@@ -707,6 +819,9 @@ impl PuzzleApp {
                 self.active_game = GameKind::Tiling;
                 self.tiling.phase = GamePhase::ModeSelection;
             }
+            Message::DismissDeadlockNudge => {
+                self.tiling.show_deadlock_nudge = false;
+            }
         }
         Task::none()
     }
@@ -729,7 +844,7 @@ impl PuzzleApp {
             elapsed_secs: self.memory.elapsed_secs,
             hint_count: self.memory.hint_count as u32,
             hint_max,
-            tier: Tier::default(),
+            tier: self.meta.tier,
         };
         self.meta.complete_level(report);
         if self.meta.sound_enabled {
@@ -1308,6 +1423,50 @@ impl PuzzleApp {
                 reminder_panel,
             ];
             stack.into()
+        } else if self.tiling.show_deadlock_nudge {
+            let nudge_text = nudge_key(self.meta.tier)
+                .map(|k| I18n::t(lang, k).to_string())
+                .unwrap_or_default();
+            let nudge_panel = container(
+                container(
+                    column![
+                        text(format!("\u{1F4A1} {nudge_text}"))
+                            .size(15)
+                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
+                        button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(13))
+                            .padding([6, 16])
+                            .on_press(Message::DismissDeadlockNudge),
+                    ]
+                    .spacing(10)
+                    .align_x(iced::Alignment::Center),
+                )
+                .padding(16)
+                .style(|_theme: &Theme| container::Style {
+                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 0.96, 0.82, 0.96))),
+                    border: iced::Border {
+                        color: Color::from_rgba(0.85, 0.70, 0.20, 0.8),
+                        width: 1.5,
+                        radius: 12.0.into(),
+                    },
+                    shadow: iced::Shadow {
+                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
+                        offset: iced::Vector::new(0.0, 3.0),
+                        blur_radius: 12.0,
+                    },
+                    ..Default::default()
+                }),
+            )
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .padding(iced::Padding {
+                top: 72.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            });
+
+            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), nudge_panel,];
+            stack.into()
         } else {
             container(content).width(Length::Fill).height(Length::Fill).into()
         }
@@ -1497,6 +1656,25 @@ impl PuzzleApp {
     }
 }
 
+/// Tier-differentiated dead-end message key (PM LOG-8 review point 1).
+fn dead_end_key(tier: Tier) -> I18nKey {
+    match tier {
+        Tier::Sprout => I18nKey::DeadEndSprout,
+        Tier::Artisan => I18nKey::DeadEndArtisan,
+        Tier::Master => I18nKey::DeadEndMaster,
+    }
+}
+
+/// Tier-differentiated deadlock-nudge message key. `None` for Master (never
+/// nudged — `deadlock_threshold` returns `None` before the nudge fires).
+fn nudge_key(tier: Tier) -> Option<I18nKey> {
+    match tier {
+        Tier::Sprout => Some(I18nKey::NudgeSprout),
+        Tier::Artisan => Some(I18nKey::NudgeArtisan),
+        Tier::Master => None,
+    }
+}
+
 /// Shared language-toggle button used by both Tiling and Memory views.
 fn btn_lang_button(lang: &crate::core::Language) -> Element<'static, Message> {
     button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
@@ -1565,7 +1743,7 @@ impl canvas::Program<Message> for &PuzzleApp {
         draw::draw_place_animation(&mut frame, &self.tiling);
 
         if let Some(ref hint) = self.tiling.hint_highlight {
-            draw::draw_hint_highlight(&mut frame, hint, self.tiling.hint_level);
+            draw::draw_hint_highlight(&mut frame, hint);
         }
 
         draw::draw_drag_preview(&mut frame, &self.tiling);
@@ -1749,5 +1927,95 @@ mod tests {
         app.tiling.start_game(GameMode::FullBoard);
         assert!(app.awards_completion(true), "FullBoard should award on win");
         assert!(!app.awards_completion(false), "no win = no award");
+    }
+
+    // LOG-8: RequestHint escalates L1→L2→L3 and charges via the meta seam.
+    // At Artisan tier L1 is free, L2 costs 1, L3 costs 3.
+    #[test]
+    fn request_hint_escalates_and_charges_artisan() {
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Artisan;
+        app.meta.profile.coins = 5;
+
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 1, "first click → L1");
+        assert!(matches!(app.tiling.hint_highlight, Some(HintHighlight::Nudge { .. })));
+        assert_eq!(app.meta.profile.coins, 5, "L1 free at Artisan");
+
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 2, "second click → L2");
+        assert!(matches!(
+            app.tiling.hint_highlight,
+            Some(HintHighlight::Direction { .. })
+        ));
+        assert_eq!(app.meta.profile.coins, 4, "L2 costs 1 at Artisan");
+
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 3, "third click → L3");
+        assert_eq!(app.meta.profile.coins, 1, "L3 costs 3 at Artisan");
+        assert!(app.solver_task.is_some(), "L3 spawns the background solver");
+    }
+
+    // LOG-8 §9.3: FreePlay caps hints at L2 (no solve target) and disables L4.
+    #[test]
+    fn freeplay_caps_hints_at_l2_and_disables_solution() {
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::FreePlay);
+
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 1);
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 2);
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 2, "FreePlay caps hint escalation at L2");
+
+        let _ = app.update(Message::RequestSolution);
+        assert!(app.tiling.status_message.is_some(), "FreePlay disables L4");
+        assert!(app.solver_task.is_none(), "no solver spawned in FreePlay");
+    }
+
+    // LOG-8 §3.2: behavioral-deadlock nudge fires once after the tier idle
+    // threshold (Sprout = 15s), then stays one-shot until the next input.
+    #[test]
+    fn deadlock_nudge_fires_after_sprout_threshold() {
+        use std::time::Duration;
+        let mut app = fresh_app();
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(20));
+        app.tiling.deadlock_nudge_shown = false;
+
+        app.check_deadlock_nudge();
+        assert!(app.tiling.deadlock_nudge_shown, "nudge fires after threshold");
+        assert!(app.tiling.show_deadlock_nudge, "overlay shown");
+        assert!(matches!(app.tiling.hint_highlight, Some(HintHighlight::Nudge { .. })));
+
+        app.tiling.show_deadlock_nudge = false;
+        app.check_deadlock_nudge();
+        assert!(!app.tiling.show_deadlock_nudge, "nudge is one-shot per idle period");
+    }
+
+    // LOG-8 §3.2: Master tier never triggers a deadlock nudge.
+    #[test]
+    fn deadlock_nudge_never_fires_for_master() {
+        use std::time::Duration;
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Master;
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(999));
+
+        app.check_deadlock_nudge();
+        assert!(!app.tiling.deadlock_nudge_shown, "Master never nudges");
+        assert!(!app.tiling.show_deadlock_nudge);
+    }
+
+    // LOG-8 §4: Master tier disables L4 (RequestSolution) via charge_hint.
+    #[test]
+    fn master_tier_disables_solution() {
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Master;
+        app.meta.profile.coins = 100;
+
+        let _ = app.update(Message::RequestSolution);
+        assert!(app.tiling.status_message.is_some(), "Master L4 disabled message");
+        assert!(app.solver_task.is_none(), "no solver spawned at Master L4");
+        assert_eq!(app.meta.profile.coins, 100, "no deduction when disabled");
     }
 }

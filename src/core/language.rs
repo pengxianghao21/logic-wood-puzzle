@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Interface language (shared across all games).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Language {
     Chinese,
     English,

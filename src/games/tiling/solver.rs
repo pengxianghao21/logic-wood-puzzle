@@ -323,6 +323,80 @@ impl Solver {
             other => other,
         }
     }
+
+    /// Constrainedness analysis for L1/L2 hints (LOG-8). Pure precompute —
+    /// runs `unique_variants` + `precompute_placements` + a non-conflict count,
+    /// but NEVER calls `backtrack_fast`. O(variants × anchors), <5ms on the
+    /// largest board (same order as `precompute_placements`).
+    ///
+    /// For each empty cell: how many remaining-block placements still cover it
+    /// (0 = dead cell → unsolvable). For each remaining block: how many of its
+    /// placements do not conflict with occupied cells (0 = block has nowhere to
+    /// go → unsolvable). Both feed the L1 (most-constrained cell) and L2
+    /// (most-constrained block) heuristics and DeadEnd detection.
+    pub fn constrainedness_analysis(board: &Board, remaining_blocks: &[(usize, Block)]) -> ConstrainednessReport {
+        let rows = board.rows;
+        let active_cols = board.active_cols;
+        let occupied = Self::board_to_bitmask(board);
+        let full_mask = Self::full_mask(rows, active_cols);
+
+        let mut cell_counts = vec![0usize; rows * active_cols];
+        let mut block_viability: Vec<(usize, usize)> = Vec::with_capacity(remaining_blocks.len());
+        let mut has_dead_cell = false;
+
+        for (id, block) in remaining_blocks.iter() {
+            let variants = Self::unique_variants(block);
+            let (all_placements, _placements_for_cell) = Self::precompute_placements(&variants, rows, active_cols);
+
+            let mut viable = 0usize;
+            for placement in &all_placements {
+                if occupied & placement.mask == 0 {
+                    viable += 1;
+                    let mut bits = placement.mask & !occupied & full_mask;
+                    while bits != 0 {
+                        let idx = bits.trailing_zeros() as usize;
+                        cell_counts[idx] += 1;
+                        bits &= bits - 1;
+                    }
+                }
+            }
+            block_viability.push((*id, viable));
+        }
+
+        let cell_coverage: Vec<(usize, usize, usize)> = (0..rows)
+            .flat_map(|r| (0..active_cols).map(move |c| (r, c)))
+            .map(|(r, c)| {
+                let idx = r * active_cols + c;
+                let count = cell_counts[idx];
+                let is_empty = (occupied >> idx) & 1 == 0;
+                if is_empty && count == 0 {
+                    has_dead_cell = true;
+                }
+                (r, c, count)
+            })
+            .collect();
+
+        ConstrainednessReport {
+            cell_coverage,
+            block_viability,
+            has_dead_cell,
+        }
+    }
+}
+
+/// Output of [`Solver::constrainedness_analysis`]. Drives L1/L2 hints and
+/// DeadEnd detection without running the backtracking solver.
+#[derive(Clone, Debug)]
+pub struct ConstrainednessReport {
+    /// `(row, col, count)` for every cell: how many non-conflicting placements
+    /// of the remaining blocks cover it. Occupied cells keep their count (it is
+    /// meaningless for them; callers filter on `board.grid[r][c].is_none()`).
+    pub cell_coverage: Vec<(usize, usize, usize)>,
+    /// `(block_id, count)` for each remaining block: non-conflicting placements.
+    /// 0 = that block has nowhere legal to go → structural dead end.
+    pub block_viability: Vec<(usize, usize)>,
+    /// True iff some empty cell has zero covering placements → unsolvable now.
+    pub has_dead_cell: bool,
 }
 
 #[cfg(test)]
@@ -590,5 +664,49 @@ mod tests {
             saw_cancelled,
             "Solver never returned Cancelled across {ATTEMPTS} attempts — cancel signal might be ignored",
         );
+    }
+
+    #[test]
+    fn test_constrainedness_analysis_counts_empty_board() {
+        let (board, blocks) = small_solvable_setup();
+        let report = Solver::constrainedness_analysis(&board, &blocks);
+        assert!(!report.has_dead_cell, "fresh solvable board has no dead cell");
+        for &(r, c, count) in &report.cell_coverage {
+            assert!(count > 0, "cell ({r},{c}) has zero coverage on fresh board");
+        }
+        for &(_id, count) in &report.block_viability {
+            assert!(count > 0, "block has zero viable placements on fresh board");
+        }
+    }
+
+    #[test]
+    fn test_constrainedness_analysis_detects_dead_cell() {
+        // 6×3 board. Place an I-2 across (0,0)-(0,1) and a vertical I-2 across
+        // (1,2)-(2,2). Cell (0,2) is now empty and uncoverable: a horizontal I-2
+        // would run off the board, a vertical I-2 would overlap (1,2).
+        let mut board = Board::new(3);
+        let h = Block::new(BlockType::I);
+        assert!(board.try_place(0, &h, BoardPos { row: 0, col: 0 }));
+        let mut v = Block::new(BlockType::I);
+        v.rotate_cw();
+        assert!(board.try_place(1, &v, BoardPos { row: 1, col: 2 }));
+        let remaining = vec![(2, Block::new(BlockType::I))];
+        let report = Solver::constrainedness_analysis(&board, &remaining);
+        assert!(report.has_dead_cell, "cell (0,2) is isolated and uncoverable");
+    }
+
+    #[test]
+    fn test_constrainedness_analysis_block_viability_zero_when_nowhere() {
+        // Fill a 6×2 board completely; the last remaining I-2 has nowhere to go.
+        let mut board = Board::new(2);
+        let h = Block::new(BlockType::I);
+        for row in 0..6 {
+            assert!(board.try_place(row, &h, BoardPos { row, col: 0 }));
+        }
+        let remaining = vec![(6, Block::new(BlockType::I))];
+        let report = Solver::constrainedness_analysis(&board, &remaining);
+        let (_, viable) = report.block_viability[0];
+        assert_eq!(viable, 0, "no placement fits on a full board");
+        assert!(!report.has_dead_cell, "full board has no empty cell to flag");
     }
 }

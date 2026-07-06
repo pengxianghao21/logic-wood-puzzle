@@ -35,6 +35,10 @@ pub struct MetaState {
     pub show_help: bool,
     pub break_reminder_at: Option<f64>,
     pub show_break_reminder: bool,
+    /// Difficulty tier chosen per level (LOG-8). Drives hint cost/availability
+    /// and the deadlock-nudge threshold. Default Sprout until tier-selection UI
+    /// lands; `charge_hint`/`resolve_hint`/`deadlock_threshold` read this.
+    pub tier: Tier,
     /// Cross-game progression (coins/stars/exp/cleared/first_clear/check-in).
     pub profile: Profile,
     /// World map skeleton (multi-region; Phase A region 1 playable).
@@ -66,6 +70,7 @@ impl MetaState {
             show_help: false,
             break_reminder_at: None,
             show_break_reminder: false,
+            tier: Tier::default(),
             profile: Profile::load(dir.as_deref()),
             map: WorldMap::default_phase_a(),
             registry: Registry::new(),
