@@ -214,6 +214,12 @@ impl PuzzleApp {
         String::from("益智木质拼图 - Logic Wood Puzzle")
     }
 
+    /// Whether a board completion should trigger level-completion (coin/star
+    /// award). FreePlay (creative sandbox) never awards — it's not a challenge.
+    fn awards_completion(&self, is_win: bool) -> bool {
+        is_win && self.tiling.mode != GameMode::FreePlay
+    }
+
     /// Complete the current tiling level via the single meta entry point
     /// (`MetaState::complete_level`). `auto_solved` marks an L4 SolutionAnim
     /// completion (0★); otherwise the hint-max is derived from `hint_level`.
@@ -461,7 +467,7 @@ impl PuzzleApp {
                             } else {
                                 self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full()
                             };
-                            if is_win {
+                            if self.awards_completion(is_win) {
                                 self.complete_tiling_level(false);
                             } else if self.meta.sound_enabled {
                                 sound::play(SoundEffect::Place);
@@ -1729,5 +1735,19 @@ mod tests {
 
         let _ = app.update(Message::ToggleSettings);
         assert!(app.show_settings, "ToggleSettings was blocked by the solver guard");
+    }
+
+    // Regression: FreePlay (creative sandbox) must not award coins/stars when
+    // a creative pattern is completed. Before the fix, the EndDrag handler
+    // called complete_tiling_level unconditionally on is_win.
+    #[test]
+    fn freeplay_does_not_award_completion() {
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::FreePlay);
+        assert!(!app.awards_completion(true), "FreePlay must not award coins");
+
+        app.tiling.start_game(GameMode::FullBoard);
+        assert!(app.awards_completion(true), "FullBoard should award on win");
+        assert!(!app.awards_completion(false), "no win = no award");
     }
 }
