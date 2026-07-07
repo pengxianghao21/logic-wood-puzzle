@@ -140,7 +140,11 @@ impl Profile {
             Some(d) if d == today => (0, self.checkin_streak),
             Some(d) if today == d + Duration::days(1) => {
                 let streak = self.checkin_streak + 1;
-                let bonus = if streak % 7 == 0 { CHECKIN_STREAK_BONUS } else { 0 };
+                let bonus = if streak.is_multiple_of(7) {
+                    CHECKIN_STREAK_BONUS
+                } else {
+                    0
+                };
                 (CHECKIN_COINS + bonus, streak)
             }
             Some(_) => (CHECKIN_COINS, 1),
