@@ -63,6 +63,7 @@ pub enum I18nKey {
     HintL1,
     HintL2,
     HintDisabled,
+    HintDowngraded,
     NudgeDismiss,
 }
 
@@ -212,6 +213,8 @@ impl I18n {
             (English, HintL2) => "This block has few spots left — try it first.",
             (Chinese, HintDisabled) => "该档位下不可用",
             (English, HintDisabled) => "Not available at this tier.",
+            (Chinese, HintDowngraded) => "木币不足，已降为更低提示",
+            (English, HintDowngraded) => "Not enough coins — downgraded to a lower hint.",
             (Chinese, NudgeDismiss) => "我自己试试",
             (English, NudgeDismiss) => "I'll try myself",
         }

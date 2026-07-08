@@ -253,8 +253,10 @@ impl PuzzleApp {
 
     /// Escalating hint: L1 (nudge) → L2 (direction) → L3 (exact). L1/L2 are
     /// instant heuristics; L3 spawns the background solver. Each level is
-    /// resolved + charged via `charge_hint` (tier/cost/downgrade). FreePlay
-    /// caps at L2 (no solve target). LOG-8 Part 2.
+    /// resolved via `resolve_hint` (pure) first: if a downgrade lands on the
+    /// already-shown level, no charge / no re-compute — just a "downgraded"
+    /// message so the user isn't silently re-charged for the same hint. L1/L2
+    /// charged via `charge_hint` (tier cost/downgrade). FreePlay caps at L2.
     fn handle_request_hint(&mut self) -> Task<Message> {
         if self.solver_task.is_some() {
             return Task::none();
@@ -269,15 +271,32 @@ impl PuzzleApp {
             2 => HintLevel::L2,
             _ => HintLevel::L3,
         };
-        let Some(level) = self.meta.charge_hint(requested, self.meta.tier) else {
+        // Resolve (pure, no deduction) first so we can detect a downgrade to
+        // the already-shown level and avoid silently re-charging for it.
+        let Some(resolved) = crate::core::resolve_hint(requested, self.meta.tier, self.meta.profile.coins) else {
             self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
             return Task::none();
         };
+        let resolved_ord = match resolved {
+            HintLevel::L1 => 1u8,
+            HintLevel::L2 => 2,
+            HintLevel::L3 => 3,
+            HintLevel::L4 => 4,
+        };
+        if resolved_ord <= self.tiling.hint_level {
+            // Downgrade landed on (or below) the already-shown level: the user
+            // gains nothing new. Don't charge, don't re-compute, just explain.
+            self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDowngraded).to_string());
+            return Task::none();
+        }
+        // Actual escalation: charge the resolved level (deducts coins).
+        let charged = self.meta.charge_hint(resolved, self.meta.tier);
+        debug_assert_eq!(charged, Some(resolved), "resolve_hint and charge_hint disagreed");
         self.tiling.hint_count = self.tiling.hint_count.saturating_add(1);
         self.tiling.solution_anim = None;
         self.tiling.status_message = None;
         let lang = self.meta.language;
-        match level {
+        match resolved {
             HintLevel::L1 => {
                 let result = TilingHintProvider::l1_nudge(&self.tiling.board, &self.tiling.tray_blocks);
                 match result {
@@ -310,6 +329,7 @@ impl PuzzleApp {
                 }
                 Task::none()
             }
+            // L4 is never requested here (cap ≤ 3); it goes through handle_request_solution.
             HintLevel::L3 => {
                 self.tiling.hint_level = 3;
                 self.spawn_solver_task(SolverKind::Hint)
@@ -341,9 +361,11 @@ impl PuzzleApp {
 
     /// Behavioral-deadlock check (LOG-8 §3.2): if the player has been idle past
     /// the tier threshold, fire a one-shot L1 nudge + overlay. Master never
-    /// nudges. No-op while a solver task runs or a hint is already shown.
+    /// nudges. No-op while a solver task runs, an L4 solution animation plays,
+    /// or a hint is already shown.
     fn check_deadlock_nudge(&mut self) {
-        if self.tiling.phase != GamePhase::Playing || self.solver_task.is_some() {
+        if self.tiling.phase != GamePhase::Playing || self.solver_task.is_some() || self.tiling.solution_anim.is_some()
+        {
             return;
         }
         let Some(threshold) = deadlock_threshold(self.meta.tier) else {
@@ -2017,5 +2039,60 @@ mod tests {
         assert!(app.tiling.status_message.is_some(), "Master L4 disabled message");
         assert!(app.solver_task.is_none(), "no solver spawned at Master L4");
         assert_eq!(app.meta.profile.coins, 100, "no deduction when disabled");
+    }
+
+    // LOG-8 review should-fix #2: deadlock nudge must NOT fire while an L4
+    // solution animation is playing (the user is watching auto-solve — a
+    // "need help?" popup would be contradictory).
+    #[test]
+    fn deadlock_nudge_suppressed_during_solution_animation() {
+        use std::time::Duration;
+        let mut app = fresh_app();
+        // Simulate a long-idle + an active solution animation.
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(999));
+        app.tiling.solution_anim = Some(SolutionAnimation {
+            steps: vec![],
+            current_step: 0,
+        });
+        app.check_deadlock_nudge();
+        assert!(
+            !app.tiling.deadlock_nudge_shown,
+            "nudge must not fire during L4 animation"
+        );
+        assert!(!app.tiling.show_deadlock_nudge);
+    }
+
+    // LOG-8 review should-fix #3: when a hint request downgrades to the
+    // already-shown level (insufficient coins for the next tier), the user
+    // must NOT be silently re-charged for the same hint. No deduction, no
+    // hint_count bump, just a downgrade message.
+    #[test]
+    fn hint_downgrade_to_shown_level_does_not_recharge() {
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Artisan;
+        app.meta.profile.coins = 1; // L2 (cost 1) affordable; L3 (cost 3) → downgrade to L2
+
+        // First click: L1 (free) → hint_level 1, coins unchanged (1).
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 1);
+        assert_eq!(app.meta.profile.coins, 1);
+        assert_eq!(app.tiling.hint_count, 1);
+
+        // Second click: requests L2 (cost 1) → resolves L2, charges 1 → coins 0.
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 2);
+        assert_eq!(app.meta.profile.coins, 0);
+        assert_eq!(app.tiling.hint_count, 2);
+
+        // Third click: requests L3 (cost 3) but only 0 coins → resolve_hint
+        // downgrades to L1 (free). L1 < current hint_level(2) → downgrade
+        // short-circuit: no charge, no hint_count bump, downgrade message.
+        let coins_before = app.meta.profile.coins;
+        let count_before = app.tiling.hint_count;
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.meta.profile.coins, coins_before, "no re-charge on downgrade");
+        assert_eq!(app.tiling.hint_count, count_before, "no hint_count bump on downgrade");
+        assert_eq!(app.tiling.hint_level, 2, "level unchanged on downgrade");
+        assert!(app.tiling.status_message.is_some(), "downgrade message shown");
     }
 }

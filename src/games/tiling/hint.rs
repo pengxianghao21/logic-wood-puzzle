@@ -41,10 +41,11 @@ pub struct TilingHintProvider;
 
 impl TilingHintProvider {
     /// L1 nudge: the empty cell with the fewest covering placements. Cheap
-    /// heuristic (no solver). Returns `DeadEnd` if any empty cell is uncoverable.
+    /// heuristic (no solver). Returns `DeadEnd` if any empty cell is uncoverable
+    /// or any remaining block has zero viable placements (structural dead end).
     pub fn l1_nudge(board: &Board, remaining: &[(usize, Block)]) -> HintResult<Vec<BoardPos>> {
         let report = Solver::constrainedness_analysis(board, remaining);
-        if report.has_dead_cell {
+        if report.has_dead_cell || report.block_viability.iter().any(|(_, c)| *c == 0) {
             return HintResult::DeadEnd;
         }
         let target = report
@@ -60,10 +61,10 @@ impl TilingHintProvider {
 
     /// L2 direction: the remaining block with the fewest viable placements.
     /// Cheap heuristic (no solver). Returns `DeadEnd` if any block has zero
-    /// viable placements.
+    /// viable placements (a dead block can never be placed → unsolvable).
     pub fn l2_direction(board: &Board, remaining: &[(usize, Block)]) -> HintResult<(usize, BlockType)> {
         let report = Solver::constrainedness_analysis(board, remaining);
-        if report.has_dead_cell {
+        if report.has_dead_cell || report.block_viability.iter().any(|(_, c)| *c == 0) {
             return HintResult::DeadEnd;
         }
         let target = report
@@ -240,6 +241,34 @@ mod tests {
         assert_eq!(
             TilingHintProvider::l2_direction(&board, &remaining),
             HintResult::DeadEnd
+        );
+    }
+
+    // Regression (review should-fix #1): a partially-filled board where no
+    // single cell is dead but one remaining block has zero viable placements.
+    // Before the fix, L1/L2 returned Ok (pointing at a live cell/block) while
+    // the board was structurally unsolvable. Now both must return DeadEnd.
+    #[test]
+    fn l1_l2_report_dead_end_when_a_block_has_zero_viability() {
+        // 6×2 board, fully filled by 6 horizontal I-2 blocks. One extra I-2
+        // remains in the tray with nowhere to place → viability 0, but no
+        // empty cell exists (so has_dead_cell is false). The dead block alone
+        // makes the state unsolvable.
+        let mut board = Board::new(2);
+        let h = Block::new(BlockType::I);
+        for row in 0..6 {
+            assert!(board.try_place(row, &h, BoardPos { row, col: 0 }));
+        }
+        let remaining = vec![(6, Block::new(BlockType::I))];
+        assert_eq!(
+            TilingHintProvider::l1_nudge(&board, &remaining),
+            HintResult::DeadEnd,
+            "L1 must flag DeadEnd when a block has zero viability"
+        );
+        assert_eq!(
+            TilingHintProvider::l2_direction(&board, &remaining),
+            HintResult::DeadEnd,
+            "L2 must flag DeadEnd when a block has zero viability"
         );
     }
 
