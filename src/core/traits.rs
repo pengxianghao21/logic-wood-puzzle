@@ -1,26 +1,17 @@
 // Core trait definitions — architectural seams for Phase A.
 //
-// `Game`, `GamePlugin`, and `ProgressionSink` are live today (impl'd by tiling
-// and meta). Difficulty/hint traits land with their concrete features (#3/#4).
+// `Game` and `GamePlugin` are live today (impl'd by tiling and the game
+// plugins). `ProgressionSink` moved to `progression.rs` (it references
+// `CompletionReport`/`MetaDelta` defined there). Difficulty/hint traits land
+// with their concrete features (#3/#4).
 
 use iced::widget::canvas;
 use iced::{mouse, Rectangle};
 
-use super::kinds::GameKind;
-
-/// Sink for progression events — the single entry point for recording a level
-/// completion. Implemented by `MetaState`; called via `complete_level()`.
-///
-/// Replaces the previous two-site `record_completion()` duplication
-/// (ui/mod.rs:386 + 514).
-pub trait ProgressionSink {
-    fn record_completion(&mut self, key: &str, elapsed_secs: f64);
-}
-
 /// A pluggable game plugin registered in the meta-layer `Registry`.
 /// Each game (Tiling, Memory, Sudoku, Sokoban) provides one impl.
 pub trait GamePlugin: Send + Sync + std::fmt::Debug {
-    fn id(&self) -> GameKind;
+    fn id(&self) -> crate::core::GameKind;
     fn display_name(&self) -> &'static str;
     fn level_list(&self) -> Vec<String>;
 }

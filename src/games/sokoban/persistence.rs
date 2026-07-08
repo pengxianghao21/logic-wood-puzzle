@@ -1,8 +1,9 @@
 // Sokoban persistence: bridges a win into MetaState's best_steps ledger.
 //
-// Sokoban scores by step count, not time — so it does not use
-// ProgressionSink::record_completion (which records elapsed_secs). Instead it
-// calls MetaState::record_steps, added alongside best_times for this game.
+// Sokoban scores by step count (the efficiency badge, LOG-9 07-04 delta), so it
+// calls MetaState::record_steps here. The full completion (coins/stars/exp/
+// cleared via ProgressionSink::complete_level) is wired when Sokoban joins the
+// UI; until then Sokoban is a standalone tested module not in PuzzleApp.
 
 use crate::meta::MetaState;
 
