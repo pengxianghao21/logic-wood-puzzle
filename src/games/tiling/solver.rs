@@ -276,6 +276,11 @@ impl Solver {
     /// stopping at the first, tracks nodes/depth, and stops on `node_budget`.
     /// No cancel flag: the budget bounds runtime. Returns `true` to signal the
     /// caller to stop (cap reached or budget exhausted).
+    ///
+    // ponytail: counts k! permutations of identical blocks as distinct solutions.
+    // Invisible while all levels hit SOLUTION_CAP=10, but inflates counts for
+    // Phase B unique-solution levels. Fix: canonical-order pruning (only try the
+    // first unused block of each type). Tracked as reviewer should-fix #2.
     #[allow(clippy::too_many_arguments)] // recursive DFS helper; mirrors backtrack_fast's shape
     fn backtrack_count(
         occupied: &mut u128,

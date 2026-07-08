@@ -59,6 +59,14 @@ impl TilingLevel {
         let (active_cols, blocks) = TilingState::ladder_config(&level);
         Self { active_cols, blocks }
     }
+
+    /// Full 6×11 board with the complete 19-block inventory (for tests/benchmarks).
+    pub fn full_board_from_inventory() -> Self {
+        Self {
+            active_cols: 11,
+            blocks: Block::create_inventory(),
+        }
+    }
 }
 
 /// Tiling difficulty scorer. Stateless; all knobs are module constants.
@@ -104,7 +112,10 @@ impl DifficultyScorer for TilingDifficultyScorer {
         let ambiguity = if stats.solutions_found >= SOLUTION_CAP {
             0.0
         } else {
-            (SOLUTION_CAP - stats.solutions_found) as f32 / (SOLUTION_CAP - 1) as f32
+            // Clamp to [0,1]: when solutions_found==0 && budget_exhausted, the
+            // raw value is 10/9≈1.11 (indeterminate, not truly unique-solution).
+            // The clamp keeps the diagnostic within spec range for runtime gating.
+            ((SOLUTION_CAP - stats.solutions_found) as f32 / (SOLUTION_CAP - 1) as f32).clamp(0.0, 1.0)
         };
 
         let nodes_per_piece = if n_pieces == 0 {
@@ -245,6 +256,28 @@ mod tests {
         assert!((s.scalar - 1.0).abs() < 1e-6, "unsolvable scalar should be 1.0");
         assert_eq!(diag(&s, "unsolvable"), 1.0);
         assert_eq!(diag(&s, "solutions_found"), 0.0);
+    }
+
+    #[test]
+    fn ambiguity_diagnostic_clamped_to_unit_range() {
+        // Reviewer should-fix #1: when solutions_found==0 && budget_exhausted,
+        // raw ambiguity = 10/9 ≈ 1.11. Must clamp to [0,1] for runtime gating.
+        // Trigger: a large board where the DFS exhausts the budget without
+        // finding any solution (not truly unsolvable, just unsearched).
+        // Use node_budget=1 to force immediate exhaustion on a solvable level.
+        let board = Board::new(11);
+        let blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
+        let stats = Solver::count_solutions_capped(&board, &blocks, SOLUTION_CAP, 1);
+        assert!(stats.budget_exhausted, "budget=1 should exhaust immediately");
+        assert_eq!(stats.solutions_found, 0);
+        // Now score through the scorer to check the clamped diagnostic.
+        let scorer = TilingDifficultyScorer::new();
+        let s = scorer.score(&TilingLevel::full_board_from_inventory());
+        let ambiguity = diag(&s, "ambiguity");
+        assert!(
+            (0.0..=1.0).contains(&ambiguity),
+            "ambiguity {ambiguity} must be in [0,1]"
+        );
     }
 
     #[test]

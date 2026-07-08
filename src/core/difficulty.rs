@@ -51,8 +51,11 @@ pub trait DifficultyScorer {
 ///
 /// `< 0.40` → Sprout, `< 0.70` → Artisan, `≥ 0.70` → Master.
 /// Thresholds will be recalibrated once ≥20 levels exist (Phase B).
+/// Non-finite (NaN/±Inf) → Master (conservative: treat as hardest).
 pub fn tier_from_scalar(scalar: f32) -> Tier {
-    if scalar < TIER_SPROUT_MAX {
+    if !scalar.is_finite() {
+        Tier::Master
+    } else if scalar < TIER_SPROUT_MAX {
         Tier::Sprout
     } else if scalar < TIER_ARTISAN_MAX {
         Tier::Artisan
@@ -78,6 +81,13 @@ mod tests {
         assert_eq!(tier_from_scalar(0.69), Tier::Artisan);
         assert_eq!(tier_from_scalar(0.70), Tier::Master);
         assert_eq!(tier_from_scalar(1.0), Tier::Master);
+    }
+
+    #[test]
+    fn tier_non_finite_is_master() {
+        assert_eq!(tier_from_scalar(f32::NAN), Tier::Master);
+        assert_eq!(tier_from_scalar(f32::INFINITY), Tier::Master);
+        assert_eq!(tier_from_scalar(f32::NEG_INFINITY), Tier::Master);
     }
 
     #[test]
