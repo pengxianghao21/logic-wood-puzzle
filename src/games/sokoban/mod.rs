@@ -18,6 +18,8 @@ pub mod level;
 pub mod persistence;
 pub mod state;
 
+pub use state::SokobanState;
+
 use crate::core::{GameKind, GamePlugin};
 use level::{library, Direction};
 

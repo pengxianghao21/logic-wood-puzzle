@@ -503,8 +503,82 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
             });
         }
         CardState::Matched => {
-            // Faded — pair is done, visually recede.
             draw_glass_cell(frame, x, y, size, Color::from_rgba(0.7, 0.7, 0.72, 0.3));
         }
     }
+}
+
+// === Sokoban rendering ===
+
+use crate::games::sokoban::level::Cell;
+use crate::games::sokoban::state::SokobanState;
+use crate::games::sokoban::{SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, SOKO_CELL_SIZE};
+
+const SOKO_WALL_COLOR: Color = Color::from_rgb(0.38, 0.30, 0.24);
+const SOKO_FLOOR_COLOR: Color = Color::from_rgb(0.93, 0.90, 0.85);
+const SOKO_GOAL_COLOR: Color = Color::from_rgba(0.30, 0.65, 0.35, 0.25);
+const SOKO_BOX_COLOR: Color = Color::from_rgb(0.72, 0.52, 0.32);
+const SOKO_BOX_ON_GOAL_COLOR: Color = Color::from_rgb(0.45, 0.62, 0.35);
+const SOKO_PLAYER_COLOR: Color = Color::from_rgb(0.35, 0.55, 0.80);
+
+pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
+    let lvl = &state.level;
+    let board_w = lvl.width as f32 * SOKO_CELL_SIZE;
+    let board_h = lvl.height as f32 * SOKO_CELL_SIZE;
+    draw_glass_panel(frame, SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, board_w, board_h);
+
+    for r in 0..lvl.height {
+        for c in 0..lvl.width {
+            let x = SOKO_BOARD_OFFSET_X + c as f32 * SOKO_CELL_SIZE;
+            let y = SOKO_BOARD_OFFSET_Y + r as f32 * SOKO_CELL_SIZE;
+            match lvl.cell(r, c) {
+                Cell::Wall => {
+                    frame.fill_rectangle(
+                        Point::new(x, y),
+                        Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                        SOKO_WALL_COLOR,
+                    );
+                }
+                Cell::Floor => {
+                    frame.fill_rectangle(
+                        Point::new(x, y),
+                        Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                        SOKO_FLOOR_COLOR,
+                    );
+                }
+                Cell::Goal => {
+                    frame.fill_rectangle(
+                        Point::new(x, y),
+                        Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                        SOKO_FLOOR_COLOR,
+                    );
+                    frame.fill_rectangle(
+                        Point::new(x, y),
+                        Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                        SOKO_GOAL_COLOR,
+                    );
+                    let mid = SOKO_CELL_SIZE / 2.0;
+                    let dot_color = Color::from_rgba(0.2, 0.5, 0.25, 0.6);
+                    frame.fill_rectangle(Point::new(x + mid - 3.0, y + mid - 3.0), Size::new(6.0, 6.0), dot_color);
+                }
+            }
+        }
+    }
+
+    for &(br, bc) in &state.boxes {
+        let x = SOKO_BOARD_OFFSET_X + bc as f32 * SOKO_CELL_SIZE;
+        let y = SOKO_BOARD_OFFSET_Y + br as f32 * SOKO_CELL_SIZE;
+        let on_goal = lvl.is_goal(br, bc);
+        let color = if on_goal {
+            SOKO_BOX_ON_GOAL_COLOR
+        } else {
+            SOKO_BOX_COLOR
+        };
+        draw_glass_cell(frame, x, y, SOKO_CELL_SIZE, color);
+    }
+
+    let (pr, pc) = state.player;
+    let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
+    let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
+    draw_glass_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR);
 }

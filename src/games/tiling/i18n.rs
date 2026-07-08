@@ -55,6 +55,9 @@ pub enum I18nKey {
     Solving,
     Cancel,
     SolveCancelled,
+    SelectGame,
+    Levels,
+    BackToHome,
 }
 
 /// 多语言字符串表
@@ -187,6 +190,12 @@ impl I18n {
             (English, Cancel) => "Cancel",
             (Chinese, SolveCancelled) => "已取消",
             (English, SolveCancelled) => "Cancelled",
+            (Chinese, SelectGame) => "选择游戏",
+            (English, SelectGame) => "Select a Game",
+            (Chinese, Levels) => "关",
+            (English, Levels) => "levels",
+            (Chinese, BackToHome) => "返回合集",
+            (English, BackToHome) => "Back to Collection",
         }
     }
 

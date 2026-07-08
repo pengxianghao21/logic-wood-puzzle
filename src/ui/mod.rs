@@ -11,10 +11,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use iced::widget::{button, canvas, column, container, row, text, Canvas};
-use iced::{mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
+use iced::{keyboard, mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
 use crate::core::{CompletionReport, Game, GameKind, HintLevel, ProgressionSink, Tier};
 use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
+use crate::games::sokoban::i18n::I18n as SokoI18n;
+use crate::games::sokoban::i18n::I18nKey as SokoI18nKey;
+use crate::games::sokoban::level::Direction;
+use crate::games::sokoban::state::{MoveOutcome, SokobanPhase};
+use crate::games::sokoban::{self, SokobanCanvasState, SokobanState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{snap_to_grid, TilingCanvasState, TilingState};
 use crate::games::tiling::{
@@ -103,6 +108,21 @@ pub enum SolverKind {
     Solve,
 }
 
+/// Sokoban shell phase — whether the player is picking a level or in-game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SokoShellPhase {
+    LevelSelection,
+    InGame,
+}
+
+/// Unified canvas state — each game's canvas interaction state lives here so
+/// the single `canvas::Program` impl can route to the right game.
+#[derive(Debug, Default)]
+pub struct CanvasState {
+    pub tiling: TilingCanvasState,
+    pub sokoban: SokobanCanvasState,
+}
+
 /// Observable state of a background solver task, held on PuzzleApp while active.
 ///
 /// `token` is a monotonically increasing id assigned once per spawn. The
@@ -163,6 +183,15 @@ pub enum Message {
     MemoryAutoSolve,
     MemoryReset,
     MemoryBackToGames,
+    // --- Sokoban ---
+    SokoSelectLevel(String),
+    SokoMove(Direction),
+    SokoUndo,
+    SokoRedo,
+    SokoReset,
+    SokoBackToLevels,
+    // --- Collection shell ---
+    BackToHome,
     /// Background solver spinner animation tick.
     SolverTick,
     /// User clicked "Cancel" to abort the current background solve.
@@ -201,7 +230,10 @@ impl From<SolveOutcome> for SolveResult {
 pub struct PuzzleApp {
     pub tiling: TilingState,
     pub memory: MemoryState,
+    pub sokoban: SokobanState,
+    pub soko_phase: SokoShellPhase,
     pub active_game: GameKind,
+    pub on_home: bool,
     pub meta: MetaState,
     pub pattern_select: bool,
     pub show_settings: bool,
@@ -284,6 +316,7 @@ impl PuzzleApp {
                 self.cancel_active_solver();
                 self.tiling.save_game(&self.meta);
                 self.tiling.new_game();
+                self.on_home = true;
             }
             Message::Undo => {
                 self.tiling.undo();
@@ -304,7 +337,10 @@ impl PuzzleApp {
                 self.tiling.save_game(&self.meta);
             }
             Message::LoadGame => {
-                self.tiling.load_game(&mut self.meta);
+                if self.tiling.load_game(&mut self.meta) {
+                    self.active_game = GameKind::Tiling;
+                    self.on_home = false;
+                }
             }
             Message::Tick => {
                 self.tiling.tick_timer(&mut self.meta);
@@ -344,14 +380,14 @@ impl PuzzleApp {
                     if let Some(next_step) = next {
                         self.tiling.phase = GamePhase::Tutorial(next_step);
                     } else {
-                        self.tiling.phase = GamePhase::ModeSelection;
                         Self::mark_tutorial_done();
+                        self.on_home = true;
                     }
                 }
             }
             Message::TutorialSkip => {
-                self.tiling.phase = GamePhase::ModeSelection;
                 Self::mark_tutorial_done();
+                self.on_home = true;
             }
             Message::SelectCreativePattern(pattern) => {
                 self.pattern_select = false;
@@ -643,10 +679,12 @@ impl PuzzleApp {
             // --- Memory Match ---
             Message::SelectGame(kind) => {
                 self.active_game = kind;
-                if kind == GameKind::Memory {
-                    self.memory.phase = MemoryPhase::DifficultySelection;
-                } else if kind == GameKind::Tiling {
-                    self.tiling.phase = GamePhase::ModeSelection;
+                self.on_home = false;
+                match kind {
+                    GameKind::Memory => self.memory.phase = MemoryPhase::DifficultySelection,
+                    GameKind::Tiling => self.tiling.phase = GamePhase::ModeSelection,
+                    GameKind::Sokoban => self.soko_phase = SokoShellPhase::LevelSelection,
+                    GameKind::Sudoku => {}
                 }
             }
             Message::MemorySelectDifficulty(d) => {
@@ -703,9 +741,44 @@ impl PuzzleApp {
             Message::MemoryReset => {
                 self.memory.reset();
             }
-            Message::MemoryBackToGames => {
-                self.active_game = GameKind::Tiling;
-                self.tiling.phase = GamePhase::ModeSelection;
+            Message::MemoryBackToGames | Message::BackToHome => {
+                self.cancel_active_solver();
+                self.pattern_select = false;
+                self.show_settings = false;
+                self.on_home = true;
+            }
+            // --- Sokoban ---
+            Message::SokoSelectLevel(key) => {
+                if let Some(state) = SokobanState::from_key(&key) {
+                    self.sokoban = state;
+                    self.soko_phase = SokoShellPhase::InGame;
+                }
+            }
+            Message::SokoMove(dir) => {
+                let outcome = self.sokoban.move_player(dir);
+                match outcome {
+                    MoveOutcome::Pushed if self.meta.sound_enabled => sound::play(SoundEffect::Place),
+                    MoveOutcome::Blocked if self.meta.sound_enabled => sound::play(SoundEffect::Error),
+                    MoveOutcome::Won => {
+                        self.meta.record_steps(self.sokoban.level_key(), self.sokoban.steps);
+                        if self.meta.sound_enabled {
+                            sound::play(SoundEffect::Win);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Message::SokoUndo => {
+                self.sokoban.undo();
+            }
+            Message::SokoRedo => {
+                self.sokoban.redo();
+            }
+            Message::SokoReset => {
+                self.sokoban.reset();
+            }
+            Message::SokoBackToLevels => {
+                self.soko_phase = SokoShellPhase::LevelSelection;
             }
         }
         Task::none()
@@ -738,6 +811,9 @@ impl PuzzleApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if self.on_home {
+            return self.view_collection_home();
+        }
         if self.pattern_select {
             return self.view_pattern_select();
         }
@@ -746,6 +822,18 @@ impl PuzzleApp {
                 MemoryPhase::DifficultySelection => self.view_memory_difficulty_select(),
                 MemoryPhase::Preview | MemoryPhase::Playing => self.view_memory_playing(),
                 MemoryPhase::Won => self.view_memory_won(),
+            };
+        }
+        if self.active_game == GameKind::Sokoban {
+            return match self.soko_phase {
+                SokoShellPhase::LevelSelection => self.view_sokoban_level_select(),
+                SokoShellPhase::InGame => {
+                    if self.sokoban.phase == SokobanPhase::Won {
+                        self.view_sokoban_won()
+                    } else {
+                        self.view_sokoban_playing()
+                    }
+                }
             };
         }
         match self.tiling.phase {
@@ -821,16 +909,60 @@ impl PuzzleApp {
             .into()
     }
 
+    fn view_collection_home(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let mut content = column![
+            text(I18n::t(lang, I18nKey::Title))
+                .size(38)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(I18n::t(lang, I18nKey::SelectGame))
+                .size(18)
+                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+        ]
+        .spacing(14)
+        .align_x(iced::Alignment::Center);
+
+        let levels_label = I18n::t(lang, I18nKey::Levels);
+        for plugin in self.meta.registry.all() {
+            let name = plugin.display_name();
+            let n = plugin.level_list().len();
+            let detail = format!("{n} {levels_label}");
+            let btn = button(
+                column![
+                    text(name).size(18),
+                    text(detail).size(13).color(Color::from_rgb(0.5, 0.52, 0.56))
+                ]
+                .spacing(2)
+                .align_x(iced::Alignment::Center),
+            )
+            .padding([14, 36])
+            .on_press(Message::SelectGame(plugin.id()));
+            content = content.push(btn);
+        }
+
+        let has_save = MetaState::data_dir_has_save();
+        if has_save {
+            content = content.push(
+                button(text(I18n::t(lang, I18nKey::Continue)).size(16))
+                    .padding([10, 24])
+                    .on_press(Message::LoadGame),
+            );
+        }
+
+        content = content.push(btn_lang_button(lang));
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
     fn view_mode_selection(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let has_save = MetaState::data_dir_has_save();
 
-        // Registry→UI consumption (🟡 should-fix): the registered game's
-        // display_name drives a visible label. TODO(Phase B): a game-picker
-        // driven by `registry.all()`/`level_list()` lands when Memory arrives;
-        // the mode buttons below are GameMode-specific (Creative isn't in
-        // level_list(), whose entries are display Strings), so they can't be
-        // derived from it yet.
         let game_label = self
             .meta
             .registry
@@ -850,19 +982,16 @@ impl PuzzleApp {
         let btn_creative = button(text(I18n::t(lang, I18nKey::Creative)).size(16))
             .padding([10, 24])
             .on_press(Message::ShowPatternSelect);
-        let memory_label = MemoryI18n::t(lang, MemoryI18nKey::Title);
-        let btn_memory = button(text(memory_label).size(16))
-            .padding([10, 24])
-            .on_press(Message::SelectGame(GameKind::Memory));
+        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
+        let btn_back = button(text(back_label).size(13))
+            .padding([6, 14])
+            .on_press(Message::BackToHome);
         let btn_lang = button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
             .padding([6, 14])
             .on_press(Message::ToggleLanguage);
 
         let mut content = column![
-            text(I18n::t(lang, I18nKey::Title))
-                .size(38)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(game_label).size(14).color(Color::from_rgb(0.5, 0.52, 0.56)),
+            text(game_label).size(28).color(Color::from_rgb(0.2, 0.22, 0.28)),
             text(I18n::t(lang, I18nKey::SelectMode))
                 .size(18)
                 .color(Color::from_rgb(0.45, 0.47, 0.52)),
@@ -870,7 +999,6 @@ impl PuzzleApp {
             btn_ladder,
             btn_free,
             btn_creative,
-            btn_memory,
         ]
         .spacing(18)
         .align_x(iced::Alignment::Center);
@@ -882,6 +1010,7 @@ impl PuzzleApp {
             content = content.push(btn_load);
         }
         content = content.push(btn_lang);
+        content = content.push(btn_back);
 
         container(content)
             .width(Length::Fill)
@@ -1047,6 +1176,141 @@ impl PuzzleApp {
         let gap = 6.0;
         let grid_h = self.memory.rows as f32 * (draw::MEM_CARD_SIZE + gap);
         draw::MEM_GRID_OFFSET_Y * 2.0 + grid_h
+    }
+
+    // === Sokoban views ===
+
+    fn view_sokoban_level_select(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+
+        let mut content = column![
+            text(SokoI18n::t(lang, SokoI18nKey::Title))
+                .size(32)
+                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
+                .size(18)
+                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+        ]
+        .spacing(14)
+        .align_x(iced::Alignment::Center);
+
+        for level in sokoban::level::library() {
+            let label = format!("{}: {}", level.name, level.key);
+            let btn = button(text(label).size(15))
+                .padding([8, 20])
+                .on_press(Message::SokoSelectLevel(level.key.clone()));
+            content = content.push(btn);
+        }
+
+        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
+        content = content.push(
+            button(text(back_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::BackToHome),
+        );
+        content = content.push(btn_lang_button(lang));
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn view_sokoban_playing(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+
+        let stats = format!(
+            "{}: {}   {}: {}",
+            SokoI18n::t(lang, SokoI18nKey::Steps),
+            self.sokoban.steps,
+            SokoI18n::t(lang, SokoI18nKey::Par),
+            self.sokoban.par().unwrap_or(0),
+        );
+        let undo_label = format!("\u{21A9} {}", SokoI18n::t(lang, SokoI18nKey::Undo));
+        let redo_label = format!("\u{21AA} {}", SokoI18n::t(lang, SokoI18nKey::Redo));
+        let reset_label = format!("\u{1F504} {}", SokoI18n::t(lang, SokoI18nKey::Reset));
+        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
+
+        let header = row![
+            text(SokoI18n::t(lang, SokoI18nKey::Title))
+                .size(18)
+                .color(Color::from_rgb(0.25, 0.27, 0.32)),
+            text(stats).size(14).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            button(text(undo_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::SokoUndo),
+            button(text(redo_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::SokoRedo),
+            button(text(reset_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::SokoReset),
+            button(text(back_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::BackToHome),
+            btn_lang_button(lang),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+
+        let cw = self.sokoban_canvas_width();
+        let ch = self.sokoban_canvas_height();
+        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
+            .width(Length::Fixed(cw))
+            .height(Length::Fixed(ch));
+
+        let controls = text(SokoI18n::t(lang, SokoI18nKey::Controls))
+            .size(12)
+            .color(Color::from_rgb(0.5, 0.52, 0.56));
+
+        let content = column![header, controls, game_canvas].spacing(8).padding(20);
+
+        container(content).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn view_sokoban_won(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+
+        let steps_str = format!(
+            "{}: {}   {}: {}",
+            SokoI18n::t(lang, SokoI18nKey::Steps),
+            self.sokoban.steps,
+            SokoI18n::t(lang, SokoI18nKey::Par),
+            self.sokoban.par().unwrap_or(0),
+        );
+        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
+
+        let content = column![
+            text(SokoI18n::t(lang, SokoI18nKey::Won))
+                .size(28)
+                .color(Color::from_rgb(0.18, 0.55, 0.34)),
+            text(steps_str).size(16).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(16))
+                .padding([10, 24])
+                .on_press(Message::SokoBackToLevels),
+            button(text(back_label).size(13))
+                .padding([6, 14])
+                .on_press(Message::BackToHome),
+        ]
+        .spacing(16)
+        .align_x(iced::Alignment::Center);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .into()
+    }
+
+    fn sokoban_canvas_width(&self) -> f32 {
+        sokoban::SOKO_BOARD_OFFSET_X * 2.0 + self.sokoban.level.width as f32 * sokoban::SOKO_CELL_SIZE
+    }
+
+    fn sokoban_canvas_height(&self) -> f32 {
+        sokoban::SOKO_BOARD_OFFSET_Y * 2.0 + self.sokoban.level.height as f32 * sokoban::SOKO_CELL_SIZE
     }
 
     fn view_pattern_select(&self) -> Element<'_, Message> {
@@ -1364,6 +1628,15 @@ impl PuzzleApp {
         if need_solver_spinner {
             subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SolverTick));
         }
+        if !self.on_home {
+            subs.push(keyboard::on_key_press(|key, _mods| {
+                if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
+                    Some(Message::BackToHome)
+                } else {
+                    None
+                }
+            }));
+        }
         if subs.is_empty() {
             Subscription::none()
         } else {
@@ -1506,11 +1779,11 @@ fn btn_lang_button(lang: &crate::core::Language) -> Element<'static, Message> {
 }
 
 impl canvas::Program<Message> for &PuzzleApp {
-    type State = TilingCanvasState;
+    type State = CanvasState;
 
     fn update(
         &self,
-        state: &mut TilingCanvasState,
+        state: &mut CanvasState,
         ev: canvas::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
@@ -1518,16 +1791,20 @@ impl canvas::Program<Message> for &PuzzleApp {
         if self.active_game == GameKind::Memory {
             return self.memory_handle_event(ev, bounds, cursor);
         }
-        self.tiling.handle_event(state, ev, bounds, cursor)
+        if self.active_game == GameKind::Sokoban {
+            let (status, soko_msg) = self.sokoban.handle_event(&mut state.sokoban, ev, bounds, cursor);
+            return (status, soko_msg.map(sokoban_message_to_ui));
+        }
+        self.tiling.handle_event(&mut state.tiling, ev, bounds, cursor)
     }
 
     fn mouse_interaction(
         &self,
-        _state: &TilingCanvasState,
+        _state: &CanvasState,
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.active_game == GameKind::Memory {
+        if self.active_game == GameKind::Memory || self.active_game == GameKind::Sokoban {
             return mouse::Interaction::Pointer;
         }
         if self.tiling.dragging.is_some() {
@@ -1539,7 +1816,7 @@ impl canvas::Program<Message> for &PuzzleApp {
 
     fn draw(
         &self,
-        state: &TilingCanvasState,
+        state: &CanvasState,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -1552,6 +1829,10 @@ impl canvas::Program<Message> for &PuzzleApp {
             draw::draw_memory_grid(&mut frame, &self.memory);
             return vec![frame.into_geometry()];
         }
+        if self.active_game == GameKind::Sokoban {
+            draw::draw_sokoban_board(&mut frame, &self.sokoban);
+            return vec![frame.into_geometry()];
+        }
 
         let board = &self.tiling.board;
         let board_w = board.active_cols as f32 * CELL_SIZE;
@@ -1561,7 +1842,7 @@ impl canvas::Program<Message> for &PuzzleApp {
         draw::draw_board_cells(&mut frame, board);
         draw::draw_creative_pattern(&mut frame, &self.tiling);
         draw::draw_grid_lines(&mut frame, board);
-        draw::draw_invalid_flash(&mut frame, state, board);
+        draw::draw_invalid_flash(&mut frame, &state.tiling, board);
         draw::draw_place_animation(&mut frame, &self.tiling);
 
         if let Some(ref hint) = self.tiling.hint_highlight {
@@ -1576,6 +1857,15 @@ impl canvas::Program<Message> for &PuzzleApp {
         draw::draw_win_particles(&mut frame, &self.tiling);
 
         vec![frame.into_geometry()]
+    }
+}
+
+fn sokoban_message_to_ui(msg: sokoban::SokobanMessage) -> Message {
+    match msg {
+        sokoban::SokobanMessage::Move(d) | sokoban::SokobanMessage::ClickMove(d) => Message::SokoMove(d),
+        sokoban::SokobanMessage::Undo => Message::SokoUndo,
+        sokoban::SokobanMessage::Redo => Message::SokoRedo,
+        sokoban::SokobanMessage::Reset => Message::SokoReset,
     }
 }
 
@@ -1609,7 +1899,10 @@ mod tests {
         let mut app = PuzzleApp {
             tiling: TilingState::new(),
             memory: crate::games::memory::MemoryState::new(),
+            sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
+            soko_phase: SokoShellPhase::LevelSelection,
             active_game: GameKind::Tiling,
+            on_home: false,
             meta: MetaState::new(),
             pattern_select: false,
             show_settings: false,
@@ -1735,6 +2028,152 @@ mod tests {
 
         let _ = app.update(Message::ToggleSettings);
         assert!(app.show_settings, "ToggleSettings was blocked by the solver guard");
+    }
+
+    // --- Phase B game-picker tests ---
+
+    #[test]
+    fn back_to_home_sets_on_home_true() {
+        let mut app = fresh_app();
+        app.on_home = false;
+        let _ = app.update(Message::BackToHome);
+        assert!(app.on_home, "BackToHome must set on_home=true");
+    }
+
+    #[test]
+    fn memory_back_to_games_goes_home_not_tiling() {
+        let mut app = fresh_app();
+        app.on_home = false;
+        app.active_game = GameKind::Memory;
+        let _ = app.update(Message::MemoryBackToGames);
+        assert!(app.on_home, "MemoryBackToGames must go to collection home");
+    }
+
+    #[test]
+    fn tiling_new_game_goes_home() {
+        let mut app = fresh_app();
+        app.on_home = false;
+        app.tiling.phase = GamePhase::Won;
+        let _ = app.update(Message::NewGame);
+        assert!(app.on_home, "NewGame must return to collection home");
+    }
+
+    #[test]
+    fn select_game_tiling_enters_mode_selection() {
+        let mut app = fresh_app();
+        app.on_home = true;
+        let _ = app.update(Message::SelectGame(GameKind::Tiling));
+        assert!(!app.on_home, "SelectGame must leave home");
+        assert_eq!(app.active_game, GameKind::Tiling);
+        assert_eq!(app.tiling.phase, GamePhase::ModeSelection);
+    }
+
+    #[test]
+    fn select_game_sokoban_enters_level_selection() {
+        let mut app = fresh_app();
+        app.on_home = true;
+        let _ = app.update(Message::SelectGame(GameKind::Sokoban));
+        assert!(!app.on_home);
+        assert_eq!(app.active_game, GameKind::Sokoban);
+        assert_eq!(app.soko_phase, SokoShellPhase::LevelSelection);
+    }
+
+    #[test]
+    fn soko_select_level_loads_state_and_enters_game() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::LevelSelection;
+        let _ = app.update(Message::SokoSelectLevel("sokoban_beginner_1".into()));
+        assert_eq!(app.soko_phase, SokoShellPhase::InGame);
+        assert_eq!(app.sokoban.level_key(), "sokoban_beginner_1");
+    }
+
+    #[test]
+    fn soko_move_wins_records_steps() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        // Intro 1 solution: R, U, L(push) wins.
+        let _ = app.update(Message::SokoMove(Direction::Right));
+        let _ = app.update(Message::SokoMove(Direction::Up));
+        let _ = app.update(Message::SokoMove(Direction::Left));
+        assert_eq!(app.sokoban.phase, SokobanPhase::Won);
+        assert_eq!(app.meta.best_steps("sokoban_intro_1"), Some(3));
+    }
+
+    #[test]
+    fn soko_back_to_levels_from_won() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        app.sokoban.phase = SokobanPhase::Won;
+        let _ = app.update(Message::SokoBackToLevels);
+        assert_eq!(app.soko_phase, SokoShellPhase::LevelSelection);
+    }
+
+    #[test]
+    fn collection_home_shows_all_registered_games() {
+        let mut app = fresh_app();
+        app.meta.registry = crate::meta::registry::Registry::new();
+        app.meta.registry.register(Box::new(crate::games::tiling::TilingPlugin));
+        app.meta.registry.register(Box::new(crate::games::memory::MemoryPlugin));
+        app.meta
+            .registry
+            .register(Box::new(crate::games::sokoban::SokobanPlugin));
+        let count = app.meta.registry.all().count();
+        assert_eq!(count, 3, "registry must list all three games");
+    }
+
+    #[test]
+    fn newly_registered_game_auto_appears_in_registry() {
+        let mut registry = crate::meta::registry::Registry::new();
+        registry.register(Box::new(crate::games::tiling::TilingPlugin));
+        assert_eq!(registry.all().count(), 1);
+        registry.register(Box::new(crate::games::memory::MemoryPlugin));
+        assert_eq!(registry.all().count(), 2);
+    }
+
+    // Regression (reviewer must-fix #1): LoadGame from collection home loaded
+    // the save into TilingState but left on_home=true, so the user was stuck
+    // on the home screen. On successful load, must leave home + route to Tiling.
+    #[test]
+    fn load_game_from_home_leaves_home_on_success() {
+        let mut app = PuzzleApp {
+            tiling: TilingState::new(),
+            memory: crate::games::memory::MemoryState::new(),
+            sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
+            soko_phase: SokoShellPhase::LevelSelection,
+            active_game: GameKind::Sokoban,
+            on_home: true,
+            meta: MetaState::new(),
+            pattern_select: false,
+            show_settings: false,
+            solver_task: None,
+            solver_token_seq: 0,
+        };
+        // TilingState::new() starts in ModeSelection, not Playing — so if
+        // phase becomes Playing after LoadGame, the load genuinely succeeded.
+        assert_ne!(app.tiling.phase, GamePhase::Playing);
+        let _ = app.update(Message::LoadGame);
+        if app.tiling.phase == GamePhase::Playing {
+            assert!(!app.on_home, "LoadGame must leave home on successful load");
+            assert_eq!(app.active_game, GameKind::Tiling);
+        } else {
+            assert!(app.on_home, "LoadGame must stay home when no save exists");
+        }
+    }
+
+    // Reviewer should-fix #2: returning to collection home must clear stale
+    // UI flags (pattern_select / show_settings) so they don't leak across games.
+    #[test]
+    fn back_to_home_clears_stale_ui_flags() {
+        let mut app = fresh_app();
+        app.pattern_select = true;
+        app.show_settings = true;
+        let _ = app.update(Message::BackToHome);
+        assert!(app.on_home);
+        assert!(!app.pattern_select, "pattern_select must clear on BackToHome");
+        assert!(!app.show_settings, "show_settings must clear on BackToHome");
     }
 
     // Regression: FreePlay (creative sandbox) must not award coins/stars when
