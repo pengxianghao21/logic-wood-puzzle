@@ -1,7 +1,9 @@
 // Core traits and types shared across games. `Game`, `GamePlugin`, and the
 // progression primitives (`Tier`, `HintLevel`, `CompletionReport`, `MetaDelta`,
-// `ProgressionSink`) are live; difficulty/hint traits land with #3/#4.
+// `ProgressionSink`) are live; the difficulty trait lands with LOG-7.
 
+#[allow(dead_code)] // LOG-7: offline scoring API; consumed by tests now, level-gen in Phase B.
+pub mod difficulty;
 pub mod kinds;
 pub mod language;
 pub mod progression;
