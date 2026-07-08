@@ -6,6 +6,8 @@
 // (`star_from_hint_max`, `tier_multiplier`, `hint_cost`, `resolve_hint`) lives
 // here too: game-agnostic, fully unit-testable, no state.
 
+use serde::{Deserialize, Serialize};
+
 /// Hint tier. Unified across all games (LOG-9 §3.1, 07-04 delta 对账点 1).
 /// L4 = auto-solve (system places every block); the game's own hint enum, if it
 /// lacks L4, maps its tiers onto L1/L2/L3 and uses `auto_solved` → L4.
@@ -23,7 +25,9 @@ pub enum HintLevel {
 
 /// Difficulty tier chosen per level (LOG-9 §5). Drives earn multiplier and hint
 /// cost/availability. Not persisted in `Profile` (stars are cross-tier best).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// Also reused as the `tier_hint` of a `DifficultyScore` (LOG-7), so it
+/// serializes for offline level-data persistence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tier {
     /// 萌新: all hints free, ×1.0 earn. Default until tier-selection UI lands.
     #[default]

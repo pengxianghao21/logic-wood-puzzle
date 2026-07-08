@@ -65,6 +65,9 @@ pub enum I18nKey {
     HintDisabled,
     HintDowngraded,
     NudgeDismiss,
+    SelectGame,
+    Levels,
+    BackToHome,
 }
 
 /// 多语言字符串表
@@ -217,6 +220,12 @@ impl I18n {
             (English, HintDowngraded) => "Not enough coins — downgraded to a lower hint.",
             (Chinese, NudgeDismiss) => "我自己试试",
             (English, NudgeDismiss) => "I'll try myself",
+            (Chinese, SelectGame) => "选择游戏",
+            (English, SelectGame) => "Select a Game",
+            (Chinese, Levels) => "关",
+            (English, Levels) => "levels",
+            (Chinese, BackToHome) => "返回合集",
+            (English, BackToHome) => "Back to Collection",
         }
     }
 

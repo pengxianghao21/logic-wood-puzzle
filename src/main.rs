@@ -8,7 +8,7 @@ use core::Language;
 use games::sokoban;
 use games::tiling;
 use meta::MetaState;
-use ui::PuzzleApp;
+use ui::{PuzzleApp, SokoShellPhase};
 
 fn has_smoke_flag(args: &[String]) -> bool {
     args.iter().any(|a| a == "--smoke")
@@ -24,13 +24,17 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
     meta.registry.register(Box::new(sokoban::SokobanPlugin));
-    if PuzzleApp::should_show_tutorial() {
+    let show_tutorial = PuzzleApp::should_show_tutorial();
+    if show_tutorial {
         tiling.phase = tiling::GamePhase::Tutorial(tiling::TutorialStep::Welcome);
     }
     PuzzleApp {
         tiling,
         memory: games::memory::MemoryState::new(),
+        sokoban: sokoban::SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
+        soko_phase: SokoShellPhase::LevelSelection,
         active_game: core::GameKind::Tiling,
+        on_home: !show_tutorial,
         meta,
         pattern_select: false,
         show_settings: false,
@@ -124,5 +128,8 @@ mod tests {
             .expect("Sokoban plugin must be registered");
         assert_eq!(sokoban.display_name(), "推箱仓库 / Sokoban");
         assert_eq!(sokoban.level_list().len(), 12);
+        assert_eq!(app.meta.registry.all().count(), 3, "Tiling + Memory + Sokoban");
+        assert_eq!(app.on_home, !PuzzleApp::should_show_tutorial());
+        assert_eq!(app.soko_phase, ui::SokoShellPhase::LevelSelection);
     }
 }

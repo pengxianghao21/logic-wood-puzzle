@@ -148,7 +148,7 @@ impl TilingState {
         self.tray_blocks = blocks.into_iter().enumerate().collect();
     }
 
-    fn ladder_config(level: &LadderLevel) -> (usize, Vec<Block>) {
+    pub fn ladder_config(level: &LadderLevel) -> (usize, Vec<Block>) {
         match level {
             LadderLevel::Level1 => {
                 let blocks = vec![

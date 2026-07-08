@@ -9,6 +9,8 @@ pub mod animation;
 pub mod block;
 pub mod board;
 pub mod creative;
+#[allow(dead_code)] // LOG-7: offline scoring API; consumed by tests now, level-gen in Phase B.
+pub mod difficulty;
 pub mod hint;
 pub mod i18n;
 pub mod input;

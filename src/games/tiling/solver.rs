@@ -34,6 +34,22 @@ pub enum SolveOutcome {
 /// bounding cancellation latency to the millisecond range.
 const CANCEL_POLL_INTERVAL: u32 = 2048;
 
+/// Stats from a bounded solution-counting search (LOG-7 difficulty scoring).
+///
+/// Returned by `Solver::count_solutions_capped`. The scorer derives ambiguity,
+/// effort, and depth metrics from these numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchStats {
+    /// Number of solutions found, capped at the requested `cap`.
+    pub solutions_found: u32,
+    /// Total DFS nodes explored, capped at `node_budget`.
+    pub nodes_explored: u64,
+    /// Maximum recursion depth reached (blocks placed along one path).
+    pub max_depth: usize,
+    /// True if `node_budget` was exhausted before the search completed.
+    pub budget_exhausted: bool,
+}
+
 enum SearchResult {
     Found,
     Exhausted,
@@ -252,6 +268,114 @@ impl Solver {
             }
         }
         SearchResult::Exhausted
+    }
+
+    /// Bounded solution-counting DFS (LOG-7 difficulty scoring).
+    ///
+    /// Mirrors `backtrack_fast` but counts solutions up to `cap` instead of
+    /// stopping at the first, tracks nodes/depth, and stops on `node_budget`.
+    /// No cancel flag: the budget bounds runtime. Returns `true` to signal the
+    /// caller to stop (cap reached or budget exhausted).
+    ///
+    // ponytail: counts k! permutations of identical blocks as distinct solutions.
+    // Invisible while all levels hit SOLUTION_CAP=10, but inflates counts for
+    // Phase B unique-solution levels. Fix: canonical-order pruning (only try the
+    // first unused block of each type). Tracked as reviewer should-fix #2.
+    #[allow(clippy::too_many_arguments)] // recursive DFS helper; mirrors backtrack_fast's shape
+    fn backtrack_count(
+        occupied: &mut u128,
+        full_mask: u128,
+        blocks: &[SolverBlock],
+        used: &mut [bool],
+        depth: usize,
+        cap: u32,
+        node_budget: u64,
+        stats: &mut SearchStats,
+    ) -> bool {
+        if stats.nodes_explored >= node_budget {
+            stats.budget_exhausted = true;
+            return true;
+        }
+        stats.nodes_explored += 1;
+        if depth > stats.max_depth {
+            stats.max_depth = depth;
+        }
+
+        let target_cell = match Self::first_empty_bit(*occupied, full_mask) {
+            Some(c) => c,
+            None => {
+                stats.solutions_found += 1;
+                return stats.solutions_found >= cap;
+            }
+        };
+
+        for block_idx in 0..blocks.len() {
+            if used[block_idx] {
+                continue;
+            }
+            let sb = &blocks[block_idx];
+            for &placement_idx in &sb.placements_for_cell[target_cell] {
+                let placement = &sb.all_placements[placement_idx];
+                if *occupied & placement.mask != 0 {
+                    continue;
+                }
+                *occupied |= placement.mask;
+                used[block_idx] = true;
+                let stop = Self::backtrack_count(occupied, full_mask, blocks, used, depth + 1, cap, node_budget, stats);
+                *occupied &= !placement.mask;
+                used[block_idx] = false;
+                if stop {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Count solutions up to `cap`, tracking search-effort metrics for the
+    /// difficulty scorer (LOG-7). Offline entry point: no cancel flag, bounded
+    /// by `node_budget`. Does not affect `solve_cancellable` / `hint_cancellable`.
+    pub fn count_solutions_capped(board: &Board, blocks: &[(usize, Block)], cap: u32, node_budget: u64) -> SearchStats {
+        let rows = board.rows;
+        let active_cols = board.active_cols;
+
+        let mut blocks: Vec<SolverBlock> = blocks
+            .iter()
+            .map(|(id, block)| {
+                let variants = Self::unique_variants(block);
+                let (all_placements, placements_for_cell) = Self::precompute_placements(&variants, rows, active_cols);
+                SolverBlock {
+                    block_id: *id,
+                    block_type: block.block_type,
+                    variants,
+                    placements_for_cell,
+                    all_placements,
+                }
+            })
+            .collect();
+
+        blocks.sort_by_key(|sb| sb.all_placements.len());
+
+        let mut occupied = Self::board_to_bitmask(board);
+        let full_mask = Self::full_mask(rows, active_cols);
+        let mut used = vec![false; blocks.len()];
+        let mut stats = SearchStats {
+            solutions_found: 0,
+            nodes_explored: 0,
+            max_depth: 0,
+            budget_exhausted: false,
+        };
+        Self::backtrack_count(
+            &mut occupied,
+            full_mask,
+            &blocks,
+            &mut used,
+            0,
+            cap,
+            node_budget,
+            &mut stats,
+        );
+        stats
     }
 
     /// 求解（可中断）：给定当前底盘状态和剩余积木，找到一个完整解。
