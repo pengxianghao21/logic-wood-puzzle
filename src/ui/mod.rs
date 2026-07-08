@@ -721,6 +721,8 @@ impl PuzzleApp {
             }
             Message::MemoryBackToGames | Message::BackToHome => {
                 self.cancel_active_solver();
+                self.pattern_select = false;
+                self.show_settings = false;
                 self.on_home = true;
             }
             // --- Sokoban ---
@@ -2121,5 +2123,18 @@ mod tests {
         } else {
             assert!(app.on_home, "LoadGame must stay home when no save exists");
         }
+    }
+
+    // Reviewer should-fix #2: returning to collection home must clear stale
+    // UI flags (pattern_select / show_settings) so they don't leak across games.
+    #[test]
+    fn back_to_home_clears_stale_ui_flags() {
+        let mut app = fresh_app();
+        app.pattern_select = true;
+        app.show_settings = true;
+        let _ = app.update(Message::BackToHome);
+        assert!(app.on_home);
+        assert!(!app.pattern_select, "pattern_select must clear on BackToHome");
+        assert!(!app.show_settings, "show_settings must clear on BackToHome");
     }
 }
