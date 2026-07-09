@@ -30,48 +30,55 @@ use crate::games::tiling::{BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, TRAY_COLUM
 use crate::meta::MetaState;
 use crate::sound::{self, SoundEffect};
 
-// === Liquid Glass color palette (UI-specific) ===
+// === Wood visual-system color palette (UI-specific) ===
+// Derived from logo.svg #wood gradient: #B9783E -> #7B4B2A -> #3A2318
+// Grain strokes: warm #F4C184@0.16, dark #2E1A12@0.18. Light source: top-left.
+// Background: warm wood gradient (mid-walnut -> dark-walnut).
 pub(super) const BG_TOP: Color = Color {
-    r: 0.92,
-    g: 0.93,
-    b: 0.96,
+    r: 0.48, // #7B4B2A walnut (logo #wood mid stop)
+    g: 0.29,
+    b: 0.16,
     a: 1.0,
 };
 pub(super) const BG_BOTTOM: Color = Color {
-    r: 0.85,
-    g: 0.86,
-    b: 0.90,
+    r: 0.23, // #3A2318 espresso (logo #wood bottom stop)
+    g: 0.14,
+    b: 0.09,
     a: 1.0,
 };
+// Board panel: light wood (honey/oak) so placed blocks read against it.
 pub(super) const PANEL_BG: Color = Color {
-    r: 1.0,
-    g: 1.0,
-    b: 1.0,
-    a: 0.55,
+    r: 0.90, // #E6C994 honey-oak
+    g: 0.79,
+    b: 0.58,
+    a: 0.92,
 };
 pub(super) const PANEL_BORDER: Color = Color {
-    r: 1.0,
-    g: 1.0,
-    b: 1.0,
+    r: 0.24, // #3A2318 espresso border
+    g: 0.14,
+    b: 0.09,
     a: 0.7,
 };
+// Empty board cell: recessed wood groove (darker honey).
 pub(super) const CELL_EMPTY_COLOR: Color = Color {
-    r: 0.96,
-    g: 0.96,
-    b: 0.97,
+    r: 0.72, // #B7945A
+    g: 0.58,
+    b: 0.35,
     a: 0.6,
 };
+// Grid lines: dark wood grain.
 pub(super) const GRID_COLOR: Color = Color {
-    r: 0.82,
-    g: 0.83,
-    b: 0.86,
-    a: 0.5,
+    r: 0.18, // #2E1A12 (logo grain-dark)
+    g: 0.10,
+    b: 0.07,
+    a: 0.45,
 };
+// Drop shadow: warm dark (logo feDropShadow flood-color #2A160B@0.24).
 pub(super) const SHADOW_COLOR: Color = Color {
-    r: 0.0,
-    g: 0.0,
-    b: 0.0,
-    a: 0.08,
+    r: 0.16, // #2A160B
+    g: 0.09,
+    b: 0.04,
+    a: 0.20,
 };
 
 pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
@@ -2023,7 +2030,7 @@ impl canvas::Program<Message> for &PuzzleApp {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        draw::draw_glass_background(&mut frame, bounds.width, bounds.height);
+        draw::draw_wood_background(&mut frame, bounds.width, bounds.height);
 
         if self.active_game == GameKind::Memory {
             draw::draw_memory_grid(&mut frame, &self.memory);
@@ -2038,7 +2045,7 @@ impl canvas::Program<Message> for &PuzzleApp {
         let board_w = board.active_cols as f32 * CELL_SIZE;
         let board_h = board.rows as f32 * CELL_SIZE;
 
-        draw::draw_glass_panel(&mut frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h);
+        draw::draw_wood_panel(&mut frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h);
         draw::draw_board_cells(&mut frame, board);
         draw::draw_creative_pattern(&mut frame, &self.tiling);
         draw::draw_grid_lines(&mut frame, board);

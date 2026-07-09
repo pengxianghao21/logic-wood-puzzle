@@ -60,20 +60,23 @@ impl Block {
         }
     }
 
-    /// 获取积木颜色
+    /// Block colors calibrated to the warm wood palette (logo.svg wood tones).
+    /// Each type uses a distinct hue but all share wood-compatible saturation/luminance
+    /// so pieces read as carved wood, not glass. Hue+texture dual-encoding (draw_wood_cell
+    /// grain) keeps types distinguishable for color-blind players.
     pub fn color(block_type: BlockType) -> Color {
         match block_type {
-            BlockType::A => Color::from_rgb(0.85, 0.25, 0.25),      // 红色
-            BlockType::B => Color::from_rgb(0.90, 0.55, 0.20),      // 橙色
-            BlockType::C => Color::from_rgb(0.90, 0.80, 0.30),      // 黄色
-            BlockType::D => Color::from_rgb(0.40, 0.75, 0.40),      // 绿色
-            BlockType::E => Color::from_rgb(0.30, 0.75, 0.75),      // 青色
-            BlockType::F => Color::from_rgb(0.30, 0.45, 0.80),      // 蓝色
-            BlockType::G => Color::from_rgb(0.60, 0.35, 0.75),      // 紫色
-            BlockType::H => Color::from_rgb(0.90, 0.55, 0.70),      // 粉色
-            BlockType::I => Color::from_rgb(0.75, 0.60, 0.40),      // 原木色
-            BlockType::J => Color::from_rgb(0.15, 0.25, 0.55),      // 深蓝
-            BlockType::Filler => Color::from_rgb(0.90, 0.90, 0.88), // 白色
+            BlockType::A => Color::from_rgb(0.72, 0.36, 0.28),      // terracotta
+            BlockType::B => Color::from_rgb(0.82, 0.55, 0.27),      // amber
+            BlockType::C => Color::from_rgb(0.86, 0.70, 0.38),      // honey
+            BlockType::D => Color::from_rgb(0.52, 0.58, 0.38),      // sage
+            BlockType::E => Color::from_rgb(0.34, 0.55, 0.52),      // teal
+            BlockType::F => Color::from_rgb(0.32, 0.42, 0.62),      // cobalt
+            BlockType::G => Color::from_rgb(0.52, 0.40, 0.58),      // amethyst
+            BlockType::H => Color::from_rgb(0.75, 0.48, 0.52),      // rose
+            BlockType::I => Color::from_rgb(0.62, 0.47, 0.30),      // natural wood
+            BlockType::J => Color::from_rgb(0.22, 0.30, 0.45),      // navy
+            BlockType::Filler => Color::from_rgb(0.92, 0.88, 0.76), // ivory
         }
     }
 
