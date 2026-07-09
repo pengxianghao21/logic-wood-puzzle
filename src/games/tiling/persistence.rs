@@ -174,7 +174,7 @@ impl TilingState {
                     })
                     .collect(),
                 elapsed_secs: self.elapsed_secs,
-                language: meta.language.clone(),
+                language: meta.language,
             };
             let path = dir.join("save.json");
             if let Ok(json) = serde_json::to_string_pretty(&save) {

@@ -11,6 +11,7 @@ pub mod board;
 pub mod creative;
 #[allow(dead_code)] // LOG-7: offline scoring API; consumed by tests now, level-gen in Phase B.
 pub mod difficulty;
+pub mod hint;
 pub mod i18n;
 pub mod input;
 pub mod persistence;
@@ -21,6 +22,7 @@ pub use animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation,
 pub use block::Block;
 pub use board::{Board, BoardPos};
 pub use creative::CreativePattern;
+pub use hint::TilingHintProvider;
 pub use i18n::{I18n, I18nKey};
 pub use solver::Solver;
 pub use state::{GameMode, GamePhase, LadderLevel, TilingState, TutorialStep};

@@ -190,70 +190,41 @@ pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, 
     }
 }
 
-/// 绘制分层提示高亮
-/// hint_level: 1=区域高亮, 2=区域+积木颜色, 3=确切位置
-pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight, hint_level: u8) {
-    if hint_level == 0 {
-        return;
-    }
-
-    let base_color = Block::color(hint.block.block_type);
-
-    if hint_level == 1 {
-        // Level 1: 只高亮推荐放置区域（2格扩展的模糊区域）
-        let area_color = Color::from_rgba(0.4, 0.8, 0.5, 0.15);
-        let area_border = canvas::Stroke::default()
-            .with_color(Color::from_rgba(0.3, 0.7, 0.4, 0.4))
-            .with_width(1.5);
-        // 包围盒 ± 1 格
-        let min_r = hint.block.cells.iter().map(|c| c.0).min().unwrap_or(0);
-        let max_r = hint.block.cells.iter().map(|c| c.0).max().unwrap_or(0);
-        let min_c = hint.block.cells.iter().map(|c| c.1).min().unwrap_or(0);
-        let max_c = hint.block.cells.iter().map(|c| c.1).max().unwrap_or(0);
-        let r0 = ((hint.origin.row as i8 + min_r - 1).max(0)) as f32;
-        let c0 = ((hint.origin.col as i8 + min_c - 1).max(0)) as f32;
-        let r1 = (hint.origin.row as i8 + max_r + 2) as f32;
-        let c1 = (hint.origin.col as i8 + max_c + 2) as f32;
-        let x = BOARD_OFFSET_X + c0 * CELL_SIZE;
-        let y = BOARD_OFFSET_Y + r0 * CELL_SIZE;
-        let w = (c1 - c0) * CELL_SIZE;
-        let h = (r1 - r0) * CELL_SIZE;
-        frame.fill_rectangle(Point::new(x, y), Size::new(w, h), area_color);
-        frame.stroke_rectangle(Point::new(x, y), Size::new(w, h), area_border);
-    } else if hint_level == 2 {
-        // Level 2: 区域 + 积木颜色提示（半透明积木色块，不显示确切位置）
-        let color_hint = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.25);
-        let area_border = canvas::Stroke::default()
-            .with_color(Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.5))
-            .with_width(2.0);
-        let min_r = hint.block.cells.iter().map(|c| c.0).min().unwrap_or(0);
-        let max_r = hint.block.cells.iter().map(|c| c.0).max().unwrap_or(0);
-        let min_c = hint.block.cells.iter().map(|c| c.1).min().unwrap_or(0);
-        let max_c = hint.block.cells.iter().map(|c| c.1).max().unwrap_or(0);
-        let r0 = (hint.origin.row as i8 + min_r) as f32;
-        let c0 = (hint.origin.col as i8 + min_c) as f32;
-        let r1 = (hint.origin.row as i8 + max_r + 1) as f32;
-        let c1 = (hint.origin.col as i8 + max_c + 1) as f32;
-        let x = BOARD_OFFSET_X + c0 * CELL_SIZE;
-        let y = BOARD_OFFSET_Y + r0 * CELL_SIZE;
-        let w = (c1 - c0) * CELL_SIZE;
-        let h = (r1 - r0) * CELL_SIZE;
-        frame.fill_rectangle(Point::new(x, y), Size::new(w, h), color_hint);
-        frame.stroke_rectangle(Point::new(x, y), Size::new(w, h), area_border);
-    } else {
-        // Level 3: 确切位置（原始行为）
-        let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
-        let hint_border = canvas::Stroke::default()
-            .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
-            .with_width(2.0);
-        for &(dr, dc) in &hint.block.cells {
-            let r = hint.origin.row as i8 + dr;
-            let c = hint.origin.col as i8 + dc;
-            if r >= 0 && c >= 0 {
-                let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
-                let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-                frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_color);
-                frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_border);
+/// 绘制分层提示高亮（LOG-8 四级提示）。
+/// L1 Nudge=高亮最受约束空格，L3 Exact=高亮精确放置。
+/// L2 Direction 在托盘中高亮目标积木，由 draw_tray 处理。
+pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
+    match hint {
+        HintHighlight::Nudge { cells } => {
+            let fill = Color::from_rgba(0.95, 0.75, 0.15, 0.22);
+            let border = canvas::Stroke::default()
+                .with_color(Color::from_rgba(0.90, 0.60, 0.10, 0.7))
+                .with_width(2.0);
+            for cell in cells {
+                let x = BOARD_OFFSET_X + cell.col as f32 * CELL_SIZE;
+                let y = BOARD_OFFSET_Y + cell.row as f32 * CELL_SIZE;
+                frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), fill);
+                frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), border);
+            }
+        }
+        HintHighlight::Direction { .. } => {
+            // Rendered in draw_tray (the block lives in the tray).
+        }
+        HintHighlight::Exact { block, origin, .. } => {
+            let base_color = Block::color(block.block_type);
+            let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
+            let hint_border = canvas::Stroke::default()
+                .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
+                .with_width(2.0);
+            for &(dr, dc) in &block.cells {
+                let r = origin.row as i8 + dr;
+                let c = origin.col as i8 + dc;
+                if r >= 0 && c >= 0 {
+                    let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+                    let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+                    frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_color);
+                    frame.stroke_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), hint_border);
+                }
             }
         }
     }
@@ -322,6 +293,10 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
     });
 
     let layout = compute_tray_layout(&tiling.tray_blocks, tray_start_x);
+    let dir_target = match tiling.hint_highlight {
+        Some(HintHighlight::Direction { block_id, .. }) => Some(block_id),
+        _ => None,
+    };
     for (id, bx, by) in &layout {
         if let Some((_, block)) = tiling.tray_blocks.iter().find(|(bid, _)| bid == id) {
             let color = Block::color(block.block_type);
@@ -329,6 +304,20 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
                 let y = by + r as f32 * TRAY_CELL_SIZE;
                 draw_glass_cell(frame, x, y, TRAY_CELL_SIZE, color);
+            }
+            if Some(*id) == dir_target {
+                let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
+                let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+                let min_c = block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
+                let max_c = block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
+                let x = bx + min_c * TRAY_CELL_SIZE - 3.0;
+                let y = by + min_r * TRAY_CELL_SIZE - 3.0;
+                let w = (max_c - min_c + 1.0) * TRAY_CELL_SIZE + 6.0;
+                let h = (max_r - min_r + 1.0) * TRAY_CELL_SIZE + 6.0;
+                let ring = canvas::Stroke::default()
+                    .with_color(Color::from_rgba(0.95, 0.60, 0.10, 0.85))
+                    .with_width(2.5);
+                frame.stroke_rectangle(Point::new(x, y), Size::new(w, h), ring);
             }
         }
     }

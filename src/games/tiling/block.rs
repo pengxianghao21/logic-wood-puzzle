@@ -23,7 +23,7 @@ pub enum BlockType {
 }
 
 /// 积木实例（含变换状态）
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub block_type: BlockType,
     pub cells: Vec<CellOffset>,

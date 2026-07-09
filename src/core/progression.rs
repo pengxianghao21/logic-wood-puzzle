@@ -88,6 +88,16 @@ pub fn tier_multiplier(tier: Tier) -> f64 {
     }
 }
 
+/// Idle seconds before a behavioral deadlock nudge fires (LOG-8 §3.2).
+/// `None` = never (Master: hardcore players decide for themselves).
+pub fn deadlock_threshold(tier: Tier) -> Option<f64> {
+    match tier {
+        Tier::Sprout => Some(15.0),
+        Tier::Artisan => Some(30.0),
+        Tier::Master => None,
+    }
+}
+
 /// Round a coin base by the tier multiplier (round-half-up, player-friendly).
 /// The only fractional case is Master ×1.5 on an odd base (e.g. 3 → 5).
 pub fn apply_tier_mult(base: u32, tier: Tier) -> u32 {
@@ -159,6 +169,13 @@ mod tests {
         assert_eq!(tier_multiplier(Tier::Sprout), 1.0);
         assert_eq!(tier_multiplier(Tier::Artisan), 1.0);
         assert_eq!(tier_multiplier(Tier::Master), 1.5);
+    }
+
+    #[test]
+    fn deadlock_threshold_by_tier() {
+        assert_eq!(deadlock_threshold(Tier::Sprout), Some(15.0));
+        assert_eq!(deadlock_threshold(Tier::Artisan), Some(30.0));
+        assert_eq!(deadlock_threshold(Tier::Master), None);
     }
 
     #[test]

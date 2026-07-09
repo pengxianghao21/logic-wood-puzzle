@@ -73,6 +73,14 @@ pub struct TilingState {
     pub creative_pattern: Option<CreativePattern>,
     pub place_anim: Option<PlaceAnimation>,
     pub win_anim: Option<WinAnimation>,
+    /// Last board interaction time (drag/place/remove/undo/redo). Drives the
+    /// behavioral-deadlock nudge (LOG-8 §3.2).
+    pub last_input_time: Option<Instant>,
+    /// True once the deadlock nudge has fired for the current idle period; reset
+    /// on the next input so it can fire again after another idle stretch.
+    pub deadlock_nudge_shown: bool,
+    /// True while the deadlock nudge overlay is visible (dismissed by input).
+    pub show_deadlock_nudge: bool,
 }
 
 impl TilingState {
@@ -97,6 +105,9 @@ impl TilingState {
             creative_pattern: None,
             place_anim: None,
             win_anim: None,
+            last_input_time: None,
+            deadlock_nudge_shown: false,
+            show_deadlock_nudge: false,
         }
     }
 
@@ -123,6 +134,9 @@ impl TilingState {
         self.creative_pattern = None;
         self.place_anim = None;
         self.win_anim = None;
+        self.last_input_time = Some(Instant::now());
+        self.deadlock_nudge_shown = false;
+        self.show_deadlock_nudge = false;
 
         let (active_cols, blocks) = match &mode {
             GameMode::FullBoard => (11, Block::create_inventory()),
@@ -233,6 +247,9 @@ impl TilingState {
         self.creative_pattern = None;
         self.place_anim = None;
         self.win_anim = None;
+        self.last_input_time = None;
+        self.deadlock_nudge_shown = false;
+        self.show_deadlock_nudge = false;
     }
 
     pub fn start_creative(&mut self, pattern: CreativePattern) {
@@ -252,6 +269,9 @@ impl TilingState {
         self.attempt_count = 0;
         self.place_anim = None;
         self.win_anim = None;
+        self.last_input_time = Some(Instant::now());
+        self.deadlock_nudge_shown = false;
+        self.show_deadlock_nudge = false;
         self.creative_pattern = Some(pattern);
 
         self.board = Board::new(11);
@@ -322,6 +342,14 @@ impl TilingState {
 
     pub fn active_area(&self) -> usize {
         self.board.rows * self.board.active_cols
+    }
+
+    /// Record a board interaction (drag/place/remove/undo/redo). Resets the
+    /// deadlock-idle timer and dismisses any visible nudge overlay.
+    pub fn note_input(&mut self) {
+        self.last_input_time = Some(Instant::now());
+        self.deadlock_nudge_shown = false;
+        self.show_deadlock_nudge = false;
     }
 
     pub fn tray_total_area(&self) -> usize {
