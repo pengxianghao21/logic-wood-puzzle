@@ -9,17 +9,17 @@ pub type CellOffset = (i8, i8);
 /// 积木类型枚举
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BlockType {
-    A,      // I-3 长条 1×3, 红色
-    B,      // I-4 长条 1×4, 橙色
-    C,      // O 方块 2×2, 黄色
-    D,      // 小L型 3格, 绿色
-    E,      // 大L型 4格, 青色
-    F,      // T型 4格, 蓝色
-    G,      // Z型 4格, 紫色
-    H,      // 小凸型 4格, 粉色
-    I,      // I-2 短条 1×2, 原木色
-    J,      // U型 5格, 深蓝
-    Filler, // 单格 1×1, 白色
+    A,      // I-3 bar 1×3, terracotta
+    B,      // I-4 bar 1×4, amber
+    C,      // O square 2×2, honey
+    D,      // small-L 3 cells, sage
+    E,      // large-L 4 cells, teal
+    F,      // T tetromino 4 cells, cobalt
+    G,      // Z tetromino 4 cells, amethyst
+    H,      // small-bump 4 cells, rose
+    I,      // I-2 bar 1×2, natural wood
+    J,      // U pentomino 5 cells, navy
+    Filler, // single cell 1×1, ivory
 }
 
 /// 积木实例（含变换状态）
@@ -62,8 +62,9 @@ impl Block {
 
     /// Block colors calibrated to the warm wood palette (logo.svg wood tones).
     /// Each type uses a distinct hue but all share wood-compatible saturation/luminance
-    /// so pieces read as carved wood, not glass. Hue+texture dual-encoding (draw_wood_cell
-    /// grain) keeps types distinguishable for color-blind players.
+    /// so pieces read as carved wood, not glass. Per-type distinguishability for
+    /// color-blind players comes from hue + block geometry (cell count + shape),
+    /// not from the uniform decorative grain in draw_wood_cell.
     pub fn color(block_type: BlockType) -> Color {
         match block_type {
             BlockType::A => Color::from_rgb(0.72, 0.36, 0.28),      // terracotta

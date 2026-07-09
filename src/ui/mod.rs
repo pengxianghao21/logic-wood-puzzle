@@ -1,5 +1,6 @@
 // UI module: iced View layer, Canvas drawing, event routing.
-// Design: macOS Liquid Glass — translucent frosted glass, soft gradients, rounded corners.
+// Design: hand-carved wood material system — logo #wood gradient, grain strokes,
+// bevel + drop-shadow (see src/ui/draw.rs for material params).
 //
 // PuzzleApp holds MetaState (game-agnostic) + TilingState (tiling-specific).
 // Canvas events are routed through the Game::handle_event trait.

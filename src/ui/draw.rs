@@ -16,14 +16,13 @@ use crate::meta::MetaState;
 
 use super::{cjk_font, BG_BOTTOM, BG_TOP, CELL_EMPTY_COLOR, GRID_COLOR, PANEL_BG, PANEL_BORDER, SHADOW_COLOR};
 
-// Logo grain stroke colors (see docs/visual-system.md material system).
+// Logo grain stroke colors (material system derived from logo.svg).
 const GRAIN_WARM: Color = Color::from_rgba(0.96, 0.76, 0.52, 0.16); // #F4C184@0.16
 const GRAIN_DARK: Color = Color::from_rgba(0.18, 0.10, 0.07, 0.18); // #2E1A12@0.18
 
 /// Wood block cell: base fill + top-left bevel highlight + bottom-right shadow +
-/// grain lines. The grain direction is diagonal (top-left→bottom-right) matching
-/// the logo's carved-wood appearance, giving each piece a tactile wood texture
-/// that complements the hue for color-blind dual-encoding.
+/// grain lines. The grain is uniform decorative texture (not per-type); per-type
+/// distinguishability for color-blind players comes from hue + block geometry.
 pub fn draw_wood_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
     let inset = 1.0;
     let ix = x + inset;
