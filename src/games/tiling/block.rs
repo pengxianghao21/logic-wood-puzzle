@@ -67,17 +67,17 @@ impl Block {
     /// not from the uniform decorative grain in draw_wood_cell.
     pub fn color(block_type: BlockType) -> Color {
         match block_type {
-            BlockType::A => Color::from_rgb(0.72, 0.36, 0.28),      // terracotta
-            BlockType::B => Color::from_rgb(0.82, 0.55, 0.27),      // amber
-            BlockType::C => Color::from_rgb(0.86, 0.70, 0.38),      // honey
-            BlockType::D => Color::from_rgb(0.52, 0.58, 0.38),      // sage
-            BlockType::E => Color::from_rgb(0.34, 0.55, 0.52),      // teal
-            BlockType::F => Color::from_rgb(0.32, 0.42, 0.62),      // cobalt
-            BlockType::G => Color::from_rgb(0.52, 0.40, 0.58),      // amethyst
-            BlockType::H => Color::from_rgb(0.75, 0.48, 0.52),      // rose
-            BlockType::I => Color::from_rgb(0.62, 0.47, 0.30),      // natural wood
-            BlockType::J => Color::from_rgb(0.22, 0.30, 0.45),      // navy
-            BlockType::Filler => Color::from_rgb(0.92, 0.88, 0.76), // ivory
+            BlockType::A => Color::from_rgb(0.851, 0.380, 0.310), // #D9614F terracotta
+            BlockType::B => Color::from_rgb(0.878, 0.541, 0.235), // #E08A3C amber
+            BlockType::C => Color::from_rgb(0.910, 0.769, 0.290), // #E8C44A honey
+            BlockType::D => Color::from_rgb(0.435, 0.682, 0.353), // #6FAE5A sage
+            BlockType::E => Color::from_rgb(0.310, 0.659, 0.627), // #4FA8A0 teal
+            BlockType::F => Color::from_rgb(0.302, 0.486, 0.769), // #4D7CC4 cobalt
+            BlockType::G => Color::from_rgb(0.573, 0.408, 0.753), // #9268C0 amethyst
+            BlockType::H => Color::from_rgb(0.878, 0.541, 0.659), // #E08AA8 rose
+            BlockType::I => Color::from_rgb(0.753, 0.576, 0.353), // #C0935A natural
+            BlockType::J => Color::from_rgb(0.227, 0.353, 0.549), // #3A5A8C navy
+            BlockType::Filler => Color::from_rgb(0.910, 0.878, 0.816), // #E8E0D0 ivory
         }
     }
 

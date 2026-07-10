@@ -31,55 +31,73 @@ use crate::games::tiling::{BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, TRAY_COLUM
 use crate::meta::MetaState;
 use crate::sound::{self, SoundEffect};
 
-// === Wood visual-system color palette (UI-specific) ===
-// Derived from logo.svg #wood gradient: #B9783E -> #7B4B2A -> #3A2318
-// Grain strokes: warm #F4C184@0.16, dark #2E1A12@0.18. Light source: top-left.
-// Background: warm wood gradient (mid-walnut -> dark-walnut).
+// === Wood visual-system color palette (per docs/visual-tiling-reskin.md §1) ===
 pub(super) const BG_TOP: Color = Color {
-    r: 0.48, // #7B4B2A walnut (logo #wood mid stop)
-    g: 0.29,
-    b: 0.16,
+    r: 0.227, // #3A2318
+    g: 0.137,
+    b: 0.094,
     a: 1.0,
 };
 pub(super) const BG_BOTTOM: Color = Color {
-    r: 0.23, // #3A2318 espresso (logo #wood bottom stop)
-    g: 0.14,
-    b: 0.09,
+    r: 0.165, // #2A160B
+    g: 0.086,
+    b: 0.043,
     a: 1.0,
 };
-// Board panel: light wood (honey/oak) so placed blocks read against it.
-pub(super) const PANEL_BG: Color = Color {
-    r: 0.90, // #E6C994 honey-oak
-    g: 0.79,
-    b: 0.58,
-    a: 0.92,
+pub(super) const WOOD_FRAME: Color = Color {
+    r: 0.482, // #7B4B2A
+    g: 0.294,
+    b: 0.165,
+    a: 1.0,
 };
-pub(super) const PANEL_BORDER: Color = Color {
-    r: 0.24, // #3A2318 espresso border
-    g: 0.14,
-    b: 0.09,
-    a: 0.7,
+pub(super) const WOOD_RECESS: Color = Color {
+    r: 0.361, // #5C3A22
+    g: 0.227,
+    b: 0.133,
+    a: 1.0,
 };
-// Empty board cell: recessed wood groove (darker honey).
 pub(super) const CELL_EMPTY_COLOR: Color = Color {
-    r: 0.72, // #B7945A
-    g: 0.58,
-    b: 0.35,
-    a: 0.6,
+    r: 0.290, // #4A2F1E
+    g: 0.184,
+    b: 0.118,
+    a: 0.85,
 };
-// Grid lines: dark wood grain.
 pub(super) const GRID_COLOR: Color = Color {
-    r: 0.18, // #2E1A12 (logo grain-dark)
-    g: 0.10,
-    b: 0.07,
+    r: 0.180, // #2E1A12
+    g: 0.102,
+    b: 0.071,
     a: 0.45,
 };
-// Drop shadow: warm dark (logo feDropShadow flood-color #2A160B@0.24).
 pub(super) const SHADOW_COLOR: Color = Color {
-    r: 0.16, // #2A160B
-    g: 0.09,
-    b: 0.04,
-    a: 0.20,
+    r: 0.165, // #2A160B
+    g: 0.086,
+    b: 0.043,
+    a: 0.24,
+};
+pub(super) const TRAY_BG: Color = Color {
+    r: 0.420, // #6B4429
+    g: 0.267,
+    b: 0.161,
+    a: 1.0,
+};
+// Text colors for dark wood backgrounds (spec §14).
+pub(super) const TEXT_CREAM: Color = Color {
+    r: 0.957, // #F4E8D5
+    g: 0.910,
+    b: 0.835,
+    a: 1.0,
+};
+pub(super) const TEXT_ERROR: Color = Color {
+    r: 0.878, // #E08A6A
+    g: 0.541,
+    b: 0.416,
+    a: 1.0,
+};
+pub(super) const TEXT_SUCCESS: Color = Color {
+    r: 0.561, // #8FC97A
+    g: 0.788,
+    b: 0.478,
+    a: 1.0,
 };
 
 pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
@@ -1029,13 +1047,9 @@ impl PuzzleApp {
         };
 
         let content = column![
-            text(I18n::t(lang, I18nKey::Title))
-                .size(32)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(progress).size(14).color(Color::from_rgb(0.5, 0.52, 0.56)),
-            text(I18n::t(lang, step_key))
-                .size(18)
-                .color(Color::from_rgb(0.3, 0.32, 0.38)),
+            text(I18n::t(lang, I18nKey::Title)).size(32).color(TEXT_CREAM),
+            text(progress).size(14).color(TEXT_CREAM),
+            text(I18n::t(lang, step_key)).size(18).color(TEXT_CREAM),
             button(text(next_label).size(16))
                 .padding([10, 24])
                 .on_press(Message::TutorialNext),
@@ -1057,12 +1071,8 @@ impl PuzzleApp {
     fn view_collection_home(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let mut content = column![
-            text(I18n::t(lang, I18nKey::Title))
-                .size(38)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(I18n::t(lang, I18nKey::SelectGame))
-                .size(18)
-                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+            text(I18n::t(lang, I18nKey::Title)).size(38).color(TEXT_CREAM),
+            text(I18n::t(lang, I18nKey::SelectGame)).size(18).color(TEXT_CREAM),
         ]
         .spacing(14)
         .align_x(iced::Alignment::Center);
@@ -1073,12 +1083,9 @@ impl PuzzleApp {
             let n = plugin.level_list().len();
             let detail = format!("{n} {levels_label}");
             let btn = button(
-                column![
-                    text(name).size(18),
-                    text(detail).size(13).color(Color::from_rgb(0.5, 0.52, 0.56))
-                ]
-                .spacing(2)
-                .align_x(iced::Alignment::Center),
+                column![text(name).size(18), text(detail).size(13).color(TEXT_CREAM)]
+                    .spacing(2)
+                    .align_x(iced::Alignment::Center),
             )
             .padding([14, 36])
             .on_press(Message::SelectGame(plugin.id()));
@@ -1136,10 +1143,8 @@ impl PuzzleApp {
             .on_press(Message::ToggleLanguage);
 
         let mut content = column![
-            text(game_label).size(28).color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(I18n::t(lang, I18nKey::SelectMode))
-                .size(18)
-                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+            text(game_label).size(28).color(TEXT_CREAM),
+            text(I18n::t(lang, I18nKey::SelectMode)).size(18).color(TEXT_CREAM),
             btn_full,
             btn_ladder,
             btn_free,
@@ -1201,10 +1206,10 @@ impl PuzzleApp {
         let mut content = column![
             text(MemoryI18n::t(lang, MemoryI18nKey::Title))
                 .size(32)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+                .color(TEXT_CREAM),
             text(MemoryI18n::t(lang, MemoryI18nKey::SelectDifficulty))
                 .size(18)
-                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+                .color(TEXT_CREAM),
         ]
         .spacing(18)
         .align_x(iced::Alignment::Center);
@@ -1248,8 +1253,8 @@ impl PuzzleApp {
         let header = row![
             text(MemoryI18n::t(lang, MemoryI18nKey::Title))
                 .size(18)
-                .color(Color::from_rgb(0.25, 0.27, 0.32)),
-            text(stats).size(14).color(Color::from_rgb(0.35, 0.37, 0.42)),
+                .color(TEXT_CREAM),
+            text(stats).size(14).color(TEXT_CREAM),
             button(text(hint_label).size(13))
                 .padding([6, 14])
                 .on_press(Message::MemoryHint),
@@ -1290,9 +1295,9 @@ impl PuzzleApp {
         let content = column![
             text(MemoryI18n::t(lang, MemoryI18nKey::Congrats))
                 .size(28)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(star_str).size(40).color(Color::from_rgb(0.9, 0.75, 0.2)),
-            text(time_str).size(16).color(Color::from_rgb(0.4, 0.42, 0.48)),
+                .color(TEXT_CREAM),
+            text(star_str).size(40).color(TEXT_CREAM),
+            text(time_str).size(16).color(TEXT_CREAM),
             button(text(play_again).size(16))
                 .padding([10, 24])
                 .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
@@ -1329,12 +1334,10 @@ impl PuzzleApp {
         let lang = &self.meta.language;
 
         let mut content = column![
-            text(SokoI18n::t(lang, SokoI18nKey::Title))
-                .size(32)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
+            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(32).color(TEXT_CREAM),
             text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
                 .size(18)
-                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+                .color(TEXT_CREAM),
         ]
         .spacing(14)
         .align_x(iced::Alignment::Center);
@@ -1379,10 +1382,8 @@ impl PuzzleApp {
         let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
 
         let header = row![
-            text(SokoI18n::t(lang, SokoI18nKey::Title))
-                .size(18)
-                .color(Color::from_rgb(0.25, 0.27, 0.32)),
-            text(stats).size(14).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(18).color(TEXT_CREAM),
+            text(stats).size(14).color(TEXT_CREAM),
             button(text(undo_label).size(13))
                 .padding([6, 14])
                 .on_press(Message::SokoUndo),
@@ -1408,7 +1409,7 @@ impl PuzzleApp {
 
         let controls = text(SokoI18n::t(lang, SokoI18nKey::Controls))
             .size(12)
-            .color(Color::from_rgb(0.5, 0.52, 0.56));
+            .color(TEXT_CREAM);
 
         let content = column![header, controls, game_canvas].spacing(8).padding(20);
 
@@ -1428,10 +1429,8 @@ impl PuzzleApp {
         let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
 
         let content = column![
-            text(SokoI18n::t(lang, SokoI18nKey::Won))
-                .size(28)
-                .color(Color::from_rgb(0.18, 0.55, 0.34)),
-            text(steps_str).size(16).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            text(SokoI18n::t(lang, SokoI18nKey::Won)).size(28).color(TEXT_SUCCESS),
+            text(steps_str).size(16).color(TEXT_CREAM),
             button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(16))
                 .padding([10, 24])
                 .on_press(Message::SokoBackToLevels),
@@ -1461,12 +1460,8 @@ impl PuzzleApp {
     fn view_pattern_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let mut content = column![
-            text(I18n::t(lang, I18nKey::Creative))
-                .size(32)
-                .color(Color::from_rgb(0.2, 0.22, 0.28)),
-            text(I18n::t(lang, I18nKey::SelectPattern))
-                .size(16)
-                .color(Color::from_rgb(0.45, 0.47, 0.52)),
+            text(I18n::t(lang, I18nKey::Creative)).size(32).color(TEXT_CREAM),
+            text(I18n::t(lang, I18nKey::SelectPattern)).size(16).color(TEXT_CREAM),
         ]
         .spacing(14)
         .align_x(iced::Alignment::Center);
@@ -1514,13 +1509,13 @@ impl PuzzleApp {
             format!("{} {:02}:{:02}", I18n::t(lang, I18nKey::BestTime), s / 60, s % 60)
         });
         let mut header = row![
-            text(mode_label).size(18).color(Color::from_rgb(0.25, 0.27, 0.32)),
-            text(timer_str).size(16).color(Color::from_rgb(0.35, 0.37, 0.42)),
+            text(mode_label).size(18).color(TEXT_CREAM),
+            text(timer_str).size(16).color(TEXT_CREAM),
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
         if let Some(best) = best_str {
-            header = header.push(text(best).size(12).color(Color::from_rgb(0.5, 0.52, 0.56)));
+            header = header.push(text(best).size(12).color(TEXT_CREAM));
         }
         let undo_label = format!("\u{21A9} {}", I18n::t(lang, I18nKey::Undo));
         let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
@@ -1575,7 +1570,7 @@ impl PuzzleApp {
         } else {
             I18n::t(lang, I18nKey::SoundOff)
         };
-        let info_row = row![text(stats_str).size(12).color(Color::from_rgb(0.45, 0.47, 0.52)),]
+        let info_row = row![text(stats_str).size(12).color(TEXT_CREAM),]
             .spacing(8)
             .align_y(iced::Alignment::Center);
 
@@ -1614,16 +1609,11 @@ impl PuzzleApp {
             text("").size(1).into()
         };
 
-        let hint_text = text(I18n::t(lang, I18nKey::Controls))
-            .size(12)
-            .color(Color::from_rgb(0.5, 0.52, 0.56));
+        let hint_text = text(I18n::t(lang, I18nKey::Controls)).size(12).color(TEXT_CREAM);
         let status_row: Element<'_, Message> = if let Some(ref task) = self.solver_task {
             self.view_solver_indicator(lang, task)
         } else if let Some(ref msg) = self.tiling.status_message {
-            text(msg.as_str())
-                .size(13)
-                .color(Color::from_rgb(0.85, 0.25, 0.25))
-                .into()
+            text(msg.as_str()).size(13).color(TEXT_ERROR).into()
         } else {
             text("").size(13).into()
         };
@@ -1641,12 +1631,8 @@ impl PuzzleApp {
             let help_panel = container(
                 container(
                     column![
-                        text(I18n::t(lang, I18nKey::HelpTitle))
-                            .size(15)
-                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
-                        text(I18n::t(lang, I18nKey::HelpContent))
-                            .size(13)
-                            .color(Color::from_rgb(0.4, 0.42, 0.48)),
+                        text(I18n::t(lang, I18nKey::HelpTitle)).size(15).color(TEXT_CREAM),
+                        text(I18n::t(lang, I18nKey::HelpContent)).size(13).color(TEXT_CREAM),
                     ]
                     .spacing(6),
                 )
@@ -1681,9 +1667,7 @@ impl PuzzleApp {
             let reminder_panel = container(
                 container(
                     column![
-                        text(I18n::t(lang, I18nKey::BreakReminder))
-                            .size(16)
-                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
+                        text(I18n::t(lang, I18nKey::BreakReminder)).size(16).color(TEXT_CREAM),
                         button(text(I18n::t(lang, I18nKey::BreakContinue)).size(14))
                             .padding([8, 20])
                             .on_press(Message::DismissBreakReminder),
@@ -1724,9 +1708,7 @@ impl PuzzleApp {
             let nudge_panel = container(
                 container(
                     column![
-                        text(format!("\u{1F4A1} {nudge_text}"))
-                            .size(15)
-                            .color(Color::from_rgb(0.25, 0.27, 0.32)),
+                        text(format!("\u{1F4A1} {nudge_text}")).size(15).color(TEXT_CREAM),
                         button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(13))
                             .padding([6, 16])
                             .on_press(Message::DismissDeadlockNudge),
@@ -1773,11 +1755,9 @@ impl PuzzleApp {
         let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
             .width(Length::Fixed(canvas_width))
             .height(Length::Fixed(canvas_height));
-        let congrats = text(I18n::t(lang, I18nKey::Congrats))
-            .size(26)
-            .color(Color::from_rgb(0.18, 0.55, 0.34));
+        let congrats = text(I18n::t(lang, I18nKey::Congrats)).size(26).color(TEXT_SUCCESS);
         let time_str = self.tiling.format_elapsed();
-        let time_text = text(time_str).size(18).color(Color::from_rgb(0.35, 0.37, 0.42));
+        let time_text = text(time_str).size(18).color(TEXT_CREAM);
         let mut btns = row![button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
             .padding([8, 20])
             .on_press(Message::NewGame),]
