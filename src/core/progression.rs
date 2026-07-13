@@ -255,4 +255,114 @@ mod tests {
             assert_eq!(resolve_hint(HintLevel::L1, t, 0), Some(HintLevel::L1));
         }
     }
+
+    // LOG-33 CT-1 P1-2: the full difficulty × hint × balance combination matrix.
+    // 3 tiers (Sprout/Artisan/Master) × 4 hint levels (L1/L2/L3/L4) × 3 balance
+    // states (sufficient/insufficient/zero) = 36 combos. Pins the resolve_hint +
+    // hint_cost contract across all four assertion categories:
+    //   - 扣费正确 (cost): resolved level's hint_cost matches the table.
+    //   - 降级正确 (downgrade): insufficient balance → highest affordable level.
+    //   - 禁用正确 (disable): Master never resolves to L3/L4.
+    //   - 反匮乏 (anti-starvation): non-L4 requests never return None; L4 on
+    //     Sprout/Artisan always available (never-lock guarantee).
+    // Change any tier/hint/cost constant in `hint_cost`/`resolve_hint` and the
+    // corresponding combo goes red.
+    #[test]
+    fn hint_matrix_covers_all_36_combos() {
+        // SUFFICIENT affords the max cost (3); INSUFFICIENT affords L2 (1) but
+        // not L3 (3); ZERO is 0 coins.
+        const SUFFICIENT: u32 = 5;
+        const INSUFFICIENT: u32 = 2;
+        const ZERO: u32 = 0;
+
+        // (tier, requested, balance) -> (expected_resolved, expected_cost)
+        let cases: &[(Tier, HintLevel, u32, Option<HintLevel>, u32)] = &[
+            // --- Sprout: everything free, no downgrade ever ---
+            (Tier::Sprout, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L3, ZERO, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Sprout, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Sprout, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
+            // --- Artisan: L1 free, L2 −1, L3 −3, L4 free ---
+            (Tier::Artisan, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Artisan, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade L2→L1
+            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 3),
+            (Tier::Artisan, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // downgrade L3→L2
+            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L1), 0),         // downgrade L3→L1
+            (Tier::Artisan, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Artisan, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Artisan, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
+            // --- Master: L1 free, L2 −1, L3/L4 disabled (never resolve to L3/L4) ---
+            (Tier::Master, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Master, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade L2→L1
+            (Tier::Master, HintLevel::L3, SUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
+            (Tier::Master, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
+            (Tier::Master, HintLevel::L3, ZERO, Some(HintLevel::L1), 0), // L3 disabled, L2 unaffordable → L1
+            (Tier::Master, HintLevel::L4, SUFFICIENT, None, 0),          // L4 disabled
+            (Tier::Master, HintLevel::L4, INSUFFICIENT, None, 0),
+            (Tier::Master, HintLevel::L4, ZERO, None, 0),
+        ];
+
+        assert_eq!(cases.len(), 36, "matrix must cover all 36 combos");
+
+        for &(tier, requested, balance, expected_resolved, expected_cost) in cases {
+            let resolved = resolve_hint(requested, tier, balance);
+            assert_eq!(
+                resolved, expected_resolved,
+                "resolve_hint({requested:?}, {tier:?}, {balance}): resolved level mismatch"
+            );
+            // Cost of the resolved level matches the table (0 when disabled/None).
+            let actual_cost = resolved.and_then(|l| hint_cost(l, tier)).unwrap_or(0);
+            assert_eq!(
+                actual_cost, expected_cost,
+                "hint_cost for resolved {resolved:?} at {tier:?}: cost mismatch"
+            );
+            // A resolved level must always be affordable (balance never negative).
+            if let Some(level) = resolved {
+                let cost = hint_cost(level, tier).expect("resolved level must have a cost");
+                assert!(
+                    balance >= cost,
+                    "resolve_hint returned {level:?} (cost {cost}) but balance {balance} can't afford it"
+                );
+            }
+            // Disable: Master never resolves to L3 or L4.
+            if tier == Tier::Master {
+                assert!(
+                    !matches!(resolved, Some(HintLevel::L3) | Some(HintLevel::L4)),
+                    "Master must never resolve to L3/L4 (got {resolved:?})"
+                );
+            }
+            // Anti-starvation: non-L4 requests never return None (player always
+            // gets at least the free L1 nudge).
+            if requested != HintLevel::L4 {
+                assert!(
+                    resolved.is_some(),
+                    "anti-starvation: {requested:?} request on {tier:?} at balance {balance} returned None"
+                );
+            }
+            // Never-lock: L4 on Sprout/Artisan is always available.
+            if requested == HintLevel::L4 && tier != Tier::Master {
+                assert_eq!(
+                    resolved,
+                    Some(HintLevel::L4),
+                    "L4 must always be available on {tier:?} (never-lock guarantee)"
+                );
+            }
+        }
+    }
 }
