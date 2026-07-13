@@ -1,4 +1,8 @@
-// UI 绘制子模块：Liquid Glass 风格渲染函数
+// UI draw submodule: hand-carved wood render functions.
+// Material system derived from logo.svg: #wood gradient (#B9783E→#7B4B2A→#3A2318),
+// grain strokes (warm #F4C184@0.16, dark #2E1A12@0.18), feDropShadow (#2A160B@0.20).
+// Light source: top-left. iced canvas has no native gradient/blur, so we simulate
+// via multi-band interpolation (gradient) and hard-offset + layered alpha (blur).
 
 use iced::widget::canvas;
 use iced::{Color, Point, Size};
@@ -6,82 +10,90 @@ use iced::{Color, Point, Size};
 use crate::games::tiling::compute_tray_layout;
 use crate::games::tiling::{Block, Board, HintHighlight, I18n, I18nKey, TilingCanvasState, TilingState};
 use crate::games::tiling::{
-    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE,
+    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE, TRAY_COL_WIDTH,
 };
 use crate::meta::MetaState;
 
-use super::{cjk_font, BG_BOTTOM, BG_TOP, CELL_EMPTY_COLOR, GRID_COLOR, PANEL_BG, PANEL_BORDER, SHADOW_COLOR};
+use super::{
+    cjk_font, BG_BOTTOM, BG_TOP, CELL_EMPTY_COLOR, GRID_COLOR, SHADOW_COLOR, TEXT_CREAM, TRAY_BG, WOOD_FRAME,
+    WOOD_RECESS,
+};
 
-/// Liquid Glass 风格积木单元格：渐变填充 + 高光 + 阴影 + 内发光
-pub fn draw_glass_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
+// Logo grain stroke colors (see docs/visual-system.md material system).
+const GRAIN_WARM: Color = Color::from_rgba(0.96, 0.76, 0.52, 0.16); // #F4C184@0.16
+const GRAIN_DARK: Color = Color::from_rgba(0.18, 0.10, 0.07, 0.18); // #2E1A12@0.18
+
+/// Wood block cell: base fill + top-left bevel highlight + bottom-right shadow +
+/// grain lines. The grain is uniform decorative texture (not per-type); per-type
+/// distinguishability for color-blind players comes from hue + block geometry.
+pub fn draw_wood_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
     let inset = 1.0;
     let ix = x + inset;
     let iy = y + inset;
     let is = size - inset * 2.0;
 
-    // 底色填充（稍暗，作为阴影层）
+    // Shadow layer (bottom-right offset, darker base).
     let darker = Color::from_rgba(
-        (base_color.r * 0.75).min(1.0),
-        (base_color.g * 0.75).min(1.0),
-        (base_color.b * 0.75).min(1.0),
+        (base_color.r * 0.72).min(1.0),
+        (base_color.g * 0.72).min(1.0),
+        (base_color.b * 0.72).min(1.0),
         base_color.a,
     );
     frame.fill_rectangle(Point::new(ix, iy), Size::new(is, is), darker);
 
-    // 主体渐变模拟：上半部分亮，下半部分暗
+    // Top-half lighter band (simulates wood grain catching light from top-left).
     let top_half = is * 0.55;
     let lighter = Color::from_rgba(
-        (base_color.r * 1.1 + 0.08).min(1.0),
-        (base_color.g * 1.1 + 0.08).min(1.0),
-        (base_color.b * 1.1 + 0.08).min(1.0),
+        (base_color.r * 1.08 + 0.06).min(1.0),
+        (base_color.g * 1.08 + 0.06).min(1.0),
+        (base_color.b * 1.08 + 0.06).min(1.0),
         base_color.a,
     );
     frame.fill_rectangle(Point::new(ix, iy), Size::new(is, top_half), lighter);
 
-    // 顶部高光条（玻璃反射效果）
-    let highlight = Color::from_rgba(1.0, 1.0, 1.0, 0.45);
-    frame.fill_rectangle(Point::new(ix + 2.0, iy + 1.5), Size::new(is - 4.0, 3.0), highlight);
-
-    // 左上高光边
-    let hl_stroke = canvas::Stroke::default()
-        .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.5))
-        .with_width(1.0);
+    // Top-left bevel highlight (carved-wood edge, warm tint).
+    let bevel_hl = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.96, 0.76, 0.52, 0.40)) // warm grain tone
+        .with_width(1.5);
     frame.stroke(
         &canvas::Path::line(Point::new(ix, iy), Point::new(ix + is, iy)),
-        hl_stroke,
+        bevel_hl,
     );
     frame.stroke(
         &canvas::Path::line(Point::new(ix, iy), Point::new(ix, iy + is)),
-        hl_stroke,
+        bevel_hl,
     );
 
-    // 右下阴影边
-    let sh_stroke = canvas::Stroke::default()
-        .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.2))
+    // Bottom-right shadow edge (recessed bevel).
+    let bevel_sh = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.28))
         .with_width(1.0);
     frame.stroke(
         &canvas::Path::line(Point::new(ix, iy + is), Point::new(ix + is, iy + is)),
-        sh_stroke,
+        bevel_sh,
     );
     frame.stroke(
         &canvas::Path::line(Point::new(ix + is, iy), Point::new(ix + is, iy + is)),
-        sh_stroke,
+        bevel_sh,
     );
 
-    // 内部微妙光泽线（模拟玻璃折射）
-    let gloss = Color::from_rgba(1.0, 1.0, 1.0, 0.12);
-    let gloss_stroke = canvas::Stroke::default().with_color(gloss).with_width(0.5);
+    // Grain lines: two diagonal strokes (warm + dark) simulating wood fiber.
+    let grain_warm_stroke = canvas::Stroke::default().with_color(GRAIN_WARM).with_width(1.0);
+    let grain_dark_stroke = canvas::Stroke::default().with_color(GRAIN_DARK).with_width(0.8);
+    let gy1 = iy + is * 0.35;
+    let gy2 = iy + is * 0.68;
     frame.stroke(
-        &canvas::Path::line(
-            Point::new(ix + 3.0, iy + is * 0.6),
-            Point::new(ix + is - 3.0, iy + is * 0.6),
-        ),
-        gloss_stroke,
+        &canvas::Path::line(Point::new(ix + 2.0, gy1), Point::new(ix + is - 2.0, gy1)),
+        grain_warm_stroke,
+    );
+    frame.stroke(
+        &canvas::Path::line(Point::new(ix + 2.0, gy2), Point::new(ix + is - 2.0, gy2)),
+        grain_dark_stroke,
     );
 }
 
-/// 绘制 Liquid Glass 背景：柔和渐变 + 微妙纹理
-pub fn draw_glass_background(frame: &mut canvas::Frame, width: f32, height: f32) {
+/// Wood background: warm vertical gradient (walnut→espresso) + grain specks.
+pub fn draw_wood_background(frame: &mut canvas::Frame, width: f32, height: f32) {
     let steps = 40;
     let band_h = height / steps as f32;
     for i in 0..steps {
@@ -98,8 +110,8 @@ pub fn draw_glass_background(frame: &mut canvas::Frame, width: f32, height: f32)
         );
     }
 
-    // 微妙的噪点纹理
-    let dot_color = Color::from_rgba(1.0, 1.0, 1.0, 0.03);
+    // Grain specks (warm flecks on dark wood).
+    let dot_color = Color::from_rgba(0.96, 0.76, 0.52, 0.06);
     let mut seed: u32 = 42;
     for _ in 0..80 {
         seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
@@ -110,25 +122,57 @@ pub fn draw_glass_background(frame: &mut canvas::Frame, width: f32, height: f32)
     }
 }
 
-/// 绘制毛玻璃面板（底盘背景）
-pub fn draw_glass_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32) {
+/// Wood panel (board base): wood frame + recessed play surface + shadow.
+/// Per spec §3: soft shadow + WOOD_FRAME outer + WOOD_RECESS inner recess.
+pub fn draw_wood_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32) {
     let pad = 6.0;
-    frame.fill_rectangle(
-        Point::new(x - pad + 2.0, y - pad + 2.0),
-        Size::new(w + pad * 2.0, h + pad * 2.0),
-        SHADOW_COLOR,
-    );
+    // Drop shadow (3-layer hard-offset to simulate blur, per spec §3.1).
+    for (offset, alpha) in [(4.0, 0.24f32), (8.0, 0.12), (12.0, 0.06)] {
+        let shadow = Color::from_rgba(SHADOW_COLOR.r, SHADOW_COLOR.g, SHADOW_COLOR.b, alpha);
+        frame.fill_rectangle(
+            Point::new(x - pad, y - pad + offset),
+            Size::new(w + pad * 2.0, h + pad * 2.0),
+            shadow,
+        );
+    }
+    // Outer frame (WOOD_FRAME).
     frame.fill_rectangle(
         Point::new(x - pad, y - pad),
         Size::new(w + pad * 2.0, h + pad * 2.0),
-        PANEL_BG,
+        WOOD_FRAME,
     );
-    let border_stroke = canvas::Stroke::default().with_color(PANEL_BORDER).with_width(1.5);
-    frame.stroke_rectangle(
-        Point::new(x - pad, y - pad),
-        Size::new(w + pad * 2.0, h + pad * 2.0),
-        border_stroke,
+    // Recessed play surface (WOOD_RECESS).
+    frame.fill_rectangle(Point::new(x, y), Size::new(w, h), WOOD_RECESS);
+    // Top-left highlight edge on frame.
+    let hl = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.722, 0.471, 0.243, 0.50)) // #B9783E@0.50
+        .with_width(2.0);
+    frame.stroke(
+        &canvas::Path::line(Point::new(x - pad, y - pad), Point::new(x + w + pad, y - pad)),
+        hl,
     );
+    frame.stroke(
+        &canvas::Path::line(Point::new(x - pad, y - pad), Point::new(x - pad, y + h + pad)),
+        hl,
+    );
+    // Bottom-right shadow edge on frame.
+    let sh = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.227, 0.137, 0.094, 0.40)) // #3A2318@0.40
+        .with_width(2.0);
+    frame.stroke(
+        &canvas::Path::line(Point::new(x - pad, y + h + pad), Point::new(x + w + pad, y + h + pad)),
+        sh,
+    );
+    frame.stroke(
+        &canvas::Path::line(Point::new(x + w + pad, y - pad), Point::new(x + w + pad, y + h + pad)),
+        sh,
+    );
+    // Recess shadow edge (top-left of inner surface).
+    let recess_sh = canvas::Stroke::default()
+        .with_color(Color::from_rgba(SHADOW_COLOR.r, SHADOW_COLOR.g, SHADOW_COLOR.b, 0.40))
+        .with_width(1.5);
+    frame.stroke(&canvas::Path::line(Point::new(x, y), Point::new(x + w, y)), recess_sh);
+    frame.stroke(&canvas::Path::line(Point::new(x, y), Point::new(x, y + h)), recess_sh);
 }
 
 /// 绘制底盘格子（已放置积木 + 空格）
@@ -141,7 +185,7 @@ pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
                 Some(block_id) => {
                     if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) {
                         let color = Block::color(pb.block.block_type);
-                        draw_glass_cell(frame, x, y, CELL_SIZE, color);
+                        draw_wood_cell(frame, x, y, CELL_SIZE, color);
                     }
                 }
                 None => {
@@ -179,7 +223,7 @@ pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
 pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board) {
     if state.invalid_flash_remaining > 0 {
         let alpha = (state.invalid_flash_remaining as f32 / INVALID_FLASH_FRAMES as f32) * 0.4;
-        let flash_color = Color::from_rgba(1.0, 0.15, 0.15, alpha);
+        let flash_color = Color::from_rgba(0.851, 0.380, 0.310, alpha); // terracotta #D9614F
         for &(r, c) in &state.invalid_cells {
             if r < board.rows && c < board.active_cols {
                 let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
@@ -196,9 +240,9 @@ pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, 
 pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
     match hint {
         HintHighlight::Nudge { cells } => {
-            let fill = Color::from_rgba(0.95, 0.75, 0.15, 0.22);
+            let fill = Color::from_rgba(0.910, 0.769, 0.290, 0.22); // honey #E8C44A
             let border = canvas::Stroke::default()
-                .with_color(Color::from_rgba(0.90, 0.60, 0.10, 0.7))
+                .with_color(Color::from_rgba(0.910, 0.769, 0.290, 0.7)) // honey #E8C44A
                 .with_width(2.0);
             for cell in cells {
                 let x = BOARD_OFFSET_X + cell.col as f32 * CELL_SIZE;
@@ -214,7 +258,7 @@ pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
             let base_color = Block::color(block.block_type);
             let hint_color = Color::from_rgba(base_color.r, base_color.g, base_color.b, 0.45);
             let hint_border = canvas::Stroke::default()
-                .with_color(Color::from_rgba(0.2, 0.8, 0.4, 0.8))
+                .with_color(Color::from_rgba(0.435, 0.682, 0.353, 0.8)) // sage #6FAE5A
                 .with_width(2.0);
             for &(dr, dc) in &block.cells {
                 let r = origin.row as i8 + dr;
@@ -239,7 +283,7 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
                 let base = Block::color(drag.block.block_type);
                 Color::from_rgba(base.r, base.g, base.b, 0.35)
             } else {
-                Color::from_rgba(1.0, 0.2, 0.2, 0.3)
+                Color::from_rgba(0.851, 0.380, 0.310, 0.30) // terracotta #D9614F@0.30
             };
             for &(dr, dc) in &drag.block.cells {
                 let r = snap.row as i8 + dr;
@@ -252,7 +296,7 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
             }
         }
 
-        // 跟随鼠标的积木（半透明玻璃质感 + 投影）
+        // Wood block following cursor + drop shadow.
         let block_color = Block::color(drag.block.block_type);
         let drag_color = Color::from_rgba(block_color.r, block_color.g, block_color.b, 0.75);
         let min_r = drag.block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
@@ -264,9 +308,9 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
         let base_x = drag.cursor_pos.0 - bw / 2.0;
         let base_y = drag.cursor_pos.1 - bh / 2.0;
 
-        // 投影
+        // Drop shadow (#2A160B@0.18, per spec §9).
         let shadow_offset = 3.0;
-        let shadow_color = Color::from_rgba(0.0, 0.0, 0.0, 0.15);
+        let shadow_color = Color::from_rgba(0.165, 0.086, 0.043, 0.18); // #2A160B
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE + shadow_offset;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE + shadow_offset;
@@ -276,17 +320,26 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
-            draw_glass_cell(frame, x, y, CELL_SIZE, drag_color);
+            draw_wood_cell(frame, x, y, CELL_SIZE, drag_color);
         }
     }
 }
 
-/// 绘制托盘（多列布局）
+/// Draw tray (multi-column layout) with wood-toned background panel.
 pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaState, tray_start_x: f32) {
+    // TRAY_BG panel behind blocks.
+    let tray_w = TRAY_COL_WIDTH * 3.0;
+    let tray_h = 400.0;
+    frame.fill_rectangle(
+        Point::new(tray_start_x - 8.0, BOARD_OFFSET_Y - 10.0),
+        Size::new(tray_w + 16.0, tray_h),
+        TRAY_BG,
+    );
+
     frame.fill_text(canvas::Text {
         content: I18n::t(&meta.language, I18nKey::Tray).to_string(),
         position: Point::new(tray_start_x, BOARD_OFFSET_Y - 2.0),
-        color: Color::from_rgb(0.4, 0.42, 0.48),
+        color: TEXT_CREAM,
         size: iced::Pixels(13.0),
         font: cjk_font(meta.cjk_available),
         ..canvas::Text::default()
@@ -303,7 +356,7 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
             for &(r, c) in &block.cells {
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
                 let y = by + r as f32 * TRAY_CELL_SIZE;
-                draw_glass_cell(frame, x, y, TRAY_CELL_SIZE, color);
+                draw_wood_cell(frame, x, y, TRAY_CELL_SIZE, color);
             }
             if Some(*id) == dir_target {
                 let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
@@ -327,9 +380,9 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
 pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
     if let Some(ref pattern) = tiling.creative_pattern {
         let targets = pattern.target_cells();
-        let border_color = Color::from_rgba(0.3, 0.7, 0.9, 0.35);
+        let border_color = Color::from_rgba(0.310, 0.659, 0.627, 0.35); // teal #4FA8A0
         let border_stroke = canvas::Stroke::default()
-            .with_color(Color::from_rgba(0.3, 0.6, 0.85, 0.5))
+            .with_color(Color::from_rgba(0.310, 0.659, 0.627, 0.50)) // teal #4FA8A0
             .with_width(1.5);
         for &(r, c) in &targets {
             if r < tiling.board.rows && c < tiling.board.active_cols {
@@ -430,7 +483,7 @@ pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
 
     let grid_w = mem.cols as f32 * (cs + gap) - gap;
     let grid_h = mem.rows as f32 * (cs + gap) - gap;
-    draw_glass_panel(frame, ox, oy, grid_w, grid_h);
+    draw_wood_panel(frame, ox, oy, grid_w, grid_h);
 
     for (i, card) in mem.cards.iter().enumerate() {
         let row = i / mem.cols;
@@ -461,7 +514,7 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
     match card.state {
         CardState::FaceDown => {
             // Wood-tone card back — uniform, no pattern revealed.
-            draw_glass_cell(frame, x, y, size, Color::from_rgb(0.55, 0.42, 0.30));
+            draw_wood_cell(frame, x, y, size, Color::from_rgb(0.55, 0.42, 0.30));
             // Decorative cross-hatch to read as a "card back".
             let line_color = Color::from_rgba(0.4, 0.3, 0.2, 0.3);
             let stroke = canvas::Stroke::default().with_color(line_color).with_width(1.0);
@@ -477,7 +530,7 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
         }
         CardState::FaceUp => {
             let color = pattern_color(card.pattern_id);
-            draw_glass_cell(frame, x, y, size, color);
+            draw_wood_cell(frame, x, y, size, color);
             // Pattern id label — large centered digit (UI layer draws text
             // via canvas::Text in iced 0.13).
             frame.fill_text(canvas::Text {
@@ -492,7 +545,7 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
             });
         }
         CardState::Matched => {
-            draw_glass_cell(frame, x, y, size, Color::from_rgba(0.7, 0.7, 0.72, 0.3));
+            draw_wood_cell(frame, x, y, size, Color::from_rgba(0.7, 0.7, 0.72, 0.3));
         }
     }
 }
@@ -514,7 +567,7 @@ pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
     let lvl = &state.level;
     let board_w = lvl.width as f32 * SOKO_CELL_SIZE;
     let board_h = lvl.height as f32 * SOKO_CELL_SIZE;
-    draw_glass_panel(frame, SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, board_w, board_h);
+    draw_wood_panel(frame, SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, board_w, board_h);
 
     for r in 0..lvl.height {
         for c in 0..lvl.width {
@@ -563,11 +616,11 @@ pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
         } else {
             SOKO_BOX_COLOR
         };
-        draw_glass_cell(frame, x, y, SOKO_CELL_SIZE, color);
+        draw_wood_cell(frame, x, y, SOKO_CELL_SIZE, color);
     }
 
     let (pr, pc) = state.player;
     let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
     let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
-    draw_glass_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR);
+    draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR);
 }

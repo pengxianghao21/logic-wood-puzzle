@@ -9,17 +9,17 @@ pub type CellOffset = (i8, i8);
 /// 积木类型枚举
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BlockType {
-    A,      // I-3 长条 1×3, 红色
-    B,      // I-4 长条 1×4, 橙色
-    C,      // O 方块 2×2, 黄色
-    D,      // 小L型 3格, 绿色
-    E,      // 大L型 4格, 青色
-    F,      // T型 4格, 蓝色
-    G,      // Z型 4格, 紫色
-    H,      // 小凸型 4格, 粉色
-    I,      // I-2 短条 1×2, 原木色
-    J,      // U型 5格, 深蓝
-    Filler, // 单格 1×1, 白色
+    A,      // I-3 bar 1×3, terracotta
+    B,      // I-4 bar 1×4, amber
+    C,      // O square 2×2, honey
+    D,      // small-L 3 cells, sage
+    E,      // large-L 4 cells, teal
+    F,      // T tetromino 4 cells, cobalt
+    G,      // Z tetromino 4 cells, amethyst
+    H,      // small-bump 4 cells, rose
+    I,      // I-2 bar 1×2, natural wood
+    J,      // U pentomino 5 cells, navy
+    Filler, // single cell 1×1, ivory
 }
 
 /// 积木实例（含变换状态）
@@ -60,20 +60,24 @@ impl Block {
         }
     }
 
-    /// 获取积木颜色
+    /// Block colors calibrated to the warm wood palette (logo.svg wood tones).
+    /// Each type uses a distinct hue but all share wood-compatible saturation/luminance
+    /// so pieces read as carved wood, not glass. Per-type distinguishability for
+    /// color-blind players comes from hue + block geometry (cell count + shape),
+    /// not from the uniform decorative grain in draw_wood_cell.
     pub fn color(block_type: BlockType) -> Color {
         match block_type {
-            BlockType::A => Color::from_rgb(0.85, 0.25, 0.25),      // 红色
-            BlockType::B => Color::from_rgb(0.90, 0.55, 0.20),      // 橙色
-            BlockType::C => Color::from_rgb(0.90, 0.80, 0.30),      // 黄色
-            BlockType::D => Color::from_rgb(0.40, 0.75, 0.40),      // 绿色
-            BlockType::E => Color::from_rgb(0.30, 0.75, 0.75),      // 青色
-            BlockType::F => Color::from_rgb(0.30, 0.45, 0.80),      // 蓝色
-            BlockType::G => Color::from_rgb(0.60, 0.35, 0.75),      // 紫色
-            BlockType::H => Color::from_rgb(0.90, 0.55, 0.70),      // 粉色
-            BlockType::I => Color::from_rgb(0.75, 0.60, 0.40),      // 原木色
-            BlockType::J => Color::from_rgb(0.15, 0.25, 0.55),      // 深蓝
-            BlockType::Filler => Color::from_rgb(0.90, 0.90, 0.88), // 白色
+            BlockType::A => Color::from_rgb(0.851, 0.380, 0.310), // #D9614F terracotta
+            BlockType::B => Color::from_rgb(0.878, 0.541, 0.235), // #E08A3C amber
+            BlockType::C => Color::from_rgb(0.910, 0.769, 0.290), // #E8C44A honey
+            BlockType::D => Color::from_rgb(0.435, 0.682, 0.353), // #6FAE5A sage
+            BlockType::E => Color::from_rgb(0.310, 0.659, 0.627), // #4FA8A0 teal
+            BlockType::F => Color::from_rgb(0.302, 0.486, 0.769), // #4D7CC4 cobalt
+            BlockType::G => Color::from_rgb(0.573, 0.408, 0.753), // #9268C0 amethyst
+            BlockType::H => Color::from_rgb(0.878, 0.541, 0.659), // #E08AA8 rose
+            BlockType::I => Color::from_rgb(0.753, 0.576, 0.353), // #C0935A natural
+            BlockType::J => Color::from_rgb(0.227, 0.353, 0.549), // #3A5A8C navy
+            BlockType::Filler => Color::from_rgb(0.910, 0.878, 0.816), // #E8E0D0 ivory
         }
     }
 
