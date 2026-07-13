@@ -4,3 +4,8 @@
 pub mod memory;
 pub mod sokoban;
 pub mod tiling;
+
+// LOG-32: cross-game victory-condition integration tests (solvable /
+// non-trivial / win-trigger). Compiled only under `cargo test`.
+#[cfg(test)]
+mod victory_integration_tests;
