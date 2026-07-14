@@ -12,6 +12,10 @@ pub mod state;
 
 pub use state::MetaState;
 
+// CT-1 P0-1 meta-layer economic regression suite (LOG-30).
+#[cfg(test)]
+mod regression;
+
 // CT-1 P2 region-unlock integration regression suite (LOG-34).
 #[cfg(test)]
 mod region_unlock_regression;
