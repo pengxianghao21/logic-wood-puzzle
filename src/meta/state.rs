@@ -359,4 +359,88 @@ mod tests {
         }
         assert_eq!(meta.profile.coins, 3, "Sprout: all free, no deduction");
     }
+
+    // LOG-33 CT-1 P1-2: integration matrix over the charge_hint spending path.
+    // 3 tiers × 4 hint levels × 3 balance states = 36 combos. For each combo it
+    // verifies the resolved level, the EXACT deduction, and that balance NEVER
+    // goes negative (扣费正确). The resolved-level/downgrade/disable expectations
+    // mirror `hint_matrix_covers_all_36_combos` in core::progression; this test
+    // adds the spending invariant (balance after charge == balance − cost).
+    #[test]
+    fn charge_hint_matrix_36_combos_never_negative_balance() {
+        const SUFFICIENT: u32 = 5;
+        const INSUFFICIENT: u32 = 2;
+        const ZERO: u32 = 0;
+
+        // (tier, requested, initial_balance) -> (expected_resolved, expected_cost)
+        let cases: &[(Tier, HintLevel, u32, Option<HintLevel>, u32)] = &[
+            // Sprout — all free, balance unchanged.
+            (Tier::Sprout, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L3, ZERO, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Sprout, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Sprout, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
+            // Artisan — L1 free, L2 −1, L3 −3, L4 free; downgrades when broke.
+            (Tier::Artisan, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Artisan, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade
+            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 3),
+            (Tier::Artisan, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // downgrade
+            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L1), 0),         // downgrade
+            (Tier::Artisan, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Artisan, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Artisan, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
+            // Master — L3/L4 never fire; L2 −1.
+            (Tier::Master, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Master, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
+            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade
+            (Tier::Master, HintLevel::L3, SUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
+            (Tier::Master, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
+            (Tier::Master, HintLevel::L3, ZERO, Some(HintLevel::L1), 0), // L3 disabled → L1
+            (Tier::Master, HintLevel::L4, SUFFICIENT, None, 0),          // L4 disabled, no deduction
+            (Tier::Master, HintLevel::L4, INSUFFICIENT, None, 0),
+            (Tier::Master, HintLevel::L4, ZERO, None, 0),
+        ];
+
+        assert_eq!(cases.len(), 36, "matrix must cover all 36 combos");
+
+        for &(tier, requested, initial_balance, expected_resolved, expected_cost) in cases {
+            assert!(
+                expected_cost <= initial_balance,
+                "test table bug: cost {expected_cost} > balance {initial_balance} for ({requested:?}, {tier:?})"
+            );
+            let mut meta = MetaState::with_data_dir(None);
+            meta.profile.coins = initial_balance;
+            let resolved = meta.charge_hint(requested, tier);
+            assert_eq!(
+                resolved, expected_resolved,
+                "charge_hint({requested:?}, {tier:?}) at balance {initial_balance} resolved wrong"
+            );
+            let expected_final = initial_balance - expected_cost;
+            assert_eq!(
+                meta.profile.coins, expected_final,
+                "charge_hint({requested:?}, {tier:?}) at balance {initial_balance}: deduction wrong (expected {initial_balance} − {expected_cost} = {expected_final}, got {})",
+                meta.profile.coins
+            );
+            // Balance never goes negative and never increases from a charge.
+            assert!(
+                meta.profile.coins <= initial_balance,
+                "balance increased after charge ({requested:?}, {tier:?}): {initial_balance} → {}",
+                meta.profile.coins
+            );
+        }
+    }
 }
