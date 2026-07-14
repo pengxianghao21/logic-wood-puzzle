@@ -4,6 +4,9 @@ mod meta;
 mod sound;
 mod ui;
 
+#[cfg(test)]
+mod regression;
+
 use core::Language;
 use games::sokoban;
 use games::tiling;
