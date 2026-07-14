@@ -118,6 +118,9 @@ pub struct WinAnimation {
     pub frame: u32,
 }
 
+/// Life decay per tick during the Particles phase.
+const PARTICLE_LIFE_DECAY: f32 = 1.0 / (PARTICLE_END - BREATHE_END) as f32;
+
 impl WinAnimation {
     /// Current phase derived from the frame counter.
     pub fn phase(&self) -> WinPhase {
@@ -140,7 +143,6 @@ impl WinAnimation {
     /// before the Awaken phase.
     pub fn tick(&mut self) {
         if self.phase() == WinPhase::Particles {
-            let decay = 1.0 / (PARTICLE_END - BREATHE_END) as f32;
             for p in &mut self.particles {
                 p.x += p.vx;
                 p.y += p.vy;
@@ -151,7 +153,7 @@ impl WinAnimation {
                     0.03
                 };
                 p.rotation += p.spin;
-                p.life -= decay;
+                p.life -= PARTICLE_LIFE_DECAY;
             }
             self.particles.retain(|p| p.life > 0.0);
         }

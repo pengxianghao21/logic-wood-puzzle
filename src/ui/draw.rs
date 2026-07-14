@@ -487,11 +487,14 @@ pub fn draw_win_feedback(frame: &mut canvas::Frame, tiling: &TilingState) {
                         frame.fill(&path, color);
                     }
                     ParticleKind::Sparkle => {
-                        // 3px gold dot — small filled circle.
+                        // 3px gold dot — small filled circle with twinkle.
+                        let twinkle = 0.6 + 0.4 * (anim.frame as f32 * 0.8).sin();
+                        let sparkle_color =
+                            Color::from_rgba(p.color.r, p.color.g, p.color.b, (alpha * twinkle).clamp(0.0, 1.0));
                         let path = canvas::Path::new(|b| {
                             b.circle(Point::new(p.x, p.y), 1.5);
                         });
-                        frame.fill(&path, color);
+                        frame.fill(&path, sparkle_color);
                     }
                 }
             }
@@ -545,13 +548,12 @@ fn draw_corner_creatures(frame: &mut canvas::Frame, ox: f32, oy: f32, w: f32, h:
 
         if eye_alpha > 0.0 {
             let eye_color = Color::from_rgba(EYE_RGB.0, EYE_RGB.1, EYE_RGB.2, eye_alpha);
-            let eye_half = 1.3;
+            let eye_radius = 2.2 * s; // spec §13.3 SVG: <circle r="2.2">, scaled with body
             for &(ex, ey) in &[(20.0, 27.0), (28.0, 27.0)] {
-                frame.fill_rectangle(
-                    Point::new(cx + ex * s - eye_half, cy + ey * s - eye_half),
-                    Size::new(eye_half * 2.0, eye_half * 2.0),
-                    eye_color,
-                );
+                let eye_path = canvas::Path::new(|b| {
+                    b.circle(Point::new(cx + ex * s, cy + ey * s), eye_radius);
+                });
+                frame.fill(&eye_path, eye_color);
             }
         }
     }
