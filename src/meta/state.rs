@@ -273,6 +273,104 @@ mod tests {
         assert!(!meta.profile.stars.contains_key("test_mode"));
     }
 
+    // --- region unlock integration (complete_level → check_unlocks → MetaDelta) ---
+
+    fn seed_stars(meta: &mut MetaState, keys: &[&str], star: u8) {
+        for k in keys {
+            meta.profile.stars.insert((*k).to_string(), star);
+        }
+    }
+
+    #[test]
+    fn unlock_region2_fires_when_level_and_stars_both_met() {
+        let mut meta = MetaState::with_data_dir(None);
+        // 3 region-1 levels at 3★ = 9 stars; exp 470 → one 3★ clear = 500 = level 5.
+        meta.profile.exp = 470;
+        meta.profile.level = 4;
+        seed_stars(&mut meta, &["ladder_Level1", "ladder_Level2", "ladder_Level3"], 3);
+        // 3★ clear a 4th region-1 level → 12 stars, level 5.
+        let delta = meta.complete_level(report("ladder_Level4", None, Tier::Sprout));
+        assert_eq!(meta.profile.level, 5);
+        assert_eq!(meta.map.region_stars(1, &meta.profile.stars), 12);
+        assert_eq!(delta.unlocked_region_ids, vec![2]);
+    }
+
+    #[test]
+    fn unlock_region2_blocked_when_stars_below_threshold() {
+        let mut meta = MetaState::with_data_dir(None);
+        meta.profile.exp = 470;
+        meta.profile.level = 4;
+        seed_stars(&mut meta, &["ladder_Level1", "ladder_Level2"], 3);
+        // 3★ clear → level 5 but only 9 stars (< 12).
+        let delta = meta.complete_level(report("ladder_Level3", None, Tier::Sprout));
+        assert_eq!(meta.profile.level, 5);
+        assert!(delta.unlocked_region_ids.is_empty(), "9 stars < 12, no unlock");
+    }
+
+    #[test]
+    fn unlock_region2_blocked_when_level_below_threshold() {
+        let mut meta = MetaState::with_data_dir(None);
+        meta.profile.exp = 360;
+        meta.profile.level = 3;
+        seed_stars(&mut meta, &["ladder_Level1", "ladder_Level2", "ladder_Level3"], 3);
+        // 3★ clear → 12 stars but level 3 (< 5).
+        let delta = meta.complete_level(report("ladder_Level4", None, Tier::Sprout));
+        assert_eq!(meta.profile.level, 3, "390 exp = level 3");
+        assert_eq!(meta.map.region_stars(1, &meta.profile.stars), 12);
+        assert!(delta.unlocked_region_ids.is_empty(), "level 3 < 5, no unlock");
+    }
+
+    #[test]
+    fn unlock_region3_blocked_in_phase_a_no_region2_stars() {
+        let mut meta = MetaState::with_data_dir(None);
+        // Max Phase A progression: level 12, all 5 region-1 levels at 3★ (15 stars).
+        meta.profile.exp = 1200;
+        meta.profile.level = 12;
+        seed_stars(
+            &mut meta,
+            &[
+                "ladder_Level1",
+                "ladder_Level2",
+                "ladder_Level3",
+                "ladder_Level4",
+                "ladder_Level5",
+            ],
+            3,
+        );
+        let delta = meta.complete_level(report("extra", None, Tier::Master));
+        // Region 2 unlocks (level 12 ≥ 5, region-1 stars 15 ≥ 12)...
+        assert!(delta.unlocked_region_ids.contains(&2), "region 2 should unlock");
+        // ...but region 3 does NOT (region-2 stars = 0 < 18, region 2 has no levels).
+        assert!(
+            !delta.unlocked_region_ids.contains(&3),
+            "region 3 blocked: no region-2 levels"
+        );
+    }
+
+    #[test]
+    fn unlock_region1_never_in_unlock_list() {
+        let mut meta = MetaState::with_data_dir(None);
+        let delta = meta.complete_level(report("ladder_Level1", None, Tier::Sprout));
+        assert!(!delta.unlocked_region_ids.contains(&1), "region 1 is default-unlocked");
+    }
+
+    #[test]
+    fn unlock_monotonic_region_stays_in_list_after_no_improvement() {
+        let mut meta = MetaState::with_data_dir(None);
+        // Region 2 already unlockable: level 5, 12 stars.
+        meta.profile.exp = 500;
+        meta.profile.level = 5;
+        seed_stars(
+            &mut meta,
+            &["ladder_Level1", "ladder_Level2", "ladder_Level3", "ladder_Level4"],
+            3,
+        );
+        meta.profile.first_clear.insert("ladder_Level1".to_string());
+        // Replay ladder_Level1 at 3★ — no star/exp gain, but unlock list still has 2.
+        let delta = meta.complete_level(report("ladder_Level1", None, Tier::Sprout));
+        assert!(delta.unlocked_region_ids.contains(&2), "region 2 stays unlocked");
+    }
+
     #[test]
     fn toggle_language() {
         let mut meta = MetaState::with_data_dir(None);
