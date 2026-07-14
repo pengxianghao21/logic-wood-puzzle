@@ -19,7 +19,7 @@ pub mod solver;
 pub mod state;
 
 pub use animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation, UndoAction};
-pub use block::Block;
+pub use block::{Block, GrainDirection, NotchPos, TextureSig};
 pub use board::{Board, BoardPos};
 pub use creative::CreativePattern;
 pub use hint::TilingHintProvider;

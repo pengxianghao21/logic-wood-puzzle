@@ -22,6 +22,46 @@ pub enum BlockType {
     Filler, // single cell 1×1, ivory
 }
 
+/// Grain orientation for a wood-cell texture signature (spec §2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GrainDirection {
+    Horizontal,
+    Vertical,
+    Diagonal,
+}
+
+/// Notch corner mark for a wood-cell texture signature (spec §2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NotchPos {
+    None,
+    TopLeft,
+    BottomRight,
+}
+
+/// Per-type texture signature — a third redundancy layer alongside hue and
+/// block geometry so color-blind players can distinguish all 11 block types
+/// without relying on hue alone (spec §2/§5). Each BlockType maps to a
+/// pairwise-distinct combination of grain direction, knot count, and notch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureSig {
+    pub grain: GrainDirection,
+    pub knots: u8, // 0, 1, or 2 knot dots drawn on the primary grain line
+    pub notch: NotchPos,
+}
+
+impl TextureSig {
+    /// Plain signature for non-block wood cells (board background, memory
+    /// cards, sokoban tiles). Renders identically to the original uniform
+    /// grain, so non-tiling surfaces keep their existing look.
+    pub const fn plain() -> Self {
+        TextureSig {
+            grain: GrainDirection::Horizontal,
+            knots: 0,
+            notch: NotchPos::None,
+        }
+    }
+}
+
 /// 积木实例（含变换状态）
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
@@ -78,6 +118,71 @@ impl Block {
             BlockType::I => Color::from_rgb(0.753, 0.576, 0.353), // #C0935A natural
             BlockType::J => Color::from_rgb(0.227, 0.353, 0.549), // #3A5A8C navy
             BlockType::Filler => Color::from_rgb(0.910, 0.878, 0.816), // #E8E0D0 ivory
+        }
+    }
+
+    /// Per-type texture signature. All 11 types map to pairwise-distinct sigs
+    /// so deuteranopia/protanopia players can tell types apart from texture
+    /// alone (spec §2/§5). The three closest-hue pairs flagged by the designer
+    /// — A/B (warm), D/E (green-cyan), F/J (blue) — all differ on grain and/or
+    /// notch, not just hue.
+    pub fn texture_sig(block_type: BlockType) -> TextureSig {
+        match block_type {
+            BlockType::A => TextureSig {
+                grain: GrainDirection::Horizontal,
+                knots: 0,
+                notch: NotchPos::None,
+            },
+            BlockType::B => TextureSig {
+                grain: GrainDirection::Vertical,
+                knots: 0,
+                notch: NotchPos::None,
+            },
+            BlockType::C => TextureSig {
+                grain: GrainDirection::Diagonal,
+                knots: 0,
+                notch: NotchPos::None,
+            },
+            BlockType::D => TextureSig {
+                grain: GrainDirection::Horizontal,
+                knots: 1,
+                notch: NotchPos::None,
+            },
+            BlockType::E => TextureSig {
+                grain: GrainDirection::Vertical,
+                knots: 1,
+                notch: NotchPos::None,
+            },
+            BlockType::F => TextureSig {
+                grain: GrainDirection::Diagonal,
+                knots: 1,
+                notch: NotchPos::None,
+            },
+            BlockType::G => TextureSig {
+                grain: GrainDirection::Horizontal,
+                knots: 2,
+                notch: NotchPos::None,
+            },
+            BlockType::H => TextureSig {
+                grain: GrainDirection::Vertical,
+                knots: 2,
+                notch: NotchPos::None,
+            },
+            BlockType::I => TextureSig {
+                grain: GrainDirection::Diagonal,
+                knots: 2,
+                notch: NotchPos::None,
+            },
+            BlockType::J => TextureSig {
+                grain: GrainDirection::Horizontal,
+                knots: 0,
+                notch: NotchPos::TopLeft,
+            },
+            BlockType::Filler => TextureSig {
+                grain: GrainDirection::Vertical,
+                knots: 0,
+                notch: NotchPos::TopLeft,
+            },
         }
     }
 
@@ -245,6 +350,39 @@ mod tests {
         assert_eq!(inventory.len(), 19, "Total blocks should be 19");
         let total_area: usize = inventory.iter().map(|b| b.cells.len()).sum();
         assert_eq!(total_area, 66, "Total area should be 66 cells (6×11)");
+    }
+
+    // Regression lock for LOG-36: all 11 block types must map to pairwise-
+    // distinct TextureSig values so color-blind players can distinguish types
+    // from texture alone (hue + geometry + texture triple encoding).
+    #[test]
+    fn test_texture_sig_distinct() {
+        let sigs: Vec<TextureSig> = ALL_BLOCK_TYPES.iter().map(|&bt| Block::texture_sig(bt)).collect();
+        for i in 0..sigs.len() {
+            for j in (i + 1)..sigs.len() {
+                assert_ne!(
+                    sigs[i], sigs[j],
+                    "BlockType {:?} and {:?} share texture sig {:?}",
+                    ALL_BLOCK_TYPES[i], ALL_BLOCK_TYPES[j], sigs[i]
+                );
+            }
+        }
+        // Explicitly verify the three closest-hue pairs flagged by the designer.
+        assert_ne!(
+            Block::texture_sig(BlockType::A),
+            Block::texture_sig(BlockType::B),
+            "A/B must differ"
+        );
+        assert_ne!(
+            Block::texture_sig(BlockType::D),
+            Block::texture_sig(BlockType::E),
+            "D/E must differ"
+        );
+        assert_ne!(
+            Block::texture_sig(BlockType::F),
+            Block::texture_sig(BlockType::J),
+            "F/J must differ"
+        );
     }
 
     // Property 2: Rotation Transform Correctness
