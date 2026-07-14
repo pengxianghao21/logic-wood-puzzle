@@ -8,7 +8,9 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use super::animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation, UndoAction, WinAnimation};
+use super::animation::{
+    DragState, HintHighlight, Particle, ParticleKind, PlaceAnimation, SolutionAnimation, UndoAction, WinAnimation,
+};
 use super::block::{Block, BlockType};
 use super::board::Board;
 use super::creative::CreativePattern;
@@ -291,50 +293,56 @@ impl TilingState {
 
     pub fn spawn_win_particles(&mut self) {
         let mut particles = Vec::new();
-        let colors = [
-            iced::Color::from_rgb(0.85, 0.25, 0.25),
-            iced::Color::from_rgb(0.90, 0.55, 0.20),
-            iced::Color::from_rgb(0.90, 0.80, 0.30),
-            iced::Color::from_rgb(0.40, 0.75, 0.40),
-            iced::Color::from_rgb(0.30, 0.75, 0.75),
-            iced::Color::from_rgb(0.30, 0.45, 0.80),
-            iced::Color::from_rgb(0.60, 0.35, 0.75),
-            iced::Color::from_rgb(0.90, 0.55, 0.70),
-        ];
         let center_x = super::BOARD_OFFSET_X + (self.board.active_cols as f32 * super::CELL_SIZE) / 2.0;
         let center_y = super::BOARD_OFFSET_Y + (self.board.rows as f32 * super::CELL_SIZE) / 2.0;
+        let chip_colors = [
+            iced::Color::from_rgb(0.753, 0.576, 0.353), // #C0935A
+            iced::Color::from_rgb(0.482, 0.294, 0.165), // #7B4B2A
+        ];
+        let spark_colors = [
+            iced::Color::from_rgb(0.910, 0.769, 0.290), // #E8C44A
+            iced::Color::from_rgb(0.910, 0.639, 0.235), // #E8A33C
+        ];
+        let total = 50;
         let mut seed: u32 = 12345;
-        for i in 0..60 {
+        for i in 0..total {
+            // ~60% wood shavings (3 of every 5), 40% sparkles — evenly interleaved.
+            let is_chip = i % 5 < 3;
+            let kind = if is_chip {
+                ParticleKind::WoodShaving
+            } else {
+                ParticleKind::Sparkle
+            };
+            let palette = if is_chip { &chip_colors } else { &spark_colors };
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
-            let angle = (i as f32 / 60.0) * std::f32::consts::TAU + (seed % 100) as f32 * 0.01;
+            let jitter = (seed % 100) as f32 * 0.01;
+            let angle = (i as f32 / total as f32) * std::f32::consts::TAU + jitter;
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
-            let speed = 1.5 + (seed % 100) as f32 * 0.03;
-            particles.push(super::animation::Particle {
+            let speed = 1.5 + (seed % 100) as f32 * 0.04;
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            let spin = ((seed % 100) as f32 / 100.0 - 0.5) * 0.4;
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            let rotation = (seed % 100) as f32 / 100.0 * std::f32::consts::TAU;
+            particles.push(Particle {
                 x: center_x,
                 y: center_y,
                 vx: angle.cos() * speed,
-                vy: angle.sin() * speed,
-                color: colors[i % colors.len()],
+                // Outward radial burst with an upward bias (screen y grows downward).
+                vy: angle.sin() * speed - 0.6,
+                color: palette[i % palette.len()],
                 life: 1.0,
+                kind,
+                rotation,
+                spin,
             });
         }
-        self.win_anim = Some(WinAnimation {
-            particles,
-            frames_remaining: 90,
-        });
+        self.win_anim = Some(WinAnimation { particles, frame: 0 });
     }
 
     pub fn tick_win_anim(&mut self) {
         if let Some(ref mut anim) = self.win_anim {
-            anim.frames_remaining = anim.frames_remaining.saturating_sub(1);
-            for p in &mut anim.particles {
-                p.x += p.vx;
-                p.y += p.vy;
-                p.vy += 0.05;
-                p.life -= 1.0 / 90.0;
-            }
-            anim.particles.retain(|p| p.life > 0.0);
-            if anim.frames_remaining == 0 {
+            anim.tick();
+            if anim.is_finished() {
                 self.win_anim = None;
             }
         }
@@ -609,5 +617,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_win_animation_spawns_mix_and_clears_after_completion() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        state.spawn_win_particles();
+
+        let anim = state.win_anim.as_ref().expect("win animation should be spawned");
+        assert_eq!(anim.frame, 0);
+        assert_eq!(anim.particles.len(), 50);
+        let chips = anim
+            .particles
+            .iter()
+            .filter(|p| p.kind == super::super::animation::ParticleKind::WoodShaving)
+            .count();
+        assert_eq!(chips, 30, "60% of 50 particles should be wood shavings");
+
+        // 36 ticks complete the 600ms sequence and clear the animation.
+        for _ in 0..super::super::animation::WIN_TOTAL_FRAMES {
+            state.tick_win_anim();
+        }
+        assert!(state.win_anim.is_none(), "win animation cleared after completion");
     }
 }
