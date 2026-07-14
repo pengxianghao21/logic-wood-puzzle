@@ -2042,7 +2042,7 @@ impl canvas::Program<Message> for &PuzzleApp {
         let tray_x = self.tiling.tray_start_x();
         draw::draw_tray(&mut frame, &self.tiling, &self.meta, tray_x);
 
-        draw::draw_win_particles(&mut frame, &self.tiling);
+        draw::draw_win_feedback(&mut frame, &self.tiling);
 
         vec![frame.into_geometry()]
     }

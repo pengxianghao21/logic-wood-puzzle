@@ -7,6 +7,7 @@
 use iced::widget::canvas;
 use iced::{Color, Point, Size};
 
+use crate::games::tiling::animation::{ParticleKind, WinPhase, BREATHE_END, PARTICLE_END, WIN_TOTAL_FRAMES};
 use crate::games::tiling::compute_tray_layout;
 use crate::games::tiling::{Block, Board, HintHighlight, I18n, I18nKey, TilingCanvasState, TilingState};
 use crate::games::tiling::{
@@ -22,6 +23,11 @@ use super::{
 // Logo grain stroke colors (see docs/visual-system.md material system).
 const GRAIN_WARM: Color = Color::from_rgba(0.96, 0.76, 0.52, 0.16); // #F4C184@0.16
 const GRAIN_DARK: Color = Color::from_rgba(0.18, 0.10, 0.07, 0.18); // #2E1A12@0.18
+
+// Win-feedback colors (spec §13): warm breathe overlay + creature silhouette/eyes.
+const WIN_BREATHE_RGB: (f32, f32, f32) = (0.910, 0.639, 0.235); // #E8A33C
+const CREATURE_DARK: Color = Color::from_rgba(0.165, 0.086, 0.043, 0.85); // #2A160B@0.85
+const EYE_RGB: (f32, f32, f32) = (0.910, 0.769, 0.290); // #E8C44A
 
 /// Wood block cell: base fill + top-left bevel highlight + bottom-right shadow +
 /// grain lines. The grain is uniform decorative texture (not per-type); per-type
@@ -430,18 +436,125 @@ pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
     }
 }
 
-/// 绘制胜利粒子效果
-pub fn draw_win_particles(frame: &mut canvas::Frame, tiling: &TilingState) {
-    if let Some(ref anim) = tiling.win_anim {
-        for p in &anim.particles {
-            let alpha = p.life.max(0.0);
-            let size = 3.0 + 4.0 * alpha;
-            let color = Color::from_rgba(p.color.r, p.color.g, p.color.b, alpha * 0.9);
+/// Draw the three-phase win feedback (spec §13): warm breathing overlay →
+/// wood-shaving/sparkle particles → corner creature awaken. Replaces the old
+/// `draw_win_particles` square-particle renderer.
+pub fn draw_win_feedback(frame: &mut canvas::Frame, tiling: &TilingState) {
+    let Some(ref anim) = tiling.win_anim else {
+        return;
+    };
+    let board_w = tiling.board.active_cols as f32 * CELL_SIZE;
+    let board_h = tiling.board.rows as f32 * CELL_SIZE;
+
+    match anim.phase() {
+        WinPhase::Breathe => {
+            // 0–200ms: warm overlay fades in then out (a single breathe).
+            let t = anim.frame as f32 / BREATHE_END as f32;
+            let alpha = 0.25 * (std::f32::consts::PI * t).sin();
+            let overlay = Color::from_rgba(WIN_BREATHE_RGB.0, WIN_BREATHE_RGB.1, WIN_BREATHE_RGB.2, alpha);
             frame.fill_rectangle(
-                Point::new(p.x - size / 2.0, p.y - size / 2.0),
-                Size::new(size, size),
-                color,
+                Point::new(BOARD_OFFSET_X, BOARD_OFFSET_Y),
+                Size::new(board_w, board_h),
+                overlay,
             );
+        }
+        WinPhase::Particles => {
+            for p in &anim.particles {
+                let alpha = p.life.clamp(0.0, 1.0);
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let color = Color::from_rgba(p.color.r, p.color.g, p.color.b, alpha);
+                match p.kind {
+                    ParticleKind::WoodShaving => {
+                        // 4×2 rotating rectangle built as a 4-point path.
+                        let (hw, hh) = (2.0_f32, 1.0_f32);
+                        let cos = p.rotation.cos();
+                        let sin = p.rotation.sin();
+                        let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)];
+                        let path = canvas::Path::new(|b| {
+                            for (k, &(dx, dy)) in corners.iter().enumerate() {
+                                let rx = p.x + dx * cos - dy * sin;
+                                let ry = p.y + dx * sin + dy * cos;
+                                if k == 0 {
+                                    b.move_to(Point::new(rx, ry));
+                                } else {
+                                    b.line_to(Point::new(rx, ry));
+                                }
+                            }
+                            b.close();
+                        });
+                        frame.fill(&path, color);
+                    }
+                    ParticleKind::Sparkle => {
+                        // 3px gold dot — small filled circle with twinkle.
+                        let twinkle = 0.6 + 0.4 * (anim.frame as f32 * 0.8).sin();
+                        let sparkle_color =
+                            Color::from_rgba(p.color.r, p.color.g, p.color.b, (alpha * twinkle).clamp(0.0, 1.0));
+                        let path = canvas::Path::new(|b| {
+                            b.circle(Point::new(p.x, p.y), 1.5);
+                        });
+                        frame.fill(&path, sparkle_color);
+                    }
+                }
+            }
+        }
+        WinPhase::Awaken => {
+            // 500–600ms: corner creatures awaken — eyes fade in with one blink.
+            let t = (anim.frame - PARTICLE_END) as f32 / (WIN_TOTAL_FRAMES - PARTICLE_END) as f32;
+            let fade = t.clamp(0.0, 1.0);
+            // Gaussian dip around t≈0.5 models a quick blink (close then reopen).
+            let blink_dip = (-((t - 0.5).powi(2)) / 0.01).exp();
+            let eye_alpha = (fade * (1.0 - blink_dip)).clamp(0.0, 1.0);
+            draw_corner_creatures(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, eye_alpha);
+        }
+    }
+}
+
+/// Draw the four corner creature silhouettes (spec §13.3). The dark body is
+/// always rendered during the Awaken phase; the gold eyes fade in + blink.
+fn draw_corner_creatures(frame: &mut canvas::Frame, ox: f32, oy: f32, w: f32, h: f32, eye_alpha: f32) {
+    let size = 26.0;
+    let s = size / 48.0;
+    let half = size / 2.0;
+    let corners = [
+        (ox - half, oy - half),
+        (ox + w - half, oy - half),
+        (ox - half, oy + h - half),
+        (ox + w - half, oy + h - half),
+    ];
+    for &(cx, cy) in &corners {
+        // Creature body: closed cubic-bezier silhouette (spec §13 SVG path).
+        let body = canvas::Path::new(|b| {
+            b.move_to(Point::new(cx + 8.0 * s, cy + 40.0 * s));
+            b.bezier_curve_to(
+                Point::new(cx + 6.0 * s, cy + 30.0 * s),
+                Point::new(cx + 10.0 * s, cy + 18.0 * s),
+                Point::new(cx + 24.0 * s, cy + 16.0 * s),
+            );
+            b.bezier_curve_to(
+                Point::new(cx + 38.0 * s, cy + 18.0 * s),
+                Point::new(cx + 42.0 * s, cy + 30.0 * s),
+                Point::new(cx + 40.0 * s, cy + 40.0 * s),
+            );
+            b.bezier_curve_to(
+                Point::new(cx + 36.0 * s, cy + 44.0 * s),
+                Point::new(cx + 12.0 * s, cy + 44.0 * s),
+                Point::new(cx + 8.0 * s, cy + 40.0 * s),
+            );
+            b.close();
+        });
+        frame.fill(&body, CREATURE_DARK);
+
+        if eye_alpha > 0.0 {
+            let eye_color = Color::from_rgba(EYE_RGB.0, EYE_RGB.1, EYE_RGB.2, eye_alpha);
+            let eye_radius = 2.2 * s; // spec §13.3 SVG: <circle r="2.2">, scaled with body
+            for &(ex, ey) in &[(20.0, 27.0), (28.0, 27.0)] {
+                let eye_path = canvas::Path::new(|b| {
+                    b.circle(Point::new(cx + ex * s, cy + ey * s), eye_radius);
+                });
+                frame.fill(&eye_path, eye_color);
+            }
         }
     }
 }
