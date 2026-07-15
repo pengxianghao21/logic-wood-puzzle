@@ -189,7 +189,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build release binary
+      - name: Build release binary (static CRT)
+        env:
+          # Statically link the MSVC C runtime so the .exe carries no external
+          # vcruntime140.dll dependency — users need no VC++ Redistributable.
+          RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release
 
       - name: Create .zip package
@@ -203,6 +207,7 @@ jobs:
           # Short runtime note for end users (generated inline — no extra repo file).
           $note = "Logic Wood Puzzle - Windows early-access build`n`n"
           $note += "Requirements: Windows 10 64-bit or later, a Vulkan- or DirectX 12-capable GPU.`n"
+          $note += "The C runtime is statically linked — no VC++ Redistributable install needed.`n"
           $note += "This is an unsigned build. Windows SmartScreen may warn on first launch;`n"
           $note += "click 'More info' then 'Run anyway' to proceed.`n`n"
           $note += "Run: double-click logic-wood-puzzle.exe."
