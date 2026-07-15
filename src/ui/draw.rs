@@ -9,7 +9,9 @@ use iced::{Color, Point, Size};
 
 use crate::games::tiling::animation::{ParticleKind, WinPhase, BREATHE_END, PARTICLE_END, WIN_TOTAL_FRAMES};
 use crate::games::tiling::compute_tray_layout;
-use crate::games::tiling::{Block, Board, HintHighlight, I18n, I18nKey, TilingCanvasState, TilingState};
+use crate::games::tiling::{
+    Block, Board, GrainDirection, HintHighlight, I18n, I18nKey, NotchPos, TextureSig, TilingCanvasState, TilingState,
+};
 use crate::games::tiling::{
     BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE, TRAY_COL_WIDTH,
 };
@@ -30,9 +32,18 @@ const CREATURE_DARK: Color = Color::from_rgba(0.165, 0.086, 0.043, 0.85); // #2A
 const EYE_RGB: (f32, f32, f32) = (0.910, 0.769, 0.290); // #E8C44A
 
 /// Wood block cell: base fill + top-left bevel highlight + bottom-right shadow +
-/// grain lines. The grain is uniform decorative texture (not per-type); per-type
-/// distinguishability for color-blind players comes from hue + block geometry.
-pub fn draw_wood_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base_color: Color) {
+/// grain lines. The grain direction, knot dots, and corner notch vary by
+/// `texture_sig` so each BlockType carries a texture signature as a third
+/// color-blind redundancy layer alongside hue and block geometry (spec §2/§5).
+/// Non-block surfaces pass `TextureSig::plain()` for the original uniform grain.
+pub fn draw_wood_cell(
+    frame: &mut canvas::Frame,
+    x: f32,
+    y: f32,
+    size: f32,
+    base_color: Color,
+    texture_sig: TextureSig,
+) {
     let inset = 1.0;
     let ix = x + inset;
     let iy = y + inset;
@@ -83,19 +94,95 @@ pub fn draw_wood_cell(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, base
         bevel_sh,
     );
 
-    // Grain lines: two diagonal strokes (warm + dark) simulating wood fiber.
-    let grain_warm_stroke = canvas::Stroke::default().with_color(GRAIN_WARM).with_width(1.0);
-    let grain_dark_stroke = canvas::Stroke::default().with_color(GRAIN_DARK).with_width(0.8);
-    let gy1 = iy + is * 0.35;
-    let gy2 = iy + is * 0.68;
-    frame.stroke(
-        &canvas::Path::line(Point::new(ix + 2.0, gy1), Point::new(ix + is - 2.0, gy1)),
-        grain_warm_stroke,
-    );
-    frame.stroke(
-        &canvas::Path::line(Point::new(ix + 2.0, gy2), Point::new(ix + is - 2.0, gy2)),
-        grain_dark_stroke,
-    );
+    // Grain lines: direction varies by texture signature (warm + dark fiber).
+    // Widths and round caps per spec §1.3 (warm 2.0px, dark 1.4px, round cap).
+    let grain_warm_stroke = canvas::Stroke::default()
+        .with_color(GRAIN_WARM)
+        .with_width(2.0)
+        .with_line_cap(canvas::LineCap::Round);
+    let grain_dark_stroke = canvas::Stroke::default()
+        .with_color(GRAIN_DARK)
+        .with_width(1.4)
+        .with_line_cap(canvas::LineCap::Round);
+    let (g1, g2) = match texture_sig.grain {
+        GrainDirection::Horizontal => {
+            let gy1 = iy + is * 0.35;
+            let gy2 = iy + is * 0.68;
+            (
+                canvas::Path::line(Point::new(ix + 2.0, gy1), Point::new(ix + is - 2.0, gy1)),
+                canvas::Path::line(Point::new(ix + 2.0, gy2), Point::new(ix + is - 2.0, gy2)),
+            )
+        }
+        GrainDirection::Vertical => {
+            let gx1 = ix + is * 0.35;
+            let gx2 = ix + is * 0.68;
+            (
+                canvas::Path::line(Point::new(gx1, iy + 2.0), Point::new(gx1, iy + is - 2.0)),
+                canvas::Path::line(Point::new(gx2, iy + 2.0), Point::new(gx2, iy + is - 2.0)),
+            )
+        }
+        GrainDirection::Diagonal => (
+            canvas::Path::line(
+                Point::new(ix + 2.0, iy + is * 0.35),
+                Point::new(ix + is - 2.0, iy + is * 0.68),
+            ),
+            canvas::Path::line(
+                Point::new(ix + 2.0, iy + is * 0.68),
+                Point::new(ix + is - 2.0, iy + is - 2.0),
+            ),
+        ),
+    };
+    frame.stroke(&g1, grain_warm_stroke);
+    frame.stroke(&g2, grain_dark_stroke);
+
+    // Knot dots on the primary grain line (color-blind redundancy).
+    // Spec §1.3: elliptical/concentric, r=1.5–2.5px, #2E1A12@0.22.
+    let knot_color = Color::from_rgba(0.18, 0.10, 0.07, 0.22);
+    let knot_radius = (is * 0.06).clamp(1.5, 2.5);
+    let knots: Vec<Point> = if texture_sig.knots == 0 {
+        Vec::new()
+    } else {
+        let n = texture_sig.knots as f32;
+        (0..texture_sig.knots)
+            .map(|k| {
+                let t = (k as f32 + 1.0) / (n + 1.0);
+                match texture_sig.grain {
+                    GrainDirection::Horizontal => Point::new(ix + is * t, iy + is * 0.35),
+                    GrainDirection::Vertical => Point::new(ix + is * 0.35, iy + is * t),
+                    GrainDirection::Diagonal => Point::new(ix + 2.0 + (is - 4.0) * t, iy + is * 0.35 + (is * 0.33) * t),
+                }
+            })
+            .collect()
+    };
+    for kp in knots {
+        frame.fill(&canvas::Path::circle(kp, knot_radius), knot_color);
+    }
+
+    // Notch: short dark stroke at a corner (color-blind redundancy).
+    if texture_sig.notch != NotchPos::None {
+        let notch_stroke = canvas::Stroke::default()
+            .with_color(Color::from_rgba(0.10, 0.05, 0.03, 0.6))
+            .with_width(1.5);
+        let n = is * 0.22;
+        match texture_sig.notch {
+            NotchPos::None => {}
+            NotchPos::TopLeft => {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(ix + 2.0, iy + 2.0), Point::new(ix + n, iy + n)),
+                    notch_stroke,
+                );
+            }
+            NotchPos::BottomRight => {
+                frame.stroke(
+                    &canvas::Path::line(
+                        Point::new(ix + is - n, iy + is - n),
+                        Point::new(ix + is - 2.0, iy + is - 2.0),
+                    ),
+                    notch_stroke,
+                );
+            }
+        }
+    }
 }
 
 /// Wood background: warm vertical gradient (walnut→espresso) + grain specks.
@@ -191,7 +278,7 @@ pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
                 Some(block_id) => {
                     if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) {
                         let color = Block::color(pb.block.block_type);
-                        draw_wood_cell(frame, x, y, CELL_SIZE, color);
+                        draw_wood_cell(frame, x, y, CELL_SIZE, color, Block::texture_sig(pb.block.block_type));
                     }
                 }
                 None => {
@@ -326,7 +413,14 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
-            draw_wood_cell(frame, x, y, CELL_SIZE, drag_color);
+            draw_wood_cell(
+                frame,
+                x,
+                y,
+                CELL_SIZE,
+                drag_color,
+                Block::texture_sig(drag.block.block_type),
+            );
         }
     }
 }
@@ -359,10 +453,11 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
     for (id, bx, by) in &layout {
         if let Some((_, block)) = tiling.tray_blocks.iter().find(|(bid, _)| bid == id) {
             let color = Block::color(block.block_type);
+            let sig = Block::texture_sig(block.block_type);
             for &(r, c) in &block.cells {
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
                 let y = by + r as f32 * TRAY_CELL_SIZE;
-                draw_wood_cell(frame, x, y, TRAY_CELL_SIZE, color);
+                draw_wood_cell(frame, x, y, TRAY_CELL_SIZE, color, sig);
             }
             if Some(*id) == dir_target {
                 let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
@@ -627,7 +722,14 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
     match card.state {
         CardState::FaceDown => {
             // Wood-tone card back — uniform, no pattern revealed.
-            draw_wood_cell(frame, x, y, size, Color::from_rgb(0.55, 0.42, 0.30));
+            draw_wood_cell(
+                frame,
+                x,
+                y,
+                size,
+                Color::from_rgb(0.55, 0.42, 0.30),
+                TextureSig::plain(),
+            );
             // Decorative cross-hatch to read as a "card back".
             let line_color = Color::from_rgba(0.4, 0.3, 0.2, 0.3);
             let stroke = canvas::Stroke::default().with_color(line_color).with_width(1.0);
@@ -643,7 +745,7 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
         }
         CardState::FaceUp => {
             let color = pattern_color(card.pattern_id);
-            draw_wood_cell(frame, x, y, size, color);
+            draw_wood_cell(frame, x, y, size, color, TextureSig::plain());
             // Pattern id label — large centered digit (UI layer draws text
             // via canvas::Text in iced 0.13).
             frame.fill_text(canvas::Text {
@@ -658,7 +760,14 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
             });
         }
         CardState::Matched => {
-            draw_wood_cell(frame, x, y, size, Color::from_rgba(0.7, 0.7, 0.72, 0.3));
+            draw_wood_cell(
+                frame,
+                x,
+                y,
+                size,
+                Color::from_rgba(0.7, 0.7, 0.72, 0.3),
+                TextureSig::plain(),
+            );
         }
     }
 }
@@ -729,11 +838,11 @@ pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
         } else {
             SOKO_BOX_COLOR
         };
-        draw_wood_cell(frame, x, y, SOKO_CELL_SIZE, color);
+        draw_wood_cell(frame, x, y, SOKO_CELL_SIZE, color, TextureSig::plain());
     }
 
     let (pr, pc) = state.player;
     let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
     let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
-    draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR);
+    draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR, TextureSig::plain());
 }
