@@ -89,8 +89,15 @@ pub fn draw_wood_cell(
     );
 
     // Grain lines: direction varies by texture signature (warm + dark fiber).
-    let grain_warm_stroke = canvas::Stroke::default().with_color(GRAIN_WARM).with_width(1.0);
-    let grain_dark_stroke = canvas::Stroke::default().with_color(GRAIN_DARK).with_width(0.8);
+    // Widths and round caps per spec §1.3 (warm 2.0px, dark 1.4px, round cap).
+    let grain_warm_stroke = canvas::Stroke::default()
+        .with_color(GRAIN_WARM)
+        .with_width(2.0)
+        .with_line_cap(canvas::LineCap::Round);
+    let grain_dark_stroke = canvas::Stroke::default()
+        .with_color(GRAIN_DARK)
+        .with_width(1.4)
+        .with_line_cap(canvas::LineCap::Round);
     let (g1, g2) = match texture_sig.grain {
         GrainDirection::Horizontal => {
             let gy1 = iy + is * 0.35;
@@ -123,8 +130,9 @@ pub fn draw_wood_cell(
     frame.stroke(&g2, grain_dark_stroke);
 
     // Knot dots on the primary grain line (color-blind redundancy).
-    let knot_color = Color::from_rgba(0.10, 0.05, 0.03, 0.55);
-    let knot_side = (is * 0.10).max(2.0);
+    // Spec §1.3: elliptical/concentric, r=1.5–2.5px, #2E1A12@0.22.
+    let knot_color = Color::from_rgba(0.18, 0.10, 0.07, 0.22);
+    let knot_radius = (is * 0.06).clamp(1.5, 2.5);
     let knots: Vec<Point> = if texture_sig.knots == 0 {
         Vec::new()
     } else {
@@ -141,11 +149,7 @@ pub fn draw_wood_cell(
             .collect()
     };
     for kp in knots {
-        frame.fill_rectangle(
-            Point::new(kp.x - knot_side / 2.0, kp.y - knot_side / 2.0),
-            Size::new(knot_side, knot_side),
-            knot_color,
-        );
+        frame.fill(&canvas::Path::circle(kp, knot_radius), knot_color);
     }
 
     // Notch: short dark stroke at a corner (color-blind redundancy).
