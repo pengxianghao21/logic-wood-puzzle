@@ -1,8 +1,8 @@
 [package]
 name = "logic-wood-puzzle"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "益智木质拼图 - A tiling puzzle game built with Rust and iced"
+description = "益智木质拼图合集 - A wooden puzzle game collection (tiling + memory + sokoban) built with Rust and iced"
 license = "MIT"
 repository = "https://github.com/pengxianghao21/logic-wood-puzzle"
 keywords = ["puzzle", "game", "tiling", "iced"]
@@ -22,7 +22,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 proptest = "1.5"
 
 # cargo-deb metadata for .deb packaging.
-# Build with: cargo deb --output target/debian/logic-wood-puzzle_0.1.0_amd64.deb
+# Build with: cargo deb --output target/debian/logic-wood-puzzle_0.2.0_amd64.deb
 [package.metadata.deb]
 maintainer = "pengxianghao21 <pengxiang.hao21@gmail.com>"
 copyright = "2025, pengxianghao21 <pengxiang.hao21@gmail.com>"
