@@ -175,11 +175,56 @@ jobs:
           name: logic-wood-puzzle-macos-app
           path: target/release/bundle/osx/Logic Wood Puzzle.app.zip
 
+  # Stage 3: Build Windows .zip. Triggered on tags and main pushes.
+  # iced 0.13 + wgpu render via DirectX 12 / Vulkan on Windows 10+; both are
+  # system APIs, so no extra deps are installed (mirrors the ci.yml Windows
+  # matrix). Packaging is just `cargo build --release` + Compress-Archive —
+  # no external tool downloads, so the supply-chain pinning rule is moot here.
+  windows-zip:
+    name: Windows .zip
+    runs-on: windows-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary (static CRT)
+        env:
+          # Statically link the MSVC C runtime so the .exe carries no external
+          # vcruntime140.dll dependency — users need no VC++ Redistributable.
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release
+
+      - name: Create .zip package
+        shell: pwsh
+        run: |
+          $stage = "stage"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item target/release/logic-wood-puzzle.exe $stage/
+          Copy-Item README.md $stage/
+
+          # Short runtime note for end users (generated inline — no extra repo file).
+          $note = "Logic Wood Puzzle - Windows early-access build`n`n"
+          $note += "Requirements: Windows 10 64-bit or later, a Vulkan- or DirectX 12-capable GPU.`n"
+          $note += "The C runtime is statically linked — no VC++ Redistributable install needed.`n"
+          $note += "This is an unsigned build. Windows SmartScreen may warn on first launch;`n"
+          $note += "click 'More info' then 'Run anyway' to proceed.`n`n"
+          $note += "Run: double-click logic-wood-puzzle.exe."
+          Set-Content -Path "$stage/README-Windows.txt" -Value $note -Encoding utf8
+
+          Compress-Archive -Path "$stage/*" -DestinationPath logic-wood-puzzle-windows-x86_64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logic-wood-puzzle-windows-zip
+          path: logic-wood-puzzle-windows-x86_64.zip
+
   # Stage 4: On tag push, create a GitHub Release with all artifacts.
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [linux-deb, linux-appimage, linux-rpm, macos-app]
+    needs: [linux-deb, linux-appimage, linux-rpm, macos-app, windows-zip]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -204,6 +249,11 @@ jobs:
           name: logic-wood-puzzle-linux-rpm
           path: artifacts/
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: logic-wood-puzzle-windows-zip
+          path: artifacts/
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -213,3 +263,4 @@ jobs:
             artifacts/logic-wood-puzzle.AppImage
             artifacts/logic-wood-puzzle-*.x86_64.rpm
             artifacts/Logic Wood Puzzle.app.zip
+            artifacts/logic-wood-puzzle-windows-x86_64.zip
