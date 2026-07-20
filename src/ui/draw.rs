@@ -612,7 +612,9 @@ pub fn draw_win_feedback(frame: &mut canvas::Frame, tiling: &TilingState) {
 
 /// Creature eye alpha derived from win animation state (spec §13.3).
 /// Returns 0.0 (dormant — no eyes) when no animation is active or during
-/// Breathe/Particles phases. Returns fade-in alpha with blink during Awaken.
+/// Breathe/Particles phases. During Awaken the curve has three beats:
+/// fade-in (t∈[0,0.4]) → blink dip (gaussian at t=0.5) → fade-out (t∈[0.6,1]),
+/// so eyes dissipate before `win_anim` clears instead of snapping off.
 fn creature_eye_alpha(win_anim: Option<&WinAnimation>) -> f32 {
     let Some(anim) = win_anim else {
         return 0.0;
@@ -621,10 +623,11 @@ fn creature_eye_alpha(win_anim: Option<&WinAnimation>) -> f32 {
         return 0.0;
     }
     let t = (anim.frame - PARTICLE_END) as f32 / (WIN_TOTAL_FRAMES - PARTICLE_END) as f32;
-    let fade = t.clamp(0.0, 1.0);
-    // Gaussian dip around t≈0.5 models a quick blink (close then reopen).
+    let t = t.clamp(0.0, 1.0);
+    let fade_in = (t / 0.4).clamp(0.0, 1.0);
     let blink_dip = (-((t - 0.5).powi(2)) / 0.01).exp();
-    (fade * (1.0 - blink_dip)).clamp(0.0, 1.0)
+    let fade_out = if t > 0.6 { 1.0 - (t - 0.6) / 0.4 } else { 1.0 };
+    (fade_in * (1.0 - blink_dip) * fade_out).clamp(0.0, 1.0)
 }
 
 /// Draw the four corner creature silhouettes (spec §13.3). The dark body is
@@ -633,12 +636,16 @@ fn creature_eye_alpha(win_anim: Option<&WinAnimation>) -> f32 {
 fn draw_corner_creatures(frame: &mut canvas::Frame, ox: f32, oy: f32, w: f32, h: f32, eye_alpha: f32) {
     let size = 26.0;
     let s = size / 48.0;
-    let half = size / 2.0;
+    // Body path centroid: x=24/48 (symmetric), y=30/48 (path spans y=[16,44]).
+    // Offset by centroid so the silhouette center sits on the board corner,
+    // making all four corners symmetric (spec §13.3 acceptance criterion).
+    let half_x = 24.0 / 48.0 * size;
+    let half_y = 30.0 / 48.0 * size;
     let corners = [
-        (ox - half, oy - half),
-        (ox + w - half, oy - half),
-        (ox - half, oy + h - half),
-        (ox + w - half, oy + h - half),
+        (ox - half_x, oy - half_y),
+        (ox + w - half_x, oy - half_y),
+        (ox - half_x, oy + h - half_y),
+        (ox + w - half_x, oy + h - half_y),
     ];
     for &(cx, cy) in &corners {
         // Creature body: closed cubic-bezier silhouette (spec §13 SVG path).
@@ -918,5 +925,48 @@ mod tests {
         assert_eq!(anim.phase(), WinPhase::Awaken);
         let alpha = creature_eye_alpha(Some(&anim));
         assert!(alpha > 0.0, "eyes should be fading in during Awaken, got {}", alpha);
+    }
+
+    #[test]
+    fn creature_eye_alpha_blink_dip_near_zero_at_midpoint() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: PARTICLE_END + 3,
+        };
+        let alpha = creature_eye_alpha(Some(&anim));
+        assert!(
+            alpha < 0.05,
+            "eyes should be near-closed during blink at t=0.5, got {}",
+            alpha
+        );
+    }
+
+    #[test]
+    fn creature_eye_alpha_fades_out_before_completion() {
+        let peak = {
+            let anim = WinAnimation {
+                particles: Vec::new(),
+                frame: PARTICLE_END + 4,
+            };
+            creature_eye_alpha(Some(&anim))
+        };
+        let last = {
+            let anim = WinAnimation {
+                particles: Vec::new(),
+                frame: WIN_TOTAL_FRAMES - 1,
+            };
+            creature_eye_alpha(Some(&anim))
+        };
+        assert!(
+            last < peak,
+            "alpha should be fading out toward end (last={}, peak={})",
+            last,
+            peak
+        );
+        assert!(
+            last < 0.5,
+            "alpha should be well into fade-out at last frame, got {}",
+            last
+        );
     }
 }
