@@ -7,7 +7,9 @@
 use iced::widget::canvas;
 use iced::{Color, Point, Size};
 
-use crate::games::tiling::animation::{ParticleKind, WinPhase, BREATHE_END, PARTICLE_END, WIN_TOTAL_FRAMES};
+use crate::games::tiling::animation::{
+    ParticleKind, WinAnimation, WinPhase, BREATHE_END, PARTICLE_END, WIN_TOTAL_FRAMES,
+};
 use crate::games::tiling::compute_tray_layout;
 use crate::games::tiling::{
     Block, Board, GrainDirection, HintHighlight, I18n, I18nKey, NotchPos, TextureSig, TilingCanvasState, TilingState,
@@ -534,89 +536,116 @@ pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
 /// Draw the three-phase win feedback (spec §13): warm breathing overlay →
 /// wood-shaving/sparkle particles → corner creature awaken. Replaces the old
 /// `draw_win_particles` square-particle renderer.
+///
+/// Corner creature silhouettes are **always** rendered (spec §13.3 "default
+/// dormant"): dark bodies sit at the four board corners during normal play,
+/// and gold eyes fade in only during the Awaken phase. Win-specific overlays
+/// (breathe / particles) are drawn on top of the persistent silhouettes.
 pub fn draw_win_feedback(frame: &mut canvas::Frame, tiling: &TilingState) {
-    let Some(ref anim) = tiling.win_anim else {
-        return;
-    };
     let board_w = tiling.board.active_cols as f32 * CELL_SIZE;
     let board_h = tiling.board.rows as f32 * CELL_SIZE;
 
-    match anim.phase() {
-        WinPhase::Breathe => {
-            // 0–200ms: warm overlay fades in then out (a single breathe).
-            let t = anim.frame as f32 / BREATHE_END as f32;
-            let alpha = 0.25 * (std::f32::consts::PI * t).sin();
-            let overlay = Color::from_rgba(WIN_BREATHE_RGB.0, WIN_BREATHE_RGB.1, WIN_BREATHE_RGB.2, alpha);
-            frame.fill_rectangle(
-                Point::new(BOARD_OFFSET_X, BOARD_OFFSET_Y),
-                Size::new(board_w, board_h),
-                overlay,
-            );
-        }
-        WinPhase::Particles => {
-            for p in &anim.particles {
-                let alpha = p.life.clamp(0.0, 1.0);
-                if alpha <= 0.0 {
-                    continue;
-                }
-                let color = Color::from_rgba(p.color.r, p.color.g, p.color.b, alpha);
-                match p.kind {
-                    ParticleKind::WoodShaving => {
-                        // 4×2 rotating rectangle built as a 4-point path.
-                        let (hw, hh) = (2.0_f32, 1.0_f32);
-                        let cos = p.rotation.cos();
-                        let sin = p.rotation.sin();
-                        let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)];
-                        let path = canvas::Path::new(|b| {
-                            for (k, &(dx, dy)) in corners.iter().enumerate() {
-                                let rx = p.x + dx * cos - dy * sin;
-                                let ry = p.y + dx * sin + dy * cos;
-                                if k == 0 {
-                                    b.move_to(Point::new(rx, ry));
-                                } else {
-                                    b.line_to(Point::new(rx, ry));
-                                }
-                            }
-                            b.close();
-                        });
-                        frame.fill(&path, color);
+    // Always render corner creature silhouettes (spec §13.3 "default dormant").
+    let eye_alpha = creature_eye_alpha(tiling.win_anim.as_ref());
+    draw_corner_creatures(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, eye_alpha);
+
+    if let Some(ref anim) = tiling.win_anim {
+        match anim.phase() {
+            WinPhase::Breathe => {
+                // 0–200ms: warm overlay fades in then out (a single breathe).
+                let t = anim.frame as f32 / BREATHE_END as f32;
+                let alpha = 0.25 * (std::f32::consts::PI * t).sin();
+                let overlay = Color::from_rgba(WIN_BREATHE_RGB.0, WIN_BREATHE_RGB.1, WIN_BREATHE_RGB.2, alpha);
+                frame.fill_rectangle(
+                    Point::new(BOARD_OFFSET_X, BOARD_OFFSET_Y),
+                    Size::new(board_w, board_h),
+                    overlay,
+                );
+            }
+            WinPhase::Particles => {
+                for p in &anim.particles {
+                    let alpha = p.life.clamp(0.0, 1.0);
+                    if alpha <= 0.0 {
+                        continue;
                     }
-                    ParticleKind::Sparkle => {
-                        // 3px gold dot — small filled circle with twinkle.
-                        let twinkle = 0.6 + 0.4 * (anim.frame as f32 * 0.8).sin();
-                        let sparkle_color =
-                            Color::from_rgba(p.color.r, p.color.g, p.color.b, (alpha * twinkle).clamp(0.0, 1.0));
-                        let path = canvas::Path::new(|b| {
-                            b.circle(Point::new(p.x, p.y), 1.5);
-                        });
-                        frame.fill(&path, sparkle_color);
+                    let color = Color::from_rgba(p.color.r, p.color.g, p.color.b, alpha);
+                    match p.kind {
+                        ParticleKind::WoodShaving => {
+                            // 4×2 rotating rectangle built as a 4-point path.
+                            let (hw, hh) = (2.0_f32, 1.0_f32);
+                            let cos = p.rotation.cos();
+                            let sin = p.rotation.sin();
+                            let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)];
+                            let path = canvas::Path::new(|b| {
+                                for (k, &(dx, dy)) in corners.iter().enumerate() {
+                                    let rx = p.x + dx * cos - dy * sin;
+                                    let ry = p.y + dx * sin + dy * cos;
+                                    if k == 0 {
+                                        b.move_to(Point::new(rx, ry));
+                                    } else {
+                                        b.line_to(Point::new(rx, ry));
+                                    }
+                                }
+                                b.close();
+                            });
+                            frame.fill(&path, color);
+                        }
+                        ParticleKind::Sparkle => {
+                            // 3px gold dot — small filled circle with twinkle.
+                            let twinkle = 0.6 + 0.4 * (anim.frame as f32 * 0.8).sin();
+                            let sparkle_color =
+                                Color::from_rgba(p.color.r, p.color.g, p.color.b, (alpha * twinkle).clamp(0.0, 1.0));
+                            let path = canvas::Path::new(|b| {
+                                b.circle(Point::new(p.x, p.y), 1.5);
+                            });
+                            frame.fill(&path, sparkle_color);
+                        }
                     }
                 }
             }
-        }
-        WinPhase::Awaken => {
-            // 500–600ms: corner creatures awaken — eyes fade in with one blink.
-            let t = (anim.frame - PARTICLE_END) as f32 / (WIN_TOTAL_FRAMES - PARTICLE_END) as f32;
-            let fade = t.clamp(0.0, 1.0);
-            // Gaussian dip around t≈0.5 models a quick blink (close then reopen).
-            let blink_dip = (-((t - 0.5).powi(2)) / 0.01).exp();
-            let eye_alpha = (fade * (1.0 - blink_dip)).clamp(0.0, 1.0);
-            draw_corner_creatures(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, eye_alpha);
+            WinPhase::Awaken => {
+                // Eyes already drawn above via draw_corner_creatures.
+            }
         }
     }
 }
 
+/// Creature eye alpha derived from win animation state (spec §13.3).
+/// Returns 0.0 (dormant — no eyes) when no animation is active or during
+/// Breathe/Particles phases. During Awaken the curve has three beats:
+/// fade-in (t∈[0,0.4]) → blink dip (gaussian at t=0.5) → fade-out (t∈[0.6,1]),
+/// so eyes dissipate before `win_anim` clears instead of snapping off.
+fn creature_eye_alpha(win_anim: Option<&WinAnimation>) -> f32 {
+    let Some(anim) = win_anim else {
+        return 0.0;
+    };
+    if anim.phase() != WinPhase::Awaken {
+        return 0.0;
+    }
+    let t = (anim.frame - PARTICLE_END) as f32 / (WIN_TOTAL_FRAMES - PARTICLE_END) as f32;
+    let t = t.clamp(0.0, 1.0);
+    let fade_in = (t / 0.4).clamp(0.0, 1.0);
+    let blink_dip = (-((t - 0.5).powi(2)) / 0.01).exp();
+    let fade_out = if t > 0.6 { 1.0 - (t - 0.6) / 0.4 } else { 1.0 };
+    (fade_in * (1.0 - blink_dip) * fade_out).clamp(0.0, 1.0)
+}
+
 /// Draw the four corner creature silhouettes (spec §13.3). The dark body is
-/// always rendered during the Awaken phase; the gold eyes fade in + blink.
+/// always rendered (dormant baseline); gold eyes fade in + blink only when
+/// `eye_alpha > 0` (during the Awaken phase).
 fn draw_corner_creatures(frame: &mut canvas::Frame, ox: f32, oy: f32, w: f32, h: f32, eye_alpha: f32) {
     let size = 26.0;
     let s = size / 48.0;
-    let half = size / 2.0;
+    // Body path centroid: x=24/48 (symmetric), y=30/48 (path spans y=[16,44]).
+    // Offset by centroid so the silhouette center sits on the board corner,
+    // making all four corners symmetric (spec §13.3 acceptance criterion).
+    let half_x = 24.0 / 48.0 * size;
+    let half_y = 30.0 / 48.0 * size;
     let corners = [
-        (ox - half, oy - half),
-        (ox + w - half, oy - half),
-        (ox - half, oy + h - half),
-        (ox + w - half, oy + h - half),
+        (ox - half_x, oy - half_y),
+        (ox + w - half_x, oy - half_y),
+        (ox - half_x, oy + h - half_y),
+        (ox + w - half_x, oy + h - half_y),
     ];
     for &(cx, cy) in &corners {
         // Creature body: closed cubic-bezier silhouette (spec §13 SVG path).
@@ -845,4 +874,99 @@ pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
     let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
     let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
     draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR, TextureSig::plain());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::games::tiling::animation::WinAnimation;
+
+    #[test]
+    fn creature_eye_alpha_dormant_without_win_anim() {
+        assert_eq!(creature_eye_alpha(None), 0.0);
+    }
+
+    #[test]
+    fn creature_eye_alpha_dormant_during_breathe_phase() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: 0,
+        };
+        assert_eq!(anim.phase(), WinPhase::Breathe);
+        assert_eq!(creature_eye_alpha(Some(&anim)), 0.0);
+    }
+
+    #[test]
+    fn creature_eye_alpha_dormant_during_particles_phase() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: BREATHE_END,
+        };
+        assert_eq!(anim.phase(), WinPhase::Particles);
+        assert_eq!(creature_eye_alpha(Some(&anim)), 0.0);
+    }
+
+    #[test]
+    fn creature_eye_alpha_zero_at_awaken_start() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: PARTICLE_END,
+        };
+        assert_eq!(anim.phase(), WinPhase::Awaken);
+        assert_eq!(creature_eye_alpha(Some(&anim)), 0.0);
+    }
+
+    #[test]
+    fn creature_eye_alpha_positive_mid_awaken() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: PARTICLE_END + 1,
+        };
+        assert_eq!(anim.phase(), WinPhase::Awaken);
+        let alpha = creature_eye_alpha(Some(&anim));
+        assert!(alpha > 0.0, "eyes should be fading in during Awaken, got {}", alpha);
+    }
+
+    #[test]
+    fn creature_eye_alpha_blink_dip_near_zero_at_midpoint() {
+        let anim = WinAnimation {
+            particles: Vec::new(),
+            frame: PARTICLE_END + 3,
+        };
+        let alpha = creature_eye_alpha(Some(&anim));
+        assert!(
+            alpha < 0.05,
+            "eyes should be near-closed during blink at t=0.5, got {}",
+            alpha
+        );
+    }
+
+    #[test]
+    fn creature_eye_alpha_fades_out_before_completion() {
+        let peak = {
+            let anim = WinAnimation {
+                particles: Vec::new(),
+                frame: PARTICLE_END + 4,
+            };
+            creature_eye_alpha(Some(&anim))
+        };
+        let last = {
+            let anim = WinAnimation {
+                particles: Vec::new(),
+                frame: WIN_TOTAL_FRAMES - 1,
+            };
+            creature_eye_alpha(Some(&anim))
+        };
+        assert!(
+            last < peak,
+            "alpha should be fading out toward end (last={}, peak={})",
+            last,
+            peak
+        );
+        assert!(
+            last < 0.5,
+            "alpha should be well into fade-out at last frame, got {}",
+            last
+        );
+    }
 }
