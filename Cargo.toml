@@ -2,7 +2,7 @@
 name = "logic-wood-puzzle"
 version = "0.2.0"
 edition = "2021"
-description = "益智木质拼图 - A tiling puzzle game built with Rust and iced"
+description = "益智木质拼图合集 - A wooden puzzle game collection (tiling + memory + sokoban) built with Rust and iced"
 license = "MIT"
 repository = "https://github.com/pengxianghao21/logic-wood-puzzle"
 keywords = ["puzzle", "game", "tiling", "iced"]
