@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 Rust + [iced](https://github.com/iced-rs/iced) 0.13 构建的桌面拼图游戏**合集**。三款游戏 —— 铺块拼图、记忆翻牌、推箱子 —— 共享同一套 meta 进度层、同一套手绘木质视觉系统、同一套四级提示系统。在主菜单 game-picker 中切换游戏。
+基于 Rust + [iced](https://github.com/iced-rs/iced) 0.13 构建的桌面拼图游戏**合集**。三款游戏 —— 铺块拼图、记忆翻牌、推箱子 —— 共享同一套手绘木质视觉系统、同一套四级提示系统。在主菜单 game-picker 中切换游戏。
 
 ## 截图
 
@@ -30,13 +30,8 @@
 ### 数独（Sudoku，规划中）
 已在 `GameKind` 枚举（`src/core/kinds.rs`）中声明，但**尚未实现**，预留给未来版本。
 
-## Meta 层
-跨游戏的进度层（spec：`docs/meta-layer-spec.md`，LOG-9），所有游戏共享：
-- **经济系统**：金币、星星、经验、玩家等级
-- **每日签到**奖励
-- **区域渐进解锁**：世界地图随档案成长解锁新关卡/区域
-- **成就**
-- **难度档位**：Sprout（萌新）/ Artisan（匠人）/ Master（大师）—— 驱动收益倍率与提示可用性（Master 禁用 L3/L4）
+## Meta 层（Phase B 开发中）
+跨游戏 meta 进度层（金币 / 星星 / 档位）正在 Phase B 开发中；逻辑已实现并测试，但尚未接入 UI。详见 `docs/meta-layer-spec.md`。
 
 ## 提示系统（四级，LOG-8）
 统一的四级提示契约（`HintProvider` trait，`src/core/hint.rs`），每款游戏各自实现：
@@ -129,7 +124,7 @@ cargo build --release
 cargo test
 ```
 
-**253 个测试**全过 —— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨平台矩阵、meta 层经济回归套件、跨游戏胜利条件集成测试。
+**260 个测试**全过 —— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨平台矩阵、meta 层经济回归套件、跨游戏胜利条件集成测试。
 
 ## 项目结构
 

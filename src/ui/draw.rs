@@ -924,7 +924,7 @@ mod tests {
         };
         assert_eq!(anim.phase(), WinPhase::Awaken);
         let alpha = creature_eye_alpha(Some(&anim));
-        assert!(alpha > 0.0, "eyes should be fading in during Awaken, got {}", alpha);
+        assert!(alpha > 0.0, "eyes should be fading in during Awaken, got {alpha}");
     }
 
     #[test]
@@ -936,8 +936,7 @@ mod tests {
         let alpha = creature_eye_alpha(Some(&anim));
         assert!(
             alpha < 0.05,
-            "eyes should be near-closed during blink at t=0.5, got {}",
-            alpha
+            "eyes should be near-closed during blink at t=0.5, got {alpha}"
         );
     }
 
@@ -959,14 +958,11 @@ mod tests {
         };
         assert!(
             last < peak,
-            "alpha should be fading out toward end (last={}, peak={})",
-            last,
-            peak
+            "alpha should be fading out toward end (last={last}, peak={peak})"
         );
         assert!(
             last < 0.5,
-            "alpha should be well into fade-out at last frame, got {}",
-            last
+            "alpha should be well into fade-out at last frame, got {last}"
         );
     }
 }
