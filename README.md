@@ -31,7 +31,7 @@ Sequential push puzzle — the collection's third game.
 Declared in the `GameKind` enum (`src/core/kinds.rs`) but **not yet implemented**. Reserved for a future release.
 
 ## Meta Layer (Phase B, in development)
-A cross-game meta-progression layer (coins / stars / tiers) is under development for a Phase B release; the logic exists and is tested but is not yet wired into the UI. See `docs/meta-layer-spec.md`.
+A cross-game meta-progression layer (coins / stars / tiers) is under development for a Phase B release; the economy (coins / tiers / region-unlock) is implemented and tested but not yet exposed in the UI. See `docs/meta-layer-spec.md`.
 
 ## Hint System (4-level, LOG-8)
 A unified four-level contract (`HintProvider` trait, `src/core/hint.rs`), implemented per game:

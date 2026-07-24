@@ -31,7 +31,7 @@
 已在 `GameKind` 枚举（`src/core/kinds.rs`）中声明，但**尚未实现**，预留给未来版本。
 
 ## Meta 层（Phase B 开发中）
-跨游戏 meta 进度层（金币 / 星星 / 档位）正在 Phase B 开发中；逻辑已实现并测试，但尚未接入 UI。详见 `docs/meta-layer-spec.md`。
+跨游戏 meta 进度层（金币 / 星星 / 档位）正在 Phase B 开发中；经济系统（金币 / 档位 / 区域解锁）已实现并测试，但尚未接入 UI。详见 `docs/meta-layer-spec.md`。
 
 ## 提示系统（四级，LOG-8）
 统一的四级提示契约（`HintProvider` trait，`src/core/hint.rs`），每款游戏各自实现：
