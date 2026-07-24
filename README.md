@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A desktop puzzle game **collection** built with Rust + [iced](https://github.com/iced-rs/iced) 0.13. Three games — a tiling block puzzle, a memory match, and a sokoban — share one meta-progression layer, one hand-drawn wood visual system, and a unified four-level hint system. Switch games from the main-menu game-picker.
+A desktop puzzle game **collection** built with Rust + [iced](https://github.com/iced-rs/iced) 0.13. Three games — a tiling block puzzle, a memory match, and a sokoban — share one hand-drawn wood visual system and a unified four-level hint system. Switch games from the main-menu game-picker.
 
 ## Screenshots
 
@@ -30,13 +30,8 @@ Sequential push puzzle — the collection's third game.
 ### Sudoku (Planned)
 Declared in the `GameKind` enum (`src/core/kinds.rs`) but **not yet implemented**. Reserved for a future release.
 
-## Meta Layer
-A cross-game progression layer (spec: `docs/meta-layer-spec.md`, LOG-9) shared by every game:
-- **Economy**: coins, stars, experience, and player level
-- **Daily check-in** reward
-- **Region-progressive unlock**: a world map gates new levels/regions as the profile grows
-- **Achievements**
-- **Difficulty tiers**: Sprout (萌新) / Artisan (匠人) / Master (大师) — drive the earn multiplier and hint availability (Master disables L3/L4)
+## Meta Layer (Phase B, in development)
+A cross-game meta-progression layer (coins / stars / tiers) is under development for a Phase B release; the logic exists and is tested but is not yet wired into the UI. See `docs/meta-layer-spec.md`.
 
 ## Hint System (4-level, LOG-8)
 A unified four-level contract (`HintProvider` trait, `src/core/hint.rs`), implemented per game:
@@ -129,7 +124,7 @@ cargo build --release
 cargo test
 ```
 
-**253 tests** pass — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), a cross-platform matrix, a meta-layer economic regression suite, and cross-game victory-condition integration tests.
+**260 tests** pass — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), a cross-platform matrix, a meta-layer economic regression suite, and cross-game victory-condition integration tests.
 
 ## Project Structure
 
