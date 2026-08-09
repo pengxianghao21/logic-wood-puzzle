@@ -1,3 +1,5 @@
+> **文档定位：物理玩具参考，非数字游戏 PRD。** 本文只用于 6×11 木质拼图玩具的打样、生产与包装参考；数字桌面游戏需求见 `docs/requirements.md`、`docs/requirements-collection.md` 及各 `docs/prd-*.md`。
+
 这是一份为您整理的、可直接用于设计或生产参考的\*\*《6x11 益智木质拼图·产品说明书》 (Product Design Document)\*\*。
 
 这份文档涵盖了产品规格、积木数学模型、玩法设计以及包装标准。

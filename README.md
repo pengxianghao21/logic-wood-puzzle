@@ -157,7 +157,8 @@ src/
     ├── mod.rs           # iced app framework, view layout, toolbar, game-picker
     └── draw.rs          # Canvas rendering (wood visual system, layered hints)
 docs/
-├── product-spec.md          # Product specification
+├── physical-product-spec.md # Physical toy reference, not the digital-game PRD
+├── prd-onboarding.md        # Five-step no-reading onboarding PRD
 ├── requirements.md          # Requirements document
 ├── design.md                # Design document
 ├── meta-layer-spec.md       # Meta progression layer spec (LOG-9)
