@@ -9,6 +9,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+TMP_DIR=""
+cleanup() {
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+    fi
+}
+trap cleanup EXIT
+
+VERSION="$(awk -F '"' '/^\[package\]/{p=1; next} /^\[/{p=0} p && /^version *=/{print $2; exit}' Cargo.toml)"
+if [ -z "$VERSION" ]; then
+    echo "Error: failed to read package version from Cargo.toml" >&2
+    exit 1
+fi
+
 echo "==> Building release binary..."
 cargo build --release
 
@@ -29,7 +43,8 @@ if [ ! -f assets/logo.icns ] || [ assets/logo.svg -nt assets/logo.icns ]; then
         echo "Error: rsvg-convert not found. Install with: brew install librsvg" >&2
         exit 1
     fi
-    TMP_ICONSET=$(mktemp -d)/logo.iconset
+    TMP_DIR=$(mktemp -d)
+    TMP_ICONSET="$TMP_DIR/logo.iconset"
     mkdir -p "$TMP_ICONSET"
     for size in 16 32 64 128 256 512 1024; do
         rsvg-convert -w "$size" -h "$size" assets/logo.svg -o "$TMP_ICONSET/icon_${size}x${size}.png"
@@ -40,12 +55,17 @@ if [ ! -f assets/logo.icns ] || [ assets/logo.svg -nt assets/logo.icns ]; then
     cp "$TMP_ICONSET/icon_512x512.png" "$TMP_ICONSET/icon_256x256@2x.png"
     cp "$TMP_ICONSET/icon_1024x1024.png" "$TMP_ICONSET/icon_512x512@2x.png"
     iconutil -c icns "$TMP_ICONSET" -o assets/logo.icns
-    rm -rf "$(dirname "$TMP_ICONSET")"
+    rm -rf "$TMP_DIR"
+    TMP_DIR=""
 fi
 cp assets/logo.icns "$APP_DIR/Contents/Resources/logo.icns"
 
-echo "==> Writing Info.plist..."
-cp scripts/Info.plist.template "$APP_DIR/Contents/Info.plist"
+echo "==> Writing Info.plist (version $VERSION)..."
+awk -v ver="$VERSION" '
+    /<key>CFBundleShortVersionString<\/key>/ { print; next_ver = 1; next }
+    next_ver { sub(/<string>[^<]*<\/string>/, "<string>" ver "</string>"); next_ver = 0 }
+    { print }
+' scripts/Info.plist.template > "$APP_DIR/Contents/Info.plist"
 
 echo "==> Done."
 echo "    $APP_DIR"

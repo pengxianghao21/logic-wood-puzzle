@@ -2,6 +2,7 @@
 name = "logic-wood-puzzle"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.87"
 description = "益智木质拼图合集 - A wooden puzzle game collection (tiling + memory + sokoban) built with Rust and iced"
 license = "MIT"
 repository = "https://github.com/pengxianghao21/logic-wood-puzzle"
@@ -25,9 +26,9 @@ proptest = "1.5"
 # Build with: cargo deb --output target/debian/logic-wood-puzzle_0.2.0_amd64.deb
 [package.metadata.deb]
 maintainer = "pengxianghao21 <pengxiang.hao21@gmail.com>"
-copyright = "2025, pengxianghao21 <pengxiang.hao21@gmail.com>"
+copyright = "2026, pengxianghao21 <pengxiang.hao21@gmail.com>"
 license-file = ["LICENSE", "0"]
-depends = "libasound2, libc6, libgcc-s1, libstdc++6, libvulkan1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0"
+depends = "$auto, libvulkan1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0"
 section = "games"
 priority = "optional"
 assets = [

@@ -20,6 +20,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: Verify tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CARGO_VERSION="$(awk -F '"' '/^\[package\]/{p=1; next} /^\[/{p=0} p && /^version *=/{print $2; exit}' Cargo.toml)"
+          echo "Tag version:   $TAG_VERSION"
+          echo "Cargo version: $CARGO_VERSION"
+          if [ "$TAG_VERSION" != "$CARGO_VERSION" ]; then
+            echo "Error: git tag v$TAG_VERSION does not match Cargo.toml version $CARGO_VERSION" >&2
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -60,8 +73,10 @@ jobs:
       - name: Build .deb package
         run: cargo deb --output target/debian/logic-wood-puzzle.deb
 
-      - name: Verify .deb contents
-        run: dpkg-deb -c target/debian/logic-wood-puzzle.deb
+      - name: Verify .deb contents and dependencies
+        run: |
+          dpkg-deb -c target/debian/logic-wood-puzzle.deb
+          dpkg-deb --field target/debian/logic-wood-puzzle.deb Depends
 
       - uses: actions/upload-artifact@v7
         with:
@@ -81,12 +96,14 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev libfuse2
+          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
 
       - name: Build release binary
         run: cargo build --release
 
       - name: Build AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           # Pinned linuxdeploy release (continuous tag is not reproducible).
           LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage"
@@ -98,11 +115,17 @@ jobs:
           mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/scalable/apps
           cp target/release/logic-wood-puzzle AppDir/usr/bin/
           cp assets/logo.svg AppDir/usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg
-          cp assets/logic-wood-puzzle.desktop AppDir/logic-wood-puzzle.desktop
 
-          ./linuxdeploy --appdir AppDir --desktop-file AppDir/logic-wood-puzzle.desktop --output appimage
+          ./linuxdeploy --appdir AppDir --desktop-file assets/logic-wood-puzzle.desktop --output appimage
 
-          mv Logic_Wood_Puzzle-*.AppImage logic-wood-puzzle.AppImage || true
+          shopt -s nullglob
+          appimages=(Logic_Wood_Puzzle-*.AppImage)
+          if [ "${#appimages[@]}" -ne 1 ]; then
+            echo "Error: expected exactly 1 AppImage, found ${#appimages[@]}: ${appimages[*]}" >&2
+            ls -la >&2
+            exit 1
+          fi
+          mv "${appimages[0]}" logic-wood-puzzle.AppImage
 
       - uses: actions/upload-artifact@v7
         with:
@@ -110,8 +133,8 @@ jobs:
           path: logic-wood-puzzle.AppImage
 
   # Stage 3: Build Linux .rpm from the .deb via fpm.
-  # fpm reuses the .deb's file list; RPM depends are hand-mapped to Fedora
-  # package names (fpm --depends overrides the .deb depends, not reuses them).
+  # fpm reuses the .deb's file list; --no-auto-depends drops Debian package
+  # names so explicit Fedora/RPM -d flags define the RPM Requires cleanly.
   linux-rpm:
     name: Linux .rpm package
     runs-on: ubuntu-latest
@@ -138,11 +161,21 @@ jobs:
         run: |
           fpm -s deb -t rpm \
             -n logic-wood-puzzle \
-            --depends "alsa-lib, mesa-vulkan-drivers, vulkan-loader, libwayland-client, libxkbcommon, xkbcommon-x11, libstdc++, libgcc" \
+            --no-auto-depends \
+            -d alsa-lib \
+            -d mesa-vulkan-drivers \
+            -d vulkan-loader \
+            -d libwayland-client \
+            -d libxkbcommon \
+            -d libxkbcommon-x11 \
+            -d libstdc++ \
+            -d libgcc \
             target/debian/logic-wood-puzzle.deb
 
-      - name: Verify .rpm contents
-        run: rpm -qlp logic-wood-puzzle-*.x86_64.rpm
+      - name: Verify .rpm contents and dependencies
+        run: |
+          rpm -qlp logic-wood-puzzle-*.x86_64.rpm
+          rpm -qpR logic-wood-puzzle-*.x86_64.rpm
 
       - uses: actions/upload-artifact@v7
         with:
@@ -164,6 +197,10 @@ jobs:
 
       - name: Build .app bundle
         run: ./scripts/build-macos-app.sh
+
+      - name: Smoke test (--smoke)
+        run: |
+          "./target/release/bundle/osx/Logic Wood Puzzle.app/Contents/MacOS/logic-wood-puzzle" --smoke
 
       - name: Create ZIP for artifact
         run: |
@@ -196,12 +233,17 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: cargo build --release
 
+      - name: Smoke test (--smoke)
+        shell: pwsh
+        run: ./target/release/logic-wood-puzzle.exe --smoke
+
       - name: Create .zip package
         shell: pwsh
         run: |
           $stage = "stage"
           New-Item -ItemType Directory -Path $stage | Out-Null
           Copy-Item target/release/logic-wood-puzzle.exe $stage/
+          Copy-Item LICENSE $stage/
           Copy-Item README.md $stage/
 
           # Short runtime note for end users (generated inline — no extra repo file).
@@ -224,7 +266,7 @@ jobs:
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [linux-deb, linux-appimage, linux-rpm, macos-app, windows-zip]
+    needs: [linux-smoke, linux-deb, linux-appimage, linux-rpm, macos-app, windows-zip]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
