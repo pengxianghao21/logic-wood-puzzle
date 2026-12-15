@@ -192,12 +192,65 @@ impl CreativePattern {
                         cells.push((r, c));
                     }
                 }
-                // 地基 (row 5, cols 1-9)
+                // Foundation (row 5, cols 1-9)
                 for c in 1..=9 {
                     cells.push((5, c));
                 }
                 cells
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn all_patterns_have_non_empty_in_bounds_distinct_targets() {
+        let patterns = CreativePattern::all();
+        assert_eq!(patterns.len(), 5);
+
+        for pattern in &patterns {
+            let cells = pattern.target_cells();
+            assert!(!cells.is_empty(), "{pattern:?} must have target cells");
+            assert!(
+                cells.len() <= 6 * 11,
+                "{pattern:?} target count {} must fit within 6x11 board",
+                cells.len()
+            );
+
+            let mut seen = HashSet::with_capacity(cells.len());
+            for &(r, c) in &cells {
+                assert!(r < 6 && c < 11, "{pattern:?} cell ({r}, {c}) out of 6x11 bounds");
+                assert!(seen.insert((r, c)), "{pattern:?} contains duplicate cell ({r}, {c})");
+            }
+        }
+    }
+
+    #[test]
+    fn all_patterns_have_distinct_bilingual_names() {
+        let patterns = CreativePattern::all();
+        for lang in [Language::Chinese, Language::English] {
+            let mut names = HashSet::new();
+            for pattern in &patterns {
+                let name = pattern.name(&lang);
+                assert!(!name.is_empty(), "{pattern:?} name must not be empty for {lang:?}");
+                assert!(
+                    names.insert(name),
+                    "duplicate creative pattern name '{name}' for {lang:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn creative_patterns_round_trip_through_serde() {
+        for pattern in CreativePattern::all() {
+            let json = serde_json::to_string(&pattern).expect("serialize creative pattern");
+            let parsed: CreativePattern = serde_json::from_str(&json).expect("deserialize creative pattern");
+            assert_eq!(parsed, pattern);
         }
     }
 }

@@ -161,9 +161,9 @@ impl Lcg {
         self.0
     }
 
-    /// Uniform index in 0..n.
-    fn gen_range(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
+    /// Uniform index in `0..bound`, using the upper 32 bits to avoid LCG low-bit periodicity.
+    fn gen_range(&mut self, bound: usize) -> usize {
+        ((self.next_u64() >> 32) as usize) % bound
     }
 }
 
@@ -307,6 +307,9 @@ impl MemoryState {
     /// `tick` auto-resolves (flips both back) after `mismatch_show_secs`. The
     /// UI never has to arm the timer itself — `tick` is self-sufficient.
     pub fn flip_card(&mut self, index: usize) -> bool {
+        if self.phase != MemoryPhase::Playing {
+            return false;
+        }
         if self.input_locked {
             return false;
         }
@@ -525,6 +528,22 @@ impl MemoryState {
 
     pub fn is_won(&self) -> bool {
         self.phase == MemoryPhase::Won
+    }
+
+    /// Highest hint level used in the current game, mapped to `crate::core::HintLevel`.
+    /// Returns `Some(L4)` if `auto_solve()` was used; otherwise maps `hint_tier`
+    /// (`0 => None`, `1 => L1`, `2 => L2`, `>= 3 => L3`) for unified star scoring.
+    pub fn max_hint_used(&self) -> Option<crate::core::HintLevel> {
+        if self.auto_solved {
+            Some(crate::core::HintLevel::L4)
+        } else {
+            match self.hint_tier {
+                0 => None,
+                1 => Some(crate::core::HintLevel::L1),
+                2 => Some(crate::core::HintLevel::L2),
+                _ => Some(crate::core::HintLevel::L3),
+            }
+        }
     }
 
     /// Star rating (PRD §5.2/§5.3):
@@ -1196,5 +1215,55 @@ mod tests {
         a.start_game_seeded(MemoryDifficulty::Hard, 1);
         b.start_game_seeded(MemoryDifficulty::Hard, 2);
         assert_ne!(a.cards, b.cards, "different seeds should (very likely) differ");
+    }
+
+    #[test]
+    fn flip_card_rejected_outside_playing_phase() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 42);
+        // Even if a card is forced FaceDown while not in Playing, flip_card must reject it.
+        assert_eq!(s.phase, MemoryPhase::Preview);
+        s.cards[0].state = CardState::FaceDown;
+        assert!(!s.flip_card(0), "flip_card must reject during Preview");
+
+        s.phase = MemoryPhase::Won;
+        assert!(!s.flip_card(0), "flip_card must reject during Won");
+
+        s.phase = MemoryPhase::DifficultySelection;
+        assert!(!s.flip_card(0), "flip_card must reject during DifficultySelection");
+    }
+
+    #[test]
+    fn lcg_gen_range_uses_high_bits_without_strict_parity_alternation() {
+        let mut rng = Lcg::from_seed(42);
+        let bits: Vec<usize> = (0..16).map(|_| rng.gen_range(2)).collect();
+        let strictly_alternating = bits.windows(2).all(|w| w[0] != w[1]);
+        assert!(
+            !strictly_alternating,
+            "gen_range(2) must not strictly alternate due to LCG low-bit periodicity: {bits:?}"
+        );
+    }
+
+    #[test]
+    fn max_hint_used_maps_tiers_and_auto_solve() {
+        use crate::core::HintLevel as CoreHint;
+
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Easy, 10);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert_eq!(s.max_hint_used(), None);
+
+        s.hint_l1();
+        assert_eq!(s.max_hint_used(), Some(CoreHint::L1));
+
+        let peek = s.cards.iter().position(|c| c.state == CardState::FaceDown).unwrap();
+        s.hint_l2(peek);
+        assert_eq!(s.max_hint_used(), Some(CoreHint::L2));
+
+        s.hint_l3();
+        assert_eq!(s.max_hint_used(), Some(CoreHint::L3));
+
+        s.auto_solve();
+        assert_eq!(s.max_hint_used(), Some(CoreHint::L4));
     }
 }

@@ -35,7 +35,13 @@ impl I18n {
             (English, SelectLevel) => "Select Level",
             (Chinese, Reset) => "重置 (R)",
             (English, Reset) => "Reset (R)",
+            #[cfg(target_os = "macos")]
+            (Chinese, Undo) => "撤销 (Cmd+Z)",
+            #[cfg(not(target_os = "macos"))]
             (Chinese, Undo) => "撤销 (Ctrl+Z)",
+            #[cfg(target_os = "macos")]
+            (English, Undo) => "Undo (Cmd+Z)",
+            #[cfg(not(target_os = "macos"))]
             (English, Undo) => "Undo (Ctrl+Z)",
             #[cfg(target_os = "macos")]
             (Chinese, Redo) => "重做 (Cmd+Shift+Z)",
@@ -102,5 +108,16 @@ mod tests {
             assert!(!I18n::t(&Language::Chinese, k).is_empty());
             assert!(!I18n::t(&Language::English, k).is_empty());
         }
+    }
+
+    #[test]
+    fn undo_label_matches_platform_command_modifier() {
+        #[cfg(target_os = "macos")]
+        let expected = "Cmd+Z";
+        #[cfg(not(target_os = "macos"))]
+        let expected = "Ctrl+Z";
+
+        assert!(I18n::t(&Language::Chinese, I18nKey::Undo).contains(expected));
+        assert!(I18n::t(&Language::English, I18nKey::Undo).contains(expected));
     }
 }

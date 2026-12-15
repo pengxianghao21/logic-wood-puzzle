@@ -89,6 +89,25 @@ struct SolverBlock {
 }
 
 impl Solver {
+    /// Map each `BlockType` variant to a distinct bit for O(1) per-node
+    /// identical-block symmetry pruning in `backtrack_fast`.
+    #[inline]
+    fn block_type_bit(block_type: BlockType) -> u32 {
+        match block_type {
+            BlockType::A => 1 << 0,
+            BlockType::B => 1 << 1,
+            BlockType::C => 1 << 2,
+            BlockType::D => 1 << 3,
+            BlockType::E => 1 << 4,
+            BlockType::F => 1 << 5,
+            BlockType::G => 1 << 6,
+            BlockType::H => 1 << 7,
+            BlockType::I => 1 << 8,
+            BlockType::J => 1 << 9,
+            BlockType::Filler => 1 << 10,
+        }
+    }
+
     /// 生成一个积木的所有唯一变换（最多 8 种：4 旋转 × 2 翻转，去重）
     fn unique_variants(block: &Block) -> Vec<UniqueVariant> {
         let mut variants: Vec<UniqueVariant> = Vec::new();
@@ -234,12 +253,23 @@ impl Solver {
             None => return SearchResult::Found,
         };
 
+        let mut seen_types: u32 = 0;
         for block_idx in 0..blocks.len() {
             if used[block_idx] {
                 continue;
             }
 
             let sb = &blocks[block_idx];
+            // Identical-block symmetry pruning: all unused blocks of the same
+            // `BlockType` share identical orientations and placements, so
+            // branching on a second copy at the same decision node only
+            // explores isomorphic permutations.
+            let type_bit = Self::block_type_bit(sb.block_type);
+            if seen_types & type_bit != 0 {
+                continue;
+            }
+            seen_types |= type_bit;
+
             for &placement_idx in &sb.placements_for_cell[target_cell] {
                 let placement = &sb.all_placements[placement_idx];
 
@@ -383,6 +413,9 @@ impl Solver {
     /// `cancel` 翻转为 true 后，DFS 会尽快返回 [`SolveOutcome::Cancelled`]。
     /// 跨线程共享时把 [`CancelFlag`] (`Arc<AtomicBool>`) 解引用为 `&AtomicBool` 传入。
     pub fn solve_cancellable(board: &Board, remaining_blocks: &[(usize, Block)], cancel: &AtomicBool) -> SolveOutcome {
+        if cancel.load(Ordering::Relaxed) {
+            return SolveOutcome::Cancelled;
+        }
         let rows = board.rows;
         let active_cols = board.active_cols;
 
@@ -832,5 +865,59 @@ mod tests {
         let (_, viable) = report.block_viability[0];
         assert_eq!(viable, 0, "no placement fits on a full board");
         assert!(!report.has_dead_cell, "full board has no empty cell to flag");
+    }
+
+    #[test]
+    fn test_symmetry_pruning_rejects_unsolvable_identical_blocks_quickly() {
+        // 6x3 board (18 cells) with 7 identical 3-cell D blocks (21 cells total)
+        // and an isolated dead cell at (0,2): unsolvable, and without symmetry
+        // pruning DFS explores 7! redundant permutations of identical D pieces.
+        let mut board = Board::new(3);
+        let h = Block::new(BlockType::I);
+        assert!(board.try_place(100, &h, BoardPos { row: 0, col: 0 }));
+        let mut v = Block::new(BlockType::I);
+        v.rotate_cw();
+        assert!(board.try_place(101, &v, BoardPos { row: 1, col: 2 }));
+
+        let blocks: Vec<(usize, Block)> = (0..7).map(|id| (id, Block::new(BlockType::D))).collect();
+        let cancel = AtomicBool::new(false);
+        let outcome = Solver::solve_cancellable(&board, &blocks, &cancel);
+        assert!(
+            matches!(outcome, SolveOutcome::NoSolution),
+            "expected NoSolution with isolated dead cell, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn test_symmetry_pruning_preserves_distinct_ids_on_solvable_identical_blocks() {
+        // 6x4 board with repeated C (x2) and D (x4) pieces plus one B piece.
+        let board = Board::new(4);
+        let blocks: Vec<(usize, Block)> = vec![
+            Block::new(BlockType::C),
+            Block::new(BlockType::C),
+            Block::new(BlockType::D),
+            Block::new(BlockType::D),
+            Block::new(BlockType::D),
+            Block::new(BlockType::D),
+            Block::new(BlockType::B),
+        ]
+        .into_iter()
+        .enumerate()
+        .collect();
+
+        let solution = solve_sync(&board, &blocks).expect("6x4 ladder level 1 must be solvable");
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut test_board = board.clone();
+        for (block_id, origin, block) in &solution {
+            assert!(
+                seen_ids.insert(*block_id),
+                "duplicate block_id {block_id} in solver solution"
+            );
+            assert!(
+                test_board.try_place(*block_id, block, *origin),
+                "invalid placement for block {block_id} at {origin:?}"
+            );
+        }
+        assert!(test_board.is_full(), "solution must fill the board");
     }
 }

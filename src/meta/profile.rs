@@ -7,11 +7,42 @@
 // them with best_times + map unlock to implement `ProgressionSink`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{apply_tier_mult, star_from_hint_max, CompletionReport, HintLevel, MetaDelta};
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically write `contents` to `dir/filename` via a sibling temp file and rename.
+/// Prevents truncated/corrupt JSON files on crash or power loss.
+pub(crate) fn write_atomic(dir: &Path, filename: &str, contents: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = dir.join(format!(".{filename}.{}.{seq}.tmp", std::process::id()));
+    let target_path = dir.join(filename);
+    if let Err(e) = std::fs::write(&tmp_path, contents) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &target_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Quarantine a corrupt or unsupported-version profile file so the next save
+/// does not silently overwrite the user's damaged data.
+fn quarantine_profile(path: &Path) {
+    let backup = path.with_extension("json.corrupt");
+    if let Err(e) = std::fs::rename(path, &backup) {
+        eprintln!("profile quarantine failed for {}: {e}", path.display());
+    }
+}
 
 /// Initial wood-coin balance (LOG-9 §2.1): lets the player try a few L2/L3 hints.
 pub const INITIAL_COINS: u32 = 10;
@@ -66,21 +97,56 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// Load from `profile.json` under `dir`. A missing or unparseable file
-    /// yields a fresh `Profile::default()` (coins = 10). The file is NOT deleted
-    /// after load (unlike `SaveData`).
-    pub fn load(dir: Option<&std::path::Path>) -> Self {
-        dir.and_then(|d| std::fs::read_to_string(d.join("profile.json")).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+    /// Load from `profile.json` under `dir`. Missing files return a fresh
+    /// `Profile::default()` (coins = 10). Unparseable JSON or future schema
+    /// versions (`version > PROFILE_VERSION`) are quarantined to
+    /// `profile.json.corrupt` instead of being silently overwritten on the next
+    /// save. The file is NOT deleted after a valid load (unlike `SaveData`).
+    pub fn load(dir: Option<&Path>) -> Self {
+        let Some(dir) = dir else {
+            return Self::default();
+        };
+        let path = dir.join("profile.json");
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(_) => return Self::default(),
+        };
+
+        let value: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("profile.json corrupted ({e}); quarantining to profile.json.corrupt");
+                quarantine_profile(&path);
+                return Self::default();
+            }
+        };
+
+        // Guard against future schema versions before deserializing fields.
+        if let Some(version) = value.get("version").and_then(|v| v.as_u64()) {
+            if version > u64::from(PROFILE_VERSION) {
+                eprintln!(
+                    "profile.json schema version {version} > supported {PROFILE_VERSION}; quarantining to profile.json.corrupt"
+                );
+                quarantine_profile(&path);
+                return Self::default();
+            }
+        }
+
+        match serde_json::from_value::<Self>(value) {
+            Ok(profile) => profile,
+            Err(e) => {
+                eprintln!("profile.json schema error ({e}); quarantining to profile.json.corrupt");
+                quarantine_profile(&path);
+                Self::default()
+            }
+        }
     }
 
-    /// Persist to `profile.json`. No-op when `dir` is `None` (in-memory/tests).
-    pub fn save(&self, dir: Option<&std::path::Path>) {
+    /// Persist atomically to `profile.json`. No-op when `dir` is `None` (in-memory/tests).
+    pub fn save(&self, dir: Option<&Path>) {
         if let Some(dir) = dir {
-            let _ = std::fs::create_dir_all(dir);
             if let Ok(json) = serde_json::to_string_pretty(self) {
-                let _ = std::fs::write(dir.join("profile.json"), json);
+                let _ = write_atomic(dir, "profile.json", &json);
             }
         }
     }
@@ -131,13 +197,13 @@ impl Profile {
         }
     }
 
-    /// Daily check-in (LOG-9 §7). Returns coins awarded (0 = same-day restart).
-    /// Cross-day detection uses the supplied local date; the caller passes
-    /// `Local::now().date_naive()`.
+    /// Daily check-in (LOG-9 §7). Returns coins awarded (0 = same-day or
+    /// backwards-clock date). Cross-day detection uses the supplied local date;
+    /// the caller passes `Local::now().date_naive()`.
     pub fn checkin(&mut self, today: NaiveDate) -> u32 {
         let (award, new_streak) = match self.last_checkin {
             None => (CHECKIN_COINS, 1),
-            Some(d) if d == today => (0, self.checkin_streak),
+            Some(d) if today <= d => (0, self.checkin_streak),
             Some(d) if today == d + Duration::days(1) => {
                 let streak = self.checkin_streak + 1;
                 let bonus = if streak.is_multiple_of(7) {
@@ -352,5 +418,108 @@ mod tests {
         assert_eq!(q.first_clear, p.first_clear);
         assert_eq!(q.checkin_streak, p.checkin_streak);
         assert_eq!(q.last_checkin, p.last_checkin);
+    }
+
+    #[test]
+    fn checkin_backwards_clock_returns_zero_and_preserves_streak() {
+        let mut p = Profile::default();
+        let d1 = NaiveDate::from_ymd_opt(2026, 7, 4).unwrap();
+        let d2 = d1 + Duration::days(1);
+        let d3 = d2 + Duration::days(1);
+
+        assert_eq!(p.checkin(d1), 5);
+        assert_eq!(p.checkin(d2), 5);
+        assert_eq!(p.checkin_streak, 2);
+        let coins_after_d2 = p.coins;
+
+        // Clock moved backwards to d1 or earlier: no reward, streak & last_checkin intact.
+        assert_eq!(p.checkin(d1), 0);
+        assert_eq!(p.checkin(d1 - Duration::days(10)), 0);
+        assert_eq!(p.coins, coins_after_d2);
+        assert_eq!(p.checkin_streak, 2);
+        assert_eq!(p.last_checkin, Some(d2));
+
+        // Next genuine day still continues the streak normally.
+        assert_eq!(p.checkin(d3), 5);
+        assert_eq!(p.checkin_streak, 3);
+    }
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("lwp-profile-{label}-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn save_atomic_writes_cleanly_without_leftover_tmp_files() {
+        let dir = TempDir::new("atomic");
+        let p = Profile {
+            coins: 77,
+            ..Profile::default()
+        };
+        p.save(Some(&dir.0));
+
+        let loaded = Profile::load(Some(&dir.0));
+        assert_eq!(loaded.coins, 77);
+        let entries: Vec<String> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["profile.json"]);
+    }
+
+    #[test]
+    fn load_quarantines_corrupt_profile_instead_of_overwriting() {
+        let dir = TempDir::new("corrupt");
+        let raw = "{ this is not valid json";
+        std::fs::write(dir.0.join("profile.json"), raw).unwrap();
+
+        let loaded = Profile::load(Some(&dir.0));
+        assert_eq!(loaded.version, PROFILE_VERSION);
+        assert_eq!(loaded.coins, INITIAL_COINS);
+        assert!(!dir.0.join("profile.json").exists(), "corrupt file must be moved");
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("profile.json.corrupt")).unwrap(),
+            raw,
+            "corrupt contents must be preserved in .corrupt backup"
+        );
+
+        // Subsequent save creates a fresh profile.json without wiping the backup.
+        loaded.save(Some(&dir.0));
+        assert!(dir.0.join("profile.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("profile.json.corrupt")).unwrap(),
+            raw
+        );
+    }
+
+    #[test]
+    fn load_rejects_future_schema_version_and_quarantines() {
+        let dir = TempDir::new("future-ver");
+        let raw = r#"{"version": 99, "coins": 999}"#;
+        std::fs::write(dir.0.join("profile.json"), raw).unwrap();
+
+        let loaded = Profile::load(Some(&dir.0));
+        assert_eq!(loaded.version, PROFILE_VERSION);
+        assert_eq!(loaded.coins, INITIAL_COINS);
+        assert!(!dir.0.join("profile.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("profile.json.corrupt")).unwrap(),
+            raw
+        );
     }
 }

@@ -27,14 +27,21 @@ pub struct Board {
     pub placed_blocks: Vec<PlacedBlock>,
 }
 
+/// Backing grid row count.
+const BOARD_ROWS: usize = 6;
+/// Backing grid maximum column count.
+const BOARD_MAX_COLS: usize = 12;
+
 impl Board {
-    /// 创建空底盘
+    /// Creates an empty board with `active_cols` clamped to `1..=12` so grid
+    /// indexing and coordinate snapping can never go out of bounds.
     pub fn new(active_cols: usize) -> Self {
+        let active_cols = active_cols.clamp(1, BOARD_MAX_COLS);
         Board {
-            rows: 6,
-            cols: 12,
+            rows: BOARD_ROWS,
+            cols: BOARD_MAX_COLS,
             active_cols,
-            grid: [[None; 12]; 6],
+            grid: [[None; BOARD_MAX_COLS]; BOARD_ROWS],
             placed_blocks: Vec::new(),
         }
     }
@@ -287,5 +294,22 @@ mod tests {
             prop_assert_eq!(board.is_full(), all_filled,
                 "is_full should match whether all active cells are occupied");
         }
+    }
+
+    #[test]
+    fn board_new_clamps_active_cols_to_backing_bounds() {
+        let low = Board::new(0);
+        assert_eq!(low.active_cols, 1);
+        assert_eq!(low.empty_cells().len(), low.rows);
+        assert!(!low.is_full());
+
+        let high = Board::new(99);
+        assert_eq!(high.active_cols, 12);
+        assert_eq!(high.empty_cells().len(), high.rows * 12);
+        assert!(!high.is_full());
+
+        let normal = Board::new(11);
+        assert_eq!(normal.active_cols, 11);
+        assert_eq!(normal.empty_cells().len(), normal.rows * 11);
     }
 }

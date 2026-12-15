@@ -212,7 +212,8 @@ impl SokobanState {
         self.deadlocked_boxes().iter().any(|&(r, c)| !self.level.is_goal(r, c))
     }
 
-    /// Positions of boxes currently frozen in a wall corner (regardless of goal).
+    /// Positions of non-goal boxes currently frozen in a wall corner.
+    /// Out-of-bounds edges (row 0 / col 0) are treated as walls.
     pub fn deadlocked_boxes(&self) -> Vec<(usize, usize)> {
         self.boxes
             .iter()
@@ -221,9 +222,9 @@ impl SokobanState {
                 if self.level.is_goal(r, c) {
                     return false;
                 }
-                let wall_up = self.level.is_wall(r.saturating_sub(1), c);
+                let wall_up = r.checked_sub(1).is_none_or(|nr| self.level.is_wall(nr, c));
                 let wall_down = self.level.cell(r + 1, c) == Cell::Wall;
-                let wall_left = self.level.is_wall(r, c.saturating_sub(1));
+                let wall_left = c.checked_sub(1).is_none_or(|nc| self.level.is_wall(r, nc));
                 let wall_right = self.level.cell(r, c + 1) == Cell::Wall;
                 (wall_up || wall_down) && (wall_left || wall_right)
             })
@@ -320,7 +321,7 @@ mod tests {
     #[test]
     fn push_blocked_when_box_has_no_room() {
         // Box against a wall: player can't push it further into the wall.
-        let xsb = "#####\n#@$ #\n#####";
+        let xsb = "#####\n#@$ #\n#.  #\n#####";
         let lvl = parse_xsb("t", "T", Difficulty::Intro, xsb).expect("parses");
         let mut s = SokobanState::new(lvl);
         // Player (1,1), box (1,2). Push right: box (1,2)->(1,3) (floor), player->(1,2).
@@ -333,7 +334,7 @@ mod tests {
     #[test]
     fn push_blocked_by_another_box() {
         // Two boxes in a row: can't push both.
-        let xsb = "######\n#$$@ #\n######";
+        let xsb = "######\n#$$@ #\n#..  #\n######";
         let lvl = parse_xsb("t", "T", Difficulty::Intro, xsb).expect("parses");
         let mut s = SokobanState::new(lvl);
         // Player (1,3), boxes (1,1),(1,2). Push Left: target (1,2) has box, beyond (1,1) has box -> Blocked.
@@ -479,6 +480,31 @@ mod tests {
         s.undo_stack.clear();
         assert!(!s.undo());
         assert_eq!(s.phase, SokobanPhase::Won, "no-op undo must not flip phase");
+    }
+
+    #[test]
+    fn corner_deadlock_detected_at_zero_boundaries() {
+        // Box at (0, 0) on a borderless map: out-of-bounds top and left edges
+        // act as walls, so (0, 0) must be detected as a corner deadlock.
+        let xsb = "$  \n @.\n   ";
+        let lvl = parse_xsb("edge0", "Edge0", Difficulty::Intro, xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        assert!(s.is_deadlocked());
+        assert_eq!(s.deadlocked_boxes(), vec![(0, 0)]);
+
+        // Box at row 0 against a right wall (0, 2): top edge + right wall -> deadlock.
+        let xsb_top = " $#\n@.#\n###";
+        let lvl_top = parse_xsb("edge_r0", "EdgeR0", Difficulty::Intro, xsb_top).expect("parses");
+        let s_top = SokobanState::new(lvl_top);
+        assert!(s_top.is_deadlocked());
+        assert_eq!(s_top.deadlocked_boxes(), vec![(0, 1)]);
+
+        // Box at col 0 against a bottom wall (2, 0): left edge + bottom wall -> deadlock.
+        let xsb_left = " @.\n$  \n###";
+        let lvl_left = parse_xsb("edge_c0", "EdgeC0", Difficulty::Intro, xsb_left).expect("parses");
+        let s_left = SokobanState::new(lvl_left);
+        assert!(s_left.is_deadlocked());
+        assert_eq!(s_left.deadlocked_boxes(), vec![(1, 0)]);
     }
 
     #[test]

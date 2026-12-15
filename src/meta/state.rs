@@ -19,7 +19,7 @@ use chrono::{Local, NaiveDate};
 use crate::core::{hint_cost, resolve_hint, CompletionReport, HintLevel, Language, MetaDelta, ProgressionSink, Tier};
 
 use super::map::WorldMap;
-use super::profile::Profile;
+use super::profile::{write_atomic, Profile};
 use super::registry::Registry;
 
 /// Game-agnostic state shared across all games.
@@ -114,20 +114,16 @@ impl MetaState {
 
     fn save_best_times(&self, times: &HashMap<String, f64>) {
         if let Some(dir) = &self.data_dir {
-            let _ = std::fs::create_dir_all(dir);
-            let path = dir.join("best_times.json");
             if let Ok(json) = serde_json::to_string_pretty(times) {
-                let _ = std::fs::write(path, json);
+                let _ = write_atomic(dir, "best_times.json", &json);
             }
         }
     }
 
     fn save_best_steps(&self, steps: &HashMap<String, u32>) {
         if let Some(dir) = &self.data_dir {
-            let _ = std::fs::create_dir_all(dir);
-            let path = dir.join("best_steps.json");
             if let Ok(json) = serde_json::to_string_pretty(steps) {
-                let _ = std::fs::write(path, json);
+                let _ = write_atomic(dir, "best_steps.json", &json);
             }
         }
     }
@@ -208,14 +204,17 @@ impl ProgressionSink for MetaState {
     /// profile (coins/stars/exp/cleared/first_clear), and region unlocks; returns
     /// a `MetaDelta` for UI feedback.
     fn complete_level(&mut self, report: CompletionReport) -> MetaDelta {
-        // best_times (min) — preserved from the old record_completion behavior.
-        let is_best = match self.best_times.get(&report.level_key) {
-            Some(&prev) => report.elapsed_secs < prev,
-            None => true,
-        };
-        if is_best {
-            self.best_times.insert(report.level_key.clone(), report.elapsed_secs);
-            self.save_best_times(&self.best_times);
+        // best_times (min) — only record genuine clears (L4 auto-solve must not
+        // overwrite human speed records).
+        if report.hint_max != Some(HintLevel::L4) && report.elapsed_secs.is_finite() && report.elapsed_secs >= 0.0 {
+            let is_best = match self.best_times.get(&report.level_key) {
+                Some(&prev) => report.elapsed_secs < prev,
+                None => true,
+            };
+            if is_best {
+                self.best_times.insert(report.level_key.clone(), report.elapsed_secs);
+                self.save_best_times(&self.best_times);
+            }
         }
 
         // profile core: stars / coins / exp / cleared / first_clear.
@@ -442,5 +441,65 @@ mod tests {
                 meta.profile.coins
             );
         }
+    }
+
+    #[test]
+    fn complete_level_l4_does_not_record_or_overwrite_best_time() {
+        let mut meta = MetaState::with_data_dir(None);
+        // L4 clear on an unplayed level must not create a best_time entry.
+        meta.complete_level(CompletionReport {
+            level_key: "lvl_l4".to_string(),
+            elapsed_secs: 2.0,
+            hint_count: 0,
+            hint_max: Some(HintLevel::L4),
+            tier: Tier::Sprout,
+        });
+        assert_eq!(meta.best_time("lvl_l4"), None, "L4 auto-solve must not set best_time");
+
+        // Genuine clear sets best_time = 60.0; faster L4 clear must not overwrite it.
+        meta.complete_level(report("lvl_l4", None, Tier::Sprout));
+        assert_eq!(meta.best_time("lvl_l4"), Some(60.0));
+        meta.complete_level(CompletionReport {
+            level_key: "lvl_l4".to_string(),
+            elapsed_secs: 1.5,
+            hint_count: 0,
+            hint_max: Some(HintLevel::L4),
+            tier: Tier::Sprout,
+        });
+        assert_eq!(
+            meta.best_time("lvl_l4"),
+            Some(60.0),
+            "L4 auto-solve must not overwrite genuine best_time"
+        );
+    }
+
+    #[test]
+    fn best_times_and_steps_persist_atomically_without_tmp_files() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lwp-meta-atomic-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let mut meta = MetaState::with_data_dir(Some(dir.clone()));
+        meta.complete_level(report("ladder_Level1", None, Tier::Sprout));
+        meta.record_steps("sokoban_intro_1", 7);
+
+        let reloaded = MetaState::with_data_dir(Some(dir.clone()));
+        assert_eq!(reloaded.best_time("ladder_Level1"), Some(60.0));
+        assert_eq!(reloaded.best_steps("sokoban_intro_1"), Some(7));
+
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "atomic writes must not leave .tmp files");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

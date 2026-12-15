@@ -29,13 +29,14 @@ impl Game for SokobanState {
         if let canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
             if modifiers.command() {
                 if let keyboard::Key::Character(c) = key.as_ref() {
-                    if c.eq_ignore_ascii_case("z") {
+                    if c.to_lowercase() == "z" {
                         if modifiers.shift() {
                             return (canvas::event::Status::Captured, Some(SokobanMessage::Redo));
                         }
                         return (canvas::event::Status::Captured, Some(SokobanMessage::Undo));
                     }
                 }
+                return (canvas::event::Status::Ignored, None);
             }
             let dir = match key.as_ref() {
                 keyboard::Key::Named(k) => match k {
@@ -250,6 +251,76 @@ mod tests {
             text: None,
         });
         let (status, msg) = s.handle_event(&mut cs, redo_ev, bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Redo));
+    }
+
+    fn key_event(ch: &str, modifiers: keyboard::Modifiers) -> canvas::Event {
+        let key = keyboard::Key::Character(ch.into());
+        canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+        })
+    }
+
+    #[test]
+    fn command_modifier_does_not_intercept_wasd_or_reset() {
+        let s = state();
+        let mut cs = SokobanCanvasState::default();
+        for ch in ["w", "a", "s", "d", "r", "W", "R"] {
+            let ev = key_event(ch, keyboard::Modifiers::COMMAND);
+            let (status, msg) = s.handle_event(&mut cs, ev, bounds(), mouse::Cursor::Unavailable);
+            assert_eq!(
+                status,
+                canvas::event::Status::Ignored,
+                "Command+{ch} must not be captured by Sokoban"
+            );
+            assert_eq!(msg, None, "Command+{ch} must not emit a game message");
+        }
+    }
+
+    #[test]
+    fn uppercase_keys_match_case_insensitively() {
+        let s = state();
+        let mut cs = SokobanCanvasState::default();
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("R", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Reset));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("W", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Move(Direction::Up)));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("Z", keyboard::Modifiers::COMMAND),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Undo));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("Z", keyboard::Modifiers::COMMAND.union(keyboard::Modifiers::SHIFT)),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
         assert_eq!(status, canvas::event::Status::Captured);
         assert_eq!(msg, Some(SokobanMessage::Redo));
     }

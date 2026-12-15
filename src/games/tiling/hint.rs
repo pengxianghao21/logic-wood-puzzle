@@ -74,31 +74,29 @@ impl TilingHintProvider {
             .min_by_key(|(_, cnt)| *cnt);
         match target {
             None => HintResult::DeadEnd,
-            Some((block_id, _)) => {
-                let block_type = remaining
-                    .iter()
-                    .find(|(id, _)| *id == block_id)
-                    .map(|(_, b)| b.block_type)
-                    .expect("viability report references a remaining block");
-                HintResult::Ok((block_id, block_type))
-            }
+            Some((block_id, _)) => match remaining.iter().find(|(id, _)| *id == block_id) {
+                Some((_, b)) => HintResult::Ok((block_id, b.block_type)),
+                None => HintResult::DeadEnd,
+            },
         }
     }
 
     /// L3 exact: re-solve from the current state and return the first step.
     /// Synchronous (no cancel) — the live UI uses `Solver::hint_cancellable`
     /// via the background task for cancellation; this is the testable contract.
+    /// Returns `HintResult::DeadEnd` when unsolvable or when the board is
+    /// already full (zero steps required).
     pub fn l3_exact(board: &Board, remaining: &[(usize, Block)]) -> HintResult<ExactMove> {
         let cancel = AtomicBool::new(false);
         match Solver::solve_cancellable(board, remaining, &cancel) {
-            SolveOutcome::Found(steps) => {
-                let (block_id, origin, block) = steps.into_iter().next().expect("Found solution has at least one step");
-                HintResult::Ok(ExactMove {
+            SolveOutcome::Found(steps) => match steps.into_iter().next() {
+                Some((block_id, origin, block)) => HintResult::Ok(ExactMove {
                     block_id,
                     origin,
                     block,
-                })
-            }
+                }),
+                None => HintResult::DeadEnd,
+            },
             SolveOutcome::NoSolution | SolveOutcome::Cancelled => HintResult::DeadEnd,
         }
     }
@@ -304,5 +302,20 @@ mod tests {
         let a = TilingHintProvider::l1_nudge(&board, &blocks);
         let b = TilingHintProvider::l1_nudge(&board, &blocks);
         assert_eq!(a, b, "same state → same L1 hint (PM determinism requirement)");
+    }
+
+    #[test]
+    fn l3_exact_returns_dead_end_when_board_is_already_full() {
+        let mut board = Board::new(2);
+        let h = Block::new(BlockType::I);
+        for row in 0..6 {
+            assert!(board.try_place(row, &h, BoardPos { row, col: 0 }));
+        }
+        assert!(board.is_full());
+        assert_eq!(TilingHintProvider::l3_exact(&board, &[]), HintResult::DeadEnd);
+        assert_eq!(
+            TilingHintProvider::l3_exact(&board, &[(6, Block::new(BlockType::Filler))]),
+            HintResult::DeadEnd
+        );
     }
 }

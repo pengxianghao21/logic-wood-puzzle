@@ -85,7 +85,8 @@ impl Level {
 }
 
 /// Parse an XSB level string. Lines may be ragged; missing cells become Wall.
-/// Returns None if the level has no player or no boxes.
+/// Returns `None` if the level is empty, has no player, has no boxes, or has a
+/// mismatched number of boxes and goals.
 pub fn parse_xsb(key: &str, name: &str, difficulty: Difficulty, xsb: &str) -> Option<Level> {
     let lines: Vec<&str> = xsb.lines().collect();
     let height = lines.len();
@@ -96,6 +97,7 @@ pub fn parse_xsb(key: &str, name: &str, difficulty: Difficulty, xsb: &str) -> Op
 
     let mut grid = vec![vec![Cell::Wall; width]; height];
     let mut boxes = Vec::new();
+    let mut goal_count = 0usize;
     let mut player: Option<(usize, usize)> = None;
 
     for (r, line) in lines.iter().enumerate() {
@@ -103,13 +105,17 @@ pub fn parse_xsb(key: &str, name: &str, difficulty: Difficulty, xsb: &str) -> Op
             let cell = match ch {
                 '#' => Cell::Wall,
                 ' ' | '-' => Cell::Floor,
-                '.' | '_' => Cell::Goal,
+                '.' | '_' => {
+                    goal_count += 1;
+                    Cell::Goal
+                }
                 '$' => {
                     boxes.push((r, c));
                     Cell::Floor
                 }
                 '*' => {
                     boxes.push((r, c));
+                    goal_count += 1;
                     Cell::Goal
                 }
                 '@' => {
@@ -118,6 +124,7 @@ pub fn parse_xsb(key: &str, name: &str, difficulty: Difficulty, xsb: &str) -> Op
                 }
                 '+' => {
                     player = Some((r, c));
+                    goal_count += 1;
                     Cell::Goal
                 }
                 _ => Cell::Wall,
@@ -127,7 +134,7 @@ pub fn parse_xsb(key: &str, name: &str, difficulty: Difficulty, xsb: &str) -> Op
     }
 
     let player = player?;
-    if boxes.is_empty() {
+    if boxes.is_empty() || boxes.len() != goal_count {
         return None;
     }
 
@@ -363,7 +370,7 @@ const BEGINNER_XSB: &[(&str, &str, Difficulty, &str)] = &[
         "sokoban_beginner_6",
         "Beginner 6",
         Difficulty::Beginner,
-        "########\n#  .   #\n#  $   #\n# .$@. #\n#   $  #\n#   .  #\n########",
+        "########\n#  .   #\n#  $   #\n#  $@. #\n#   $  #\n#   .  #\n########",
     ),
 ];
 
@@ -386,9 +393,9 @@ mod tests {
 
     #[test]
     fn parse_box_on_goal_and_player_on_goal() {
-        let xsb = "###\n#*#\n#+#\n###";
+        let xsb = "###\n#*#\n#+#\n#$#\n###";
         let lvl = parse_xsb("t", "T", Difficulty::Intro, xsb).expect("parses");
-        assert_eq!(lvl.boxes, vec![(1, 1)]);
+        assert_eq!(lvl.boxes, vec![(1, 1), (3, 1)]);
         assert_eq!(lvl.player, (2, 1));
         assert!(lvl.is_goal(1, 1));
         assert!(lvl.is_goal(2, 1));
@@ -398,6 +405,16 @@ mod tests {
     fn parse_rejects_level_without_player_or_boxes() {
         assert!(parse_xsb("t", "T", Difficulty::Intro, "###\n# #\n###").is_none());
         assert!(parse_xsb("t", "T", Difficulty::Intro, "###\n#$#\n###").is_none());
+    }
+
+    #[test]
+    fn parse_rejects_mismatched_box_and_goal_counts() {
+        // Box with zero goals.
+        assert!(parse_xsb("t", "T", Difficulty::Intro, "#####\n#@$ #\n#####").is_none());
+        // More goals than boxes (regression for former sokoban_beginner_6 bug).
+        assert!(parse_xsb("t", "T", Difficulty::Intro, "#####\n#.$ #\n#@ .#\n#####").is_none());
+        // More boxes than goals.
+        assert!(parse_xsb("t", "T", Difficulty::Intro, "#####\n#.$$#\n#@  #\n#####").is_none());
     }
 
     #[test]
@@ -415,6 +432,16 @@ mod tests {
         let mut keys = HashSet::new();
         for lvl in &lib {
             assert!(keys.insert(&lvl.key), "duplicate level key: {}", lvl.key);
+            let goals = goal_set(lvl);
+            assert!(!lvl.boxes.is_empty(), "level {} must have at least one box", lvl.key);
+            assert_eq!(
+                lvl.boxes.len(),
+                goals.len(),
+                "level {} must have matching box ({}) and goal ({}) counts",
+                lvl.key,
+                lvl.boxes.len(),
+                goals.len()
+            );
             let par = lvl.par();
             assert!(par.is_some(), "level {} must be solvable", lvl.key);
             assert!(par.unwrap() > 0, "level {} par must be positive", lvl.key);

@@ -14,6 +14,7 @@ use super::animation::{
 use super::block::{Block, BlockType};
 use super::board::Board;
 use super::creative::CreativePattern;
+use crate::core::HintLevel;
 use crate::meta::MetaState;
 
 /// Tiling game mode (internal to the tiling game, NOT the GameKind selection layer).
@@ -61,15 +62,27 @@ pub struct TilingState {
     pub board: Board,
     pub tray_blocks: Vec<(usize, Block)>,
     pub dragging: Option<DragState>,
-    pub selected_block: Option<usize>,
     pub hint_highlight: Option<HintHighlight>,
     pub hint_level: u8,
+    /// Monotonic highest hint tier actively used in the current game.
+    /// Unlike `hint_level` (which resets between moves), this persists across
+    /// placements so star/coin scoring reflects actual hint usage.
+    pub max_hint_used: Option<HintLevel>,
     pub solution_anim: Option<SolutionAnimation>,
     pub status_message: Option<String>,
     pub undo_stack: Vec<UndoAction>,
     pub redo_stack: Vec<UndoAction>,
     pub start_time: Option<Instant>,
     pub elapsed_secs: f64,
+    /// Additional elapsed seconds carried over when a loaded save's timestamp
+    /// exceeds OS monotonic uptime (`Instant::checked_sub` returned `None`).
+    pub(super) timer_offset_secs: f64,
+    /// Cumulative active play seconds from prior games in this session, used
+    /// to keep the 30-minute break reminder accurate across game restarts.
+    pub(super) session_play_secs: f64,
+    /// Elapsed-seconds baseline within the current game excluded from the
+    /// current session's break timer (set to loaded `elapsed_secs` on resume).
+    pub(super) break_baseline_secs: f64,
     pub hint_count: u32,
     pub attempt_count: u32,
     pub creative_pattern: Option<CreativePattern>,
@@ -93,15 +106,18 @@ impl TilingState {
             board: Board::new(12),
             tray_blocks: Vec::new(),
             dragging: None,
-            selected_block: None,
             hint_highlight: None,
             hint_level: 0,
+            max_hint_used: None,
             solution_anim: None,
             status_message: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             start_time: None,
             elapsed_secs: 0.0,
+            timer_offset_secs: 0.0,
+            session_play_secs: 0.0,
+            break_baseline_secs: 0.0,
             hint_count: 0,
             attempt_count: 0,
             creative_pattern: None,
@@ -118,19 +134,43 @@ impl TilingState {
         super::BOARD_OFFSET_X + self.board.active_cols as f32 * super::CELL_SIZE + super::TRAY_OFFSET_X
     }
 
+    /// Records that a hint of `level` was actively used in the current game,
+    /// keeping the monotonic maximum (`L1 < L2 < L3 < L4`).
+    pub fn record_hint_used(&mut self, level: HintLevel) {
+        let should_update = match self.max_hint_used {
+            None => true,
+            Some(prev) => hint_level_rank(level) > hint_level_rank(prev),
+        };
+        if should_update {
+            self.max_hint_used = Some(level);
+        }
+    }
+
+    /// Fold active play time from the outgoing game into `session_play_secs`
+    /// before resetting `elapsed_secs`.
+    pub(super) fn archive_session_play_time(&mut self) {
+        let active = (self.elapsed_secs - self.break_baseline_secs).max(0.0);
+        if active.is_finite() {
+            self.session_play_secs += active;
+        }
+        self.break_baseline_secs = 0.0;
+    }
+
     pub fn start_game(&mut self, mode: GameMode) {
+        self.archive_session_play_time();
         self.mode = mode;
         self.phase = GamePhase::Playing;
         self.dragging = None;
-        self.selected_block = None;
         self.hint_highlight = None;
         self.hint_level = 0;
+        self.max_hint_used = None;
         self.solution_anim = None;
         self.status_message = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.start_time = Some(Instant::now());
         self.elapsed_secs = 0.0;
+        self.timer_offset_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
         self.creative_pattern = None;
@@ -225,25 +265,33 @@ impl TilingState {
         }
     }
 
+    /// Resets the current puzzle to its initial empty board and full tray,
+    /// preserving the active creative pattern when in Creative Mode.
     pub fn reset(&mut self) {
-        let mode = self.mode;
-        self.start_game(mode);
+        if let Some(pattern) = self.creative_pattern.clone() {
+            self.start_creative(pattern);
+        } else {
+            let mode = self.mode;
+            self.start_game(mode);
+        }
     }
 
     pub fn new_game(&mut self) {
+        self.archive_session_play_time();
         self.phase = GamePhase::ModeSelection;
         self.board.clear();
         self.tray_blocks.clear();
         self.dragging = None;
-        self.selected_block = None;
         self.hint_highlight = None;
         self.hint_level = 0;
+        self.max_hint_used = None;
         self.solution_anim = None;
         self.status_message = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.start_time = None;
         self.elapsed_secs = 0.0;
+        self.timer_offset_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
         self.creative_pattern = None;
@@ -255,18 +303,20 @@ impl TilingState {
     }
 
     pub fn start_creative(&mut self, pattern: CreativePattern) {
+        self.archive_session_play_time();
         self.mode = GameMode::FreePlay;
         self.phase = GamePhase::Playing;
         self.dragging = None;
-        self.selected_block = None;
         self.hint_highlight = None;
         self.hint_level = 0;
+        self.max_hint_used = None;
         self.solution_anim = None;
         self.status_message = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.start_time = Some(Instant::now());
         self.elapsed_secs = 0.0;
+        self.timer_offset_secs = 0.0;
         self.hint_count = 0;
         self.attempt_count = 0;
         self.place_anim = None;
@@ -364,14 +414,27 @@ impl TilingState {
         self.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum()
     }
 
-    /// Update timer + break reminder (needs MetaState for reminder state).
+    /// Updates the puzzle timer and triggers the 30-minute break reminder
+    /// across continuous multi-game sessions.
     pub fn tick_timer(&mut self, meta: &mut MetaState) {
+        const BREAK_REMINDER_INTERVAL_SECS: f64 = 1800.0;
         if let Some(start) = self.start_time {
-            self.elapsed_secs = start.elapsed().as_secs_f64();
-            let last = meta.break_reminder_at.unwrap_or(0.0);
-            if self.elapsed_secs - last >= 1800.0 && !meta.show_break_reminder {
+            self.elapsed_secs = self.timer_offset_secs + start.elapsed().as_secs_f64();
+            let active_in_game = (self.elapsed_secs - self.break_baseline_secs).max(0.0);
+            let session_secs = self.session_play_secs + active_in_game;
+            // Rebase stale thresholds (e.g. from a replaced TilingState) so the
+            // next 30-minute interval never becomes unreachable.
+            let last = match meta.break_reminder_at {
+                Some(prev) if prev > session_secs => {
+                    meta.break_reminder_at = Some(0.0);
+                    0.0
+                }
+                Some(prev) => prev,
+                None => 0.0,
+            };
+            if session_secs - last >= BREAK_REMINDER_INTERVAL_SECS && !meta.show_break_reminder {
                 meta.show_break_reminder = true;
-                meta.break_reminder_at = Some(self.elapsed_secs);
+                meta.break_reminder_at = Some(session_secs);
             }
         }
     }
@@ -465,6 +528,15 @@ impl TilingState {
 impl Default for TilingState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn hint_level_rank(level: HintLevel) -> u8 {
+    match level {
+        HintLevel::L1 => 1,
+        HintLevel::L2 => 2,
+        HintLevel::L3 => 3,
+        HintLevel::L4 => 4,
     }
 }
 
@@ -640,5 +712,90 @@ mod tests {
             state.tick_win_anim();
         }
         assert!(state.win_anim.is_none(), "win animation cleared after completion");
+    }
+
+    #[test]
+    fn test_record_hint_used_is_monotonic_and_resets_on_new_game() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::FullBoard);
+        assert_eq!(state.max_hint_used, None);
+
+        state.record_hint_used(HintLevel::L2);
+        assert_eq!(state.max_hint_used, Some(HintLevel::L2));
+
+        // Lower hint tier must not downgrade the recorded maximum.
+        state.record_hint_used(HintLevel::L1);
+        assert_eq!(state.max_hint_used, Some(HintLevel::L2));
+
+        state.record_hint_used(HintLevel::L3);
+        assert_eq!(state.max_hint_used, Some(HintLevel::L3));
+
+        state.record_hint_used(HintLevel::L4);
+        assert_eq!(state.max_hint_used, Some(HintLevel::L4));
+
+        state.reset();
+        assert_eq!(state.max_hint_used, None);
+    }
+
+    #[test]
+    fn test_creative_reset_preserves_pattern() {
+        let mut state = TilingState::new();
+        state.start_creative(CreativePattern::Heart);
+        assert_eq!(state.creative_pattern, Some(CreativePattern::Heart));
+
+        let (id, block) = state.tray_blocks[0].clone();
+        assert!(state.board.try_place(id, &block, BoardPos { row: 0, col: 0 }));
+        state.tray_blocks.remove(0);
+        state.record_hint_used(HintLevel::L1);
+
+        state.reset();
+        assert_eq!(state.creative_pattern, Some(CreativePattern::Heart));
+        assert_eq!(state.mode, GameMode::FreePlay);
+        assert_eq!(state.phase, GamePhase::Playing);
+        assert!(state.board.placed_blocks.is_empty());
+        assert_eq!(state.tray_blocks.len(), 19);
+        assert_eq!(state.max_hint_used, None);
+    }
+
+    #[test]
+    fn test_break_reminder_fires_across_games_and_rebases_stale_threshold() {
+        let mut meta = MetaState::with_data_dir(None);
+        let mut state = TilingState::new();
+
+        // Game 1 plays for 31 minutes and triggers the first break reminder.
+        state.start_game(GameMode::FullBoard);
+        state.timer_offset_secs = 1860.0;
+        state.tick_timer(&mut meta);
+        assert!(meta.show_break_reminder, "first 30-min reminder should fire");
+        meta.show_break_reminder = false;
+
+        // Starting Game 2 archives Game 1's play time so the next 30-min
+        // reminder fires after 30 minutes of Game 2 (not 61 minutes).
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        state.timer_offset_secs = 60.0;
+        state.tick_timer(&mut meta);
+        assert!(!meta.show_break_reminder, "reminder must not fire early in Game 2");
+
+        state.timer_offset_secs = 1800.0;
+        state.tick_timer(&mut meta);
+        assert!(
+            meta.show_break_reminder,
+            "second reminder should fire after 30 minutes of Game 2"
+        );
+
+        // A freshly constructed TilingState paired with a stale high threshold
+        // rebases instead of making future reminders unreachable.
+        meta.show_break_reminder = false;
+        meta.break_reminder_at = Some(9999.0);
+        let mut fresh = TilingState::new();
+        fresh.start_game(GameMode::FullBoard);
+        fresh.timer_offset_secs = 10.0;
+        fresh.tick_timer(&mut meta);
+        assert!(!meta.show_break_reminder);
+        assert_eq!(meta.break_reminder_at, Some(0.0));
+
+        fresh.timer_offset_secs = 1800.0;
+        fresh.tick_timer(&mut meta);
+        assert!(meta.show_break_reminder, "rebased reminder should fire at 30 minutes");
     }
 }

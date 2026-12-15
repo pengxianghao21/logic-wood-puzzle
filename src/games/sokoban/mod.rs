@@ -1,14 +1,12 @@
-// Sokoban game (推箱子): sequential push puzzle on a grid.
+// Sokoban game: sequential wooden-box push puzzle on a grid.
 //
-// Mirrors the games/tiling/ layout: plugin descriptor, state, input parsing,
-// level data, i18n, persistence. The game logic (state machine, XSB parser,
-// BFS par solver, deadlock check) is fully headless-testable; the iced canvas
-// rendering + main-menu game-picker is the Phase B UI refactor the codebase
-// defers for Memory/Sudoku too (see ui/mod.rs game-picker TODO).
+// Mirrors the `games/tiling/` layout: plugin descriptor, state, input parsing,
+// level data, i18n, and persistence. Wired into the collection game-picker and
+// iced canvas renderer in `src/ui/`; game logic (state machine, XSB parser,
+// BFS par solver, corner-deadlock check) remains fully headless-testable.
 //
-// `dead_code`: the logic is complete and unit-tested, but the bin only
-// registers SokobanPlugin — it does not call the game logic until the Phase B
-// game-picker wires the iced canvas. Mirrors `#[allow(dead_code)]` on GameKind.
+// `dead_code`: some forward-declared difficulty tiers and persistence helpers
+// are exercised by unit tests ahead of future level packs.
 
 #![allow(dead_code)]
 
@@ -23,7 +21,7 @@ pub use state::SokobanState;
 use crate::core::{GameKind, GamePlugin};
 use level::{library, Direction};
 
-// --- Layout constants (shared with the future Phase B canvas renderer) ---
+// --- Layout constants (shared with the iced canvas renderer in `src/ui/draw.rs`) ---
 
 pub(crate) const SOKO_CELL_SIZE: f32 = 44.0;
 pub(crate) const SOKO_BOARD_OFFSET_X: f32 = 40.0;
@@ -35,9 +33,8 @@ pub struct SokobanCanvasState {
     pub hover_cell: Option<(usize, usize)>,
 }
 
-/// Messages emitted by Sokoban's `Game::handle_event`. The Phase B game-picker
-/// will bridge these into the UI update loop; until then the trait is impl'd
-/// and unit-tested in isolation.
+/// Messages emitted by Sokoban's `Game::handle_event` and bridged into the UI
+/// update loop in `src/ui/mod.rs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SokobanMessage {
     Move(Direction),
