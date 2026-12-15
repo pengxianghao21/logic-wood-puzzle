@@ -95,23 +95,23 @@
 
 ### 2.3 色盲安全：纹理冗余编码（非可选）
 
-**绝不靠色相单独区分积木类型。** 每类型除颜色外，必有独立的纹理签名（grain 方向 + 节点数 + 边角刻痕）。deuteranopia/protanopia 下 A(terracotta) 与 D(sage) 是风险对——靠 D 更亮 + 纹理签名区分。
+**绝不靠色相单独区分积木类型。** 每类型除颜色外，必有成对唯一的纹理签名（`TextureSig { grain: GrainDirection, knots: u8, notch: NotchPos }`，定义于 `src/games/tiling/block.rs`）。deuteranopia/protanopia 下 A/B（暖色）、D/E（绿青）、F/J（蓝色）等临近色对均通过木纹方向、节疤数和角刻痕区分：
 
-| 类型 | grain 方向 | 节点数 | 边角刻痕 | 速辨特征 |
+| 类型 | `GrainDirection` | `knots`（节疤数） | `NotchPos`（角刻痕） | 速辨特征 |
 |---|---|---|---|---|
-| A (I-3) | 水平 | 1（居中） | 无 | 中节长条 |
-| B (I-4) | 水平 | 2（均布） | 无 | 双节更长条 |
-| C (O) | 十字交叉 | 0 | 无 | 方块+交叉纹 |
-| D (小L) | 沿 L 弯 | 1（外角） | 外角 1 缺口 | L+外角刻痕 |
-| E (大L) | 沿 L 弯 | 1 | 外角 1 缺口 | 更大 L |
-| F (T) | T 字交叉 | 1（T 交点） | 无 | T 交点节 |
-| G (Z) | Z 字折线 | 1 | 每折 1 缺口 | Z 折+缺口 |
-| H (凸) | 从凸点放射 | 1（凸点） | 无 | 凸点放射 |
-| I (I-2) | 水平 | 0 | 无 | 最短无节 |
-| J (U) | U 字形 | 1（U 底） | 无 | U 底节 |
-| Filler | 单点 | 0 | 无 | 单格点纹 |
+| A (I-3) | `Horizontal`（水平） | 0 | `None` | 水平无节 |
+| B (I-4) | `Vertical`（垂直） | 0 | `None` | 垂直无节 |
+| C (O) | `Diagonal`（斜纹） | 0 | `None` | 斜纹无节 |
+| D (小L) | `Horizontal`（水平） | 1 | `None` | 水平单节 |
+| E (大L) | `Vertical`（垂直） | 1 | `None` | 垂直单节 |
+| F (T) | `Diagonal`（斜纹） | 1 | `None` | 斜纹单节 |
+| G (Z) | `Horizontal`（水平） | 2 | `None` | 水平双节 |
+| H (凸) | `Vertical`（垂直） | 2 | `None` | 垂直双节 |
+| I (I-2) | `Diagonal`（斜纹） | 2 | `None` | 斜纹双节 |
+| J (U) | `Horizontal`（水平） | 0 | `TopLeft` | 水平+左上刻痕 |
+| Filler | `Vertical`（垂直） | 0 | `TopLeft` | 垂直+左上刻痕 |
 
-> Rust Dev 在 `draw_wood_cell` 内按 `BlockType` 绘制对应纹理路径。签名需在视觉 review 时逐型核对。
+> 实现由 `src/games/tiling/block.rs:Block::texture_sig` 提供并经单测锁定 11 种类型两两不同；`src/ui/draw.rs:draw_wood_cell` 按 `TextureSig` 零堆分配绘制。非积木表面（底盘、记忆牌背、推箱子）使用 `TextureSig::plain()`。
 
 ### 2.4 五维能力色（合集级，色+形双编码）
 

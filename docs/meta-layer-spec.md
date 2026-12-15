@@ -214,12 +214,14 @@ global lock). A stuck player can drop tier and retry.
 - Anti-grind: already `first_clear` → tier change replay gives no first-clear coin;
   star not improved → no star-upgrade coin.
 
-> **Phase A scope note (Rust Dev):** the tier *selection UI* does not exist yet.
-> Part 2 ships the `Tier` enum, the cost/multiplier/downgrade **logic** (unit-tested),
-> and the `charge_hint` seam on `MetaState`. Games pass `Tier::Sprout` (default)
-> at completion until the tier-selection UI lands. The deduction logic activates
-> the moment a tier is chosen; it is verified by unit tests, not runtime UI, in
-> this PR.
+> **Implementation status (updated 2026-12-15):** Collection Home now renders a
+> live **Meta HUD** (coins, total stars, level/EXP, startup check-in streak +
+> today's bonus) and an interactive **Tier switcher** (`Message::SelectTier` in
+> `src/ui/mod.rs`). Tiling, Memory Match, and Sokoban all call
+> `MetaState::complete_level(CompletionReport)` with the active `meta.tier`, and
+> both Tiling and Memory hints route through `resolve_hint` + `meta.charge_hint`.
+> `Profile::save` / `best_times.json` / `best_steps.json` use atomic writes, and
+> `Profile::load` quarantines corrupt/unsupported profiles to `profile.json.corrupt`.
 
 ---
 
@@ -244,15 +246,15 @@ simple linear curve.
 
 ## 7. Daily check-in
 
-On app start (`MetaState::checkin_on_start`):
+On GUI app start (`PuzzleApp::run_startup_checkin` → `MetaState::checkin_now`; skipped under `--smoke` and unit tests):
 ```
 today = local_date()
 match last_checkin:
-    None                   => streak = 1; award 5
-    Some(d) if today == d  => no award (same-day restart)
+    None                    => streak = 1; award 5
+    Some(d) if today <= d   => no award (same-day restart or backwards clock)
     Some(d) if today == d+1 => streak += 1; award 5 + (streak % 7 == 0 ? 5 : 0)
     Some(d) otherwise       => streak = 1; award 5   // broken streak resets
-last_checkin = Some(today)
+last_checkin = Some(today)  // updated only when award > 0
 ```
 - Cross-day detection uses **local date** (not UTC), so a timezone never causes a
   same-day double award.
@@ -341,8 +343,9 @@ fn complete_level(report):
     prev_stars = stars.get(key).unwrap_or(0)
     new_stars = star_from_hint_max(report.hint_max)   // §3.1
 
-    # 1. best_times (preserved from the old record_completion behavior)
-    best_times[key] = min(prev_best, report.elapsed_secs)
+    # 1. best_times (skipped on L4 auto-solve or invalid elapsed_secs)
+    if report.hint_max != Some(L4) && report.elapsed_secs.is_finite() && report.elapsed_secs >= 0.0:
+        best_times[key] = min(prev_best, report.elapsed_secs)
 
     # 2. cleared (incl. L4, drives unlock)
     cleared.insert(key)
@@ -396,12 +399,11 @@ ready for Phase B.
   downgraded".
 - Hint usage counts toward `hint_count` / `hint_max`, driving §3 stars.
 
-> **Phase A scope (Rust Dev):** the `hint_cost(level, tier)` and
-> `resolve_hint(requested, tier, coins)` logic + `MetaState::charge_hint` are
-> implemented and unit-tested. Wiring `charge_hint` into the live `RequestHint`
-> UI handler is deferred until the tier-selection UI exists (without a chosen
-> tier the deduction is always Sprout = free, so live wiring would be dead code).
-> The logic is verified by unit tests in this PR.
+> **Live wiring status (updated 2026-12-15):** `hint_cost`, `resolve_hint`, and
+> `MetaState::charge_hint` are live in `src/ui/mod.rs` for both Tiling Puzzle
+> (`handle_request_hint` / `handle_request_solution`) and Memory Match
+> (`handle_memory_hint` / `MemoryAutoSolve`), driven by the Collection Home Tier
+> switcher (`meta.tier`). Sokoban does not have a hint provider yet.
 
 ---
 
@@ -451,7 +453,7 @@ the state structure lives in this spec.
 |------|---------------------|---------|---------|
 | profile.json | ✅ all fields | — | — |
 | wood-coin economy | ✅ earning + hint cost | sink (shop/cosmetics) | — |
-| stars | ✅ hint-based | par-based (Sudoku/Sokoban have optima) | — |
+| stars | ✅ unified hint-based (all games) | efficiency badges (e.g. Sokoban `best_steps` vs par, separate from stars) | — |
 | exp/level | ✅ linear curve | curve tuning | — |
 | check-in | ✅ cross-day + streak | monthly calendar rewards | — |
 | map | ✅ region 1 playable + 2/3 skeleton | region 2/3 level fill | — |

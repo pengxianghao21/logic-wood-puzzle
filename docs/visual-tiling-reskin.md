@@ -1,27 +1,27 @@
 # 铺块游戏重皮 Spec — 玻璃 → 木质（Rust Dev 实现参考）
 
 > 派生自 `docs/visual-system.md`（master 木质视觉系统）。所有令牌（色/px/ms/缓动）定义见 master，本文件只给映射与实现细节。
-> 目标：`src/ui/draw.rs` 与 `src/ui/mod.rs:39-88`、`src/block.rs:64-78` 从「Liquid Glass」整体重皮为「带纹理手绘木质」，功能零回归。
-> 前置依赖：Part 2 依赖架构重构 issue（#1）完成；本 spec 为 Part 1 交付物，不阻塞 Rust Dev 预读。
+> 状态：**已落地**（`src/ui/draw.rs`、`src/ui/mod.rs`、`src/games/tiling/block.rs`、`src/games/tiling/animation.rs` 已完成从「Liquid Glass」到「带纹理手绘木质 + 暗核桃主题」的重皮与验收）。
+> 路径说明：架构重构后原 `src/block.rs` / `src/game/*` 已迁移至 `src/games/tiling/{block,state,animation}.rs`。
 
 ---
 
-## 0. 改名总览
+## 0. 函数映射总览（最终落地名称）
 
-| 现状（glass） | 新（wood） | 文件 |
+| 现状（glass） | 落地函数名（wood） | 文件 |
 |---|---|---|
-| `draw_glass_cell` | `draw_wood_cell` | `draw.rs:16` |
-| `draw_glass_background` | `draw_wood_background` | `draw.rs:84` |
-| `draw_glass_panel` | `draw_wood_panel` | `draw.rs:114` |
-| `draw_board_cells` | `draw_board_cells`（签名不变，内部改 `draw_wood_cell`） | `draw.rs:135` |
-| `draw_grid_lines` | `draw_wood_grid`（网格线换暖暗色） | `draw.rs:156` |
-| `draw_invalid_flash` | `draw_wood_invalid_flash` | `draw.rs:179` |
-| `draw_hint_highlight` | `draw_wood_hint` | `draw.rs:195` |
-| `draw_drag_preview` | `draw_wood_drag` | `draw.rs:263` |
-| `draw_tray` | `draw_wood_tray` | `draw.rs:315` |
-| `draw_creative_pattern` | `draw_wood_creative` | `draw.rs:339` |
-| `draw_place_animation` | `draw_wood_place_anim` | `draw.rs:361` |
-| `draw_win_particles` | `draw_wood_win`（+ 通关反馈） | `draw.rs:389` |
+| `draw_glass_cell` | `draw_wood_cell` | `src/ui/draw.rs` |
+| `draw_glass_background` | `draw_wood_background` | `src/ui/draw.rs` |
+| `draw_glass_panel` | `draw_wood_panel` | `src/ui/draw.rs` |
+| `draw_board_cells` | `draw_board_cells`（内部调用 `draw_wood_cell`） | `src/ui/draw.rs` |
+| `draw_grid_lines` | `draw_grid_lines`（网格线换暖暗木色 `GRID_COLOR`） | `src/ui/draw.rs` |
+| `draw_invalid_flash` | `draw_invalid_flash`（暖赤陶 `#D9614F` 脉冲） | `src/ui/draw.rs` |
+| `draw_hint_highlight` | `draw_hint_highlight`（暖木系分层提示色） | `src/ui/draw.rs` |
+| `draw_drag_preview` | `draw_drag_preview`（木质阴影 + `draw_wood_cell`） | `src/ui/draw.rs` |
+| `draw_tray` | `draw_tray`（动态高度木托盘 + `draw_wood_cell`） | `src/ui/draw.rs` |
+| `draw_creative_pattern` | `draw_creative_pattern`（青色 `#4FA8A0` 目标格） | `src/ui/draw.rs` |
+| `draw_place_animation` | `draw_place_animation`（8 帧暖光回弹） | `src/ui/draw.rs` |
+| `draw_win_particles` | `draw_win_feedback`（三阶段 36 帧通关反馈 + 角落生灵） | `src/ui/draw.rs` |
 
 文件头注释 `draw.rs:1` `// UI 绘制子模块：Liquid Glass 风格渲染函数` → `// UI 绘制子模块：木质手绘风格渲染函数`。
 `mod.rs:2` `// 设计风格：macOS Liquid Glass ...` → `// 设计风格：带纹理手绘木质美学 ...`。
@@ -60,7 +60,7 @@ pub(super) const TRAY_BG: Color = Color { r: 0.420, g: 0.267, b: 0.161, a: 1.0 }
 
 ---
 
-## 2. `block.rs:64-78` 积木色校准 + 纹理签名
+## 2. `src/games/tiling/block.rs` 积木色校准 + 纹理签名
 
 ```rust
 /// 获取积木颜色（木质校准色，见 docs/visual-system.md §2.2）
@@ -81,38 +81,38 @@ pub fn color(block_type: BlockType) -> Color {
 }
 ```
 
-**新增纹理签名**（色盲冗余编码，见 master §2.3）。Rust Dev 在 `Block` 上加一个返回纹理参数的方法，`draw_wood_cell` 据此绘制 grain/knot/notch：
+**纹理签名**（色盲冗余编码，见 master §2.3，最终落地于 `src/games/tiling/block.rs`；原草案中 D/E 曾误写为重复签名，现已对齐为 11 种两两不同的 `GrainDirection × knots × NotchPos` 组合）：
 
 ```rust
-/// 积木纹理签名（色盲冗余编码，非可选）
+pub enum GrainDirection { Horizontal, Vertical, Diagonal }
+pub enum NotchPos { None, TopLeft, BottomRight }
+
 pub struct TextureSig {
-    pub grain: GrainDir,        // 木纹方向
-    pub knots: u8,               // 节点数
-    pub notch: NotchKind,        // 边角刻痕
+    pub grain: GrainDirection, // 木纹方向
+    pub knots: u8,             // 0, 1, or 2 knot dots
+    pub notch: NotchPos,       // 角刻痕
 }
-pub enum GrainDir { Horizontal, AlongL, Cross, TJunction, Zigzag, Radial, UShape, Dot }
-pub enum NotchKind { None, OuterCorner, PerBend }
 
 impl Block {
-    pub fn texture_sig(&self) -> TextureSig {
-        match self.block_type {
-            BlockType::A => TextureSig { grain: GrainDir::Horizontal, knots: 1, notch: NotchKind::None },
-            BlockType::B => TextureSig { grain: GrainDir::Horizontal, knots: 2, notch: NotchKind::None },
-            BlockType::C => TextureSig { grain: GrainDir::Cross,      knots: 0, notch: NotchKind::None },
-            BlockType::D => TextureSig { grain: GrainDir::AlongL,     knots: 1, notch: NotchKind::OuterCorner },
-            BlockType::E => TextureSig { grain: GrainDir::AlongL,     knots: 1, notch: NotchKind::OuterCorner },
-            BlockType::F => TextureSig { grain: GrainDir::TJunction,  knots: 1, notch: NotchKind::None },
-            BlockType::G => TextureSig { grain: GrainDir::Zigzag,     knots: 1, notch: NotchKind::PerBend },
-            BlockType::H => TextureSig { grain: GrainDir::Radial,     knots: 1, notch: NotchKind::None },
-            BlockType::I => TextureSig { grain: GrainDir::Horizontal, knots: 0, notch: NotchKind::None },
-            BlockType::J => TextureSig { grain: GrainDir::UShape,     knots: 1, notch: NotchKind::None },
-            BlockType::Filler => TextureSig { grain: GrainDir::Dot,   knots: 0, notch: NotchKind::None },
+    pub fn texture_sig(block_type: BlockType) -> TextureSig {
+        match block_type {
+            BlockType::A      => TextureSig { grain: GrainDirection::Horizontal, knots: 0, notch: NotchPos::None },
+            BlockType::B      => TextureSig { grain: GrainDirection::Vertical,   knots: 0, notch: NotchPos::None },
+            BlockType::C      => TextureSig { grain: GrainDirection::Diagonal,   knots: 0, notch: NotchPos::None },
+            BlockType::D      => TextureSig { grain: GrainDirection::Horizontal, knots: 1, notch: NotchPos::None },
+            BlockType::E      => TextureSig { grain: GrainDirection::Vertical,   knots: 1, notch: NotchPos::None },
+            BlockType::F      => TextureSig { grain: GrainDirection::Diagonal,   knots: 1, notch: NotchPos::None },
+            BlockType::G      => TextureSig { grain: GrainDirection::Horizontal, knots: 2, notch: NotchPos::None },
+            BlockType::H      => TextureSig { grain: GrainDirection::Vertical,   knots: 2, notch: NotchPos::None },
+            BlockType::I      => TextureSig { grain: GrainDirection::Diagonal,   knots: 2, notch: NotchPos::None },
+            BlockType::J      => TextureSig { grain: GrainDirection::Horizontal, knots: 0, notch: NotchPos::TopLeft },
+            BlockType::Filler => TextureSig { grain: GrainDirection::Vertical,   knots: 0, notch: NotchPos::TopLeft },
         }
     }
 }
 ```
 
-> `test_color_mapping`（`block.rs:225`）仍通过（色非零）。建议补一个 `test_texture_sig_distinct`：11 类型的 `(grain,knots,notch)` 元组两两不同——这是色盲安全的回归锁。
+> 11 类型的 `(grain, knots, notch)` 元组两两不同，已由 `src/games/tiling/block.rs` 单元测试锁定。
 
 ---
 
@@ -218,7 +218,7 @@ impl Block {
 - 现状粒子是方块（`draw.rs:395-399`）。改为两类混合：
   - **木屑**：小旋转矩形（4×2px），色 `#C0935A`/`#7B4B2A`，向上飘 + 旋转 + 重力衰减。
   - **光点**：圆/小方 3px，色 `#E8C44A`/`#E8A33C`，向上飘 + 闪烁。
-- `Particle`（`animation.rs:62`）加 `kind: ParticleKind`（`Chip` / `Spark`）与 `rotation: f32`。`spawn_win_particles`（`game/state.rs`）按 60% chip / 40% spark 生成。
+- `Particle`（`src/games/tiling/animation.rs`）含 `kind: ParticleKind`（`WoodShaving` / `Sparkle`）与 `rotation: f32`。`spawn_win_particles`（`src/games/tiling/state.rs`）按 60% 木屑（30 个）/ 40% 光点（20 个）生成。
 
 ### 13.3 角落生灵剪影睁眼（新增，500–600ms）
 底盘四角各一木质生灵剪影（猫头鹰/木灵），默认沉睡（暗剪影 `#2A160B`，无眼）。胜利时两枚 `#E8C44A` 眼点淡入 + 1 次眨眼。
@@ -268,15 +268,15 @@ impl Block {
 
 ---
 
-## 15. 验收（Rust Dev 实现后 Designer review 清单）
+## 15. 验收（已落地清单）
 
-- [ ] `draw.rs` 无 `glass` 残留（函数名/注释/变量）。
-- [ ] `mod.rs:39-88` 无冷玻璃色常量。
-- [ ] 11 积木类型在木质底上色+纹理双编码可辨（色盲模拟下逐型核对）。
-- [ ] 五处文字色令牌化，深木面上 cream，对比度达标。
-- [ ] 通关反馈三段齐全（overlay/粒子/睁眼）。
-- [ ] `block.rs` 新增 `test_texture_sig_distinct` 通过。
-- [ ] `cargo clippy` / `cargo test` 零回归。
-- [ ] 功能零回归：放置/旋转/翻转/撤销/提示/求解/存档/创意模式全正常。
+- [x] `src/ui/draw.rs` 无 `glass` 残留（函数名/注释/变量）。
+- [x] `src/ui/mod.rs` 配色令牌全部替换为暗木/暖木体系，并启用 `iced::Theme::Dark` + 暗木页面与弹窗背景。
+- [x] 11 积木类型在木质底上色+纹理双编码两两唯一（`GrainDirection × knots × NotchPos`）。
+- [x] 视图文字色令牌化，深木面上 `TEXT_CREAM` 对比度达标。
+- [x] 通关反馈三段齐全（overlay / 木屑与光点粒子 / 角落生灵睁眼，canvas 路径实现）。
+- [x] `src/games/tiling/block.rs` 纹理签名唯一性测试通过。
+- [x] `cargo fmt -- --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test`（315 passed）零回归。
+- [x] 功能零回归：放置/旋转/翻转/撤销/提示/求解/存档/创意模式全正常。
 
 严重度：🔴 = 色盲安全缺失/功能回归/通关反馈缺失；🟡 = 色标偏差/纹理签名漏；🟢 = 像素级微调。

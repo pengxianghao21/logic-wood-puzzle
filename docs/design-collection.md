@@ -21,16 +21,19 @@ src/
 │   ├── difficulty.rs    #   DifficultyScorer trait + DifficultyScore
 │   ├── progression.rs   #   Tier / HintLevel / CompletionReport / ProgressionSink
 │   └── language.rs      #   Language enum
-├── games/               # 每款游戏一个子模块
+├── games/               # 每款游戏一个子模块 + 跨游戏测试
+│   ├── mod.rs           #   模块根
+│   ├── victory_integration_tests.rs # 跨游戏胜利条件集成测试
 │   ├── tiling/          #   铺块拼图（block/board/solver/state/hint/input/i18n/persistence/creative/animation/difficulty）
 │   ├── memory/          #   记忆翻牌（state）
 │   └── sokoban/         #   推箱子（state/input/level/i18n/persistence）
 ├── meta/                # 跨游戏 Meta 层
-│   ├── state.rs         #   MetaState（金币/星星/经验/等级/签到/地图）
-│   ├── profile.rs       #   持久化档案
+│   ├── state.rs         #   MetaState（金币/星星/经验/等级/签到/地图/最佳记录）
+│   ├── profile.rs       #   原子持久化档案 + 损坏隔离
 │   ├── registry.rs      #   GamePlugin 注册表（game-picker 数据源）
 │   ├── map.rs           #   区域渐进解锁世界地图
-│   └── regression.rs    #   经济回归测试
+│   ├── regression.rs    #   经济回归测试
+│   └── region_unlock_regression.rs # 区域解锁集成测试
 ├── sound.rs             # 音效（rodio 合成）
 └── ui/
     ├── mod.rs           # iced app 框架、视图布局、工具栏、game-picker
@@ -209,7 +212,8 @@ complete_level 时 star_from_hint_max(hint_max) → 星级
 
 ### 5.4 测试覆盖（已落地）
 - `core/progression.rs`：36 组合矩阵（3 档位 × 4 提示级 × 3 余额态），覆盖扣费 / 降级 / 禁用 / 反匮乏。
-- `meta/regression.rs`：经济回归（首通 / 升星 / 重玩 / L4 / 旧存档）。
+- `meta/regression.rs`：经济回归（首通 / 升星 / 重玩 / L4 / 旧存档 / 时钟回拨 / 原子写入与损坏隔离）。
 - `meta/region_unlock_regression.rs`：区域解锁集成测试。
-- `games/victory_integration_tests.rs`：跨游戏胜利条件集成测试。
-- 总测试数 253（含跨平台矩阵 + 经济回归 + 胜利条件集成）。
+- `games/victory_integration_tests.rs`：跨游戏胜利条件集成测试（铺块 / 记忆翻牌 / 推箱子）。
+- `ui/mod.rs` & `ui/draw.rs`：UI 集成测试（记忆翻牌 16ms 计时与响应式命中、档位提示经济、创意完成、启动签到、暗木主题、推箱子通关与死锁绘制）。
+- 总测试数 **315**（`cargo test`，0 失败、0 警告）+ release 求解性能预算测试 `perf_under_100ms_release`。

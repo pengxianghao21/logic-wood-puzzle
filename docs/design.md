@@ -1,6 +1,6 @@
 # 设计文档：Logic Wood Puzzle 桌面拼图游戏
 
-> 本文档为铺块拼图单品架构设计。合集级增量架构见 `docs/design-collection.md`。
+> **历史基线说明**：本文档为 v0.1 铺块拼图单品架构设计（保留作为合辑 §1 参考）。文中 **Liquid Glass 渲染**、旧版平面目录（`src/block.rs` / `src/board.rs` / `src/game/*` / `src/ui/event.rs`）、单品 `GameState`/`Message` 定义与早期测试计数均已被合辑分层架构（`src/{core,games,meta,ui}`）、木质视觉系统与模块契约取代——最新架构请以 `docs/design-collection.md`、`docs/visual-system.md`、`README.md` 及 `src/**/README.md` 为准。
 
 ## 概述
 

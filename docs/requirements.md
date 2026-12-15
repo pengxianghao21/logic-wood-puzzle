@@ -1,6 +1,6 @@
 # 需求文档：Logic Wood Puzzle 桌面拼图游戏
 
-> 本文档为铺块拼图单品需求。合集级增量需求见 `docs/requirements-collection.md`。
+> **历史基线说明**：本文档为 v0.1 铺块拼图单品需求（保留作为合辑 §1 参考）。合辑级增量需求见 `docs/requirements-collection.md`；文中关于 **Liquid Glass 视觉风格**（需求 11.5）与早期配色已被 `docs/visual-system.md`（手绘木质视觉系统 + 暗核桃主题）取代，窗口尺寸（默认 `1000×640` / 最小 `900×600`）、四级提示与 Meta 经济及当前实际交互详见 `docs/user-guide.md` 与 `README.md`。
 
 ## 简介
 
