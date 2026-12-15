@@ -15,7 +15,8 @@ use crate::games::tiling::{
     Block, Board, GrainDirection, HintHighlight, I18n, I18nKey, NotchPos, TextureSig, TilingCanvasState, TilingState,
 };
 use crate::games::tiling::{
-    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE, TRAY_COL_WIDTH,
+    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, GRID_LINE_WIDTH, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE, TRAY_COLUMNS,
+    TRAY_COL_WIDTH,
 };
 use crate::meta::MetaState;
 
@@ -137,27 +138,21 @@ pub fn draw_wood_cell(
     frame.stroke(&g1, grain_warm_stroke);
     frame.stroke(&g2, grain_dark_stroke);
 
-    // Knot dots on the primary grain line (color-blind redundancy).
+    // Knot dots on the primary grain line (color-blind redundancy, zero heap allocation).
     // Spec §1.3: elliptical/concentric, r=1.5–2.5px, #2E1A12@0.22.
-    let knot_color = Color::from_rgba(0.18, 0.10, 0.07, 0.22);
-    let knot_radius = (is * 0.06).clamp(1.5, 2.5);
-    let knots: Vec<Point> = if texture_sig.knots == 0 {
-        Vec::new()
-    } else {
+    if texture_sig.knots > 0 {
+        let knot_color = Color::from_rgba(0.18, 0.10, 0.07, 0.22);
+        let knot_radius = (is * 0.06).clamp(1.5, 2.5);
         let n = texture_sig.knots as f32;
-        (0..texture_sig.knots)
-            .map(|k| {
-                let t = (k as f32 + 1.0) / (n + 1.0);
-                match texture_sig.grain {
-                    GrainDirection::Horizontal => Point::new(ix + is * t, iy + is * 0.35),
-                    GrainDirection::Vertical => Point::new(ix + is * 0.35, iy + is * t),
-                    GrainDirection::Diagonal => Point::new(ix + 2.0 + (is - 4.0) * t, iy + is * 0.35 + (is * 0.33) * t),
-                }
-            })
-            .collect()
-    };
-    for kp in knots {
-        frame.fill(&canvas::Path::circle(kp, knot_radius), knot_color);
+        for k in 0..texture_sig.knots {
+            let t = (k as f32 + 1.0) / (n + 1.0);
+            let kp = match texture_sig.grain {
+                GrainDirection::Horizontal => Point::new(ix + is * t, iy + is * 0.35),
+                GrainDirection::Vertical => Point::new(ix + is * 0.35, iy + is * t),
+                GrainDirection::Diagonal => Point::new(ix + 2.0 + (is - 4.0) * t, iy + is * 0.35 + (is * 0.33) * t),
+            };
+            frame.fill(&canvas::Path::circle(kp, knot_radius), knot_color);
+        }
     }
 
     // Notch: short dark stroke at a corner (color-blind redundancy).
@@ -270,7 +265,7 @@ pub fn draw_wood_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32
     frame.stroke(&canvas::Path::line(Point::new(x, y), Point::new(x, y + h)), recess_sh);
 }
 
-/// 绘制底盘格子（已放置积木 + 空格）
+/// Draw board cells (placed wooden blocks and empty recess slots).
 pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
     for r in 0..board.rows {
         for c in 0..board.active_cols {
@@ -291,7 +286,7 @@ pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
     }
 }
 
-/// 绘制网格线
+/// Draw grid divider lines across the active board area.
 pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
     let board_w = board.active_cols as f32 * CELL_SIZE;
     let board_h = board.rows as f32 * CELL_SIZE;
@@ -314,7 +309,7 @@ pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
     }
 }
 
-/// 绘制无效放置闪烁效果
+/// Draw transient terracotta flash over invalid placement cells.
 pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board) {
     if state.invalid_flash_remaining > 0 {
         let alpha = (state.invalid_flash_remaining as f32 / INVALID_FLASH_FRAMES as f32) * 0.4;
@@ -329,9 +324,9 @@ pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, 
     }
 }
 
-/// 绘制分层提示高亮（LOG-8 四级提示）。
-/// L1 Nudge=高亮最受约束空格，L3 Exact=高亮精确放置。
-/// L2 Direction 在托盘中高亮目标积木，由 draw_tray 处理。
+/// Draw tiered hint highlights on the board (LOG-8 four-level hints).
+/// L1 Nudge highlights the most constrained empty cells; L3 Exact previews a placement.
+/// L2 Direction highlights the target block in the tray and is rendered by `draw_tray`.
 pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
     match hint {
         HintHighlight::Nudge { cells } => {
@@ -369,7 +364,7 @@ pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
     }
 }
 
-/// 绘制拖拽预览和跟随鼠标的积木
+/// Draw the board snap preview and dragged block following the cursor.
 pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
     if let Some(ref drag) = tiling.dragging {
         if let Some(snap) = drag.snap_pos {
@@ -411,7 +406,7 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE + shadow_offset;
             frame.fill_rectangle(Point::new(x, y), Size::new(CELL_SIZE, CELL_SIZE), shadow_color);
         }
-        // 积木本体
+        // Dragged block body.
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
@@ -427,11 +422,29 @@ pub fn draw_drag_preview(frame: &mut canvas::Frame, tiling: &TilingState) {
     }
 }
 
-/// Draw tray (multi-column layout) with wood-toned background panel.
+/// Compute the tray wood panel height dynamically from laid-out tray blocks
+/// so all blocks (including rotated tall pieces) stay inside the tray frame.
+fn compute_tray_panel_height(layout: &[(usize, f32, f32)], tray_blocks: &[(usize, Block)], min_height: f32) -> f32 {
+    let panel_y = BOARD_OFFSET_Y - 10.0;
+    let bottom_pad = 14.0;
+    let content_bottom = layout
+        .iter()
+        .filter_map(|(id, _bx, by)| {
+            tray_blocks.iter().find(|(bid, _)| bid == id).map(|(_, block)| {
+                let max_row = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+                by + (max_row + 1.0) * TRAY_CELL_SIZE
+            })
+        })
+        .fold(panel_y + min_height, |acc, b| acc.max(b + bottom_pad));
+    (content_bottom - panel_y).max(min_height)
+}
+
+/// Draw the multi-column block tray with a dynamically sized wood-toned panel.
 pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaState, tray_start_x: f32) {
-    // TRAY_BG panel behind blocks.
-    let tray_w = TRAY_COL_WIDTH * 3.0;
-    let tray_h = 400.0;
+    let layout = compute_tray_layout(&tiling.tray_blocks, tray_start_x);
+    let tray_w = TRAY_COL_WIDTH * TRAY_COLUMNS as f32;
+    let min_tray_h = tiling.board.rows as f32 * CELL_SIZE + 20.0;
+    let tray_h = compute_tray_panel_height(&layout, &tiling.tray_blocks, min_tray_h);
     frame.fill_rectangle(
         Point::new(tray_start_x - 8.0, BOARD_OFFSET_Y - 10.0),
         Size::new(tray_w + 16.0, tray_h),
@@ -447,7 +460,6 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
         ..canvas::Text::default()
     });
 
-    let layout = compute_tray_layout(&tiling.tray_blocks, tray_start_x);
     let dir_target = match tiling.hint_highlight {
         Some(HintHighlight::Direction { block_id, .. }) => Some(block_id),
         _ => None,
@@ -479,7 +491,7 @@ pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaSta
     }
 }
 
-/// 绘制创意模式图案轮廓（目标区域高亮）
+/// Draw target cell outlines for the active creative pattern.
 pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
     if let Some(ref pattern) = tiling.creative_pattern {
         let targets = pattern.target_cells();
@@ -500,7 +512,7 @@ pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
     }
 }
 
-/// 绘制放置成功微弹动画（缩放效果）
+/// Draw the short bounce-glow animation when a block snaps onto the board.
 pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
     if let Some(ref anim) = tiling.place_anim {
         if let Some(pb) = tiling
@@ -509,7 +521,7 @@ pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
             .iter()
             .find(|pb| pb.block_id == anim.block_id)
         {
-            // 弹性缩放：从 1.08 缩回 1.0
+            // Elastic bounce scale from 1.08 back to 1.0 over 8 frames.
             let progress = 1.0 - (anim.frames_remaining as f32 / 8.0);
             let scale = 1.0 + 0.08 * (1.0 - progress) * (std::f32::consts::PI * progress).sin();
             let glow_alpha = 0.3 * (1.0 - progress);
@@ -525,7 +537,7 @@ pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
                     let s = CELL_SIZE * scale;
                     let x = cx - s / 2.0;
                     let y = cy - s / 2.0;
-                    // 发光层
+                    // Soft glow halo.
                     frame.fill_rectangle(Point::new(x - 2.0, y - 2.0), Size::new(s + 4.0, s + 4.0), glow);
                 }
             }
@@ -687,36 +699,296 @@ fn draw_corner_creatures(frame: &mut canvas::Frame, ox: f32, oy: f32, w: f32, h:
 
 use crate::games::memory::{Card, CardState, MemoryState};
 
-/// Card pixel size for the memory grid.
-pub const MEM_CARD_SIZE: f32 = 80.0;
+/// Default card pixel size for the memory grid (sized so 5×6 Hard fits inside a 600px window).
+pub const MEM_CARD_SIZE: f32 = 72.0;
+/// Inter-card gap for the memory grid.
+pub const MEM_CARD_GAP: f32 = 6.0;
 /// Grid origin offset from the canvas top-left.
-pub const MEM_GRID_OFFSET_X: f32 = 80.0;
-pub const MEM_GRID_OFFSET_Y: f32 = 20.0;
+pub const MEM_GRID_OFFSET_X: f32 = 60.0;
+pub const MEM_GRID_OFFSET_Y: f32 = 16.0;
 
-/// Distinct fill colors for each pattern_id (0..15), cycling through a
-/// warm wood-tone palette so paired cards are visually obvious.
+/// Resolved layout metrics for the Memory Match card grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MemoryGridLayout {
+    pub card_size: f32,
+    pub gap: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+}
+
+/// Compute Memory Match grid metrics that fit inside `bounds` without clipping.
+///
+/// When `bounds` fits the nominal `MEM_CARD_SIZE` at `(MEM_GRID_OFFSET_X, MEM_GRID_OFFSET_Y)`,
+/// returns those exact coordinates to stay aligned with fixed-offset hit-testing; when `bounds`
+/// is tighter (e.g. small windows or responsive layouts), scales cards down and centers the grid.
+/// Returns `None` if `rows == 0` or `cols == 0`.
+pub fn compute_memory_grid_layout(rows: usize, cols: usize, bounds: Size) -> Option<MemoryGridLayout> {
+    if rows == 0 || cols == 0 {
+        return None;
+    }
+    let nominal_w = MEM_GRID_OFFSET_X * 2.0 + cols as f32 * MEM_CARD_SIZE + (cols - 1) as f32 * MEM_CARD_GAP;
+    let nominal_h = MEM_GRID_OFFSET_Y * 2.0 + rows as f32 * MEM_CARD_SIZE + (rows - 1) as f32 * MEM_CARD_GAP;
+    if bounds.width >= nominal_w && bounds.height >= nominal_h {
+        return Some(MemoryGridLayout {
+            card_size: MEM_CARD_SIZE,
+            gap: MEM_CARD_GAP,
+            offset_x: MEM_GRID_OFFSET_X,
+            offset_y: MEM_GRID_OFFSET_Y,
+        });
+    }
+
+    let margin_x = (bounds.width * 0.06).clamp(8.0, MEM_GRID_OFFSET_X);
+    let margin_y = (bounds.height * 0.04).clamp(8.0, MEM_GRID_OFFSET_Y);
+    let avail_w = (bounds.width - margin_x * 2.0).max(1.0);
+    let avail_h = (bounds.height - margin_y * 2.0).max(1.0);
+
+    let mut gap = MEM_CARD_GAP;
+    if (cols - 1) as f32 * gap >= avail_w * 0.45 || (rows - 1) as f32 * gap >= avail_h * 0.45 {
+        gap = 2.0;
+    }
+    let max_w = (avail_w - gap * (cols - 1) as f32) / cols as f32;
+    let max_h = (avail_h - gap * (rows - 1) as f32) / rows as f32;
+    let card_size = max_w.min(max_h).clamp(16.0, MEM_CARD_SIZE);
+
+    let grid_w = cols as f32 * card_size + (cols - 1) as f32 * gap;
+    let grid_h = rows as f32 * card_size + (rows - 1) as f32 * gap;
+    let offset_x = ((bounds.width - grid_w) * 0.5).max(0.0);
+    let offset_y = ((bounds.height - grid_h) * 0.5).max(0.0);
+
+    Some(MemoryGridLayout {
+        card_size,
+        gap,
+        offset_x,
+        offset_y,
+    })
+}
+
+/// 15 pairwise-distinct wood-stain colors covering every pair in Hard mode (5×6 = 15 pairs).
+const MEMORY_PALETTE: [(f32, f32, f32); 15] = [
+    (0.800, 0.340, 0.280), // 0: terracotta
+    (0.820, 0.480, 0.200), // 1: amber
+    (0.760, 0.560, 0.160), // 2: ochre gold
+    (0.360, 0.600, 0.300), // 3: sage
+    (0.220, 0.550, 0.530), // 4: teal
+    (0.270, 0.450, 0.720), // 5: cobalt
+    (0.520, 0.350, 0.700), // 6: amethyst
+    (0.760, 0.380, 0.520), // 7: rose
+    (0.560, 0.380, 0.220), // 8: walnut
+    (0.180, 0.400, 0.270), // 9: pine
+    (0.190, 0.300, 0.500), // 10: navy
+    (0.520, 0.200, 0.340), // 11: plum
+    (0.480, 0.490, 0.200), // 12: olive
+    (0.320, 0.430, 0.520), // 13: slate
+    (0.660, 0.220, 0.220), // 14: crimson
+];
+
+/// Distinct wood-stain color for each `pattern_id` (all 15 Hard pairs unique).
 fn pattern_color(id: usize) -> Color {
-    const PALETTE: [(f32, f32, f32); 8] = [
-        (0.85, 0.55, 0.35), // terracotta
-        (0.70, 0.50, 0.30), // walnut
-        (0.90, 0.70, 0.40), // honey
-        (0.60, 0.45, 0.35), // chestnut
-        (0.80, 0.60, 0.45), // oak
-        (0.75, 0.45, 0.30), // mahogany
-        (0.88, 0.65, 0.35), // amber
-        (0.65, 0.40, 0.28), // dark walnut
-    ];
-    let (r, g, b) = PALETTE[id % PALETTE.len()];
+    let (r, g, b) = MEMORY_PALETTE[id % MEMORY_PALETTE.len()];
     Color::from_rgb(r, g, b)
 }
 
-/// Draw the full memory card grid: face-down cards (wood back), face-up
-/// (pattern color + id label), matched (faded), plus L1 flash + L2 peek.
+/// Whether a memory card should show its face (flipped up or actively peeked by L2 hint).
+fn should_reveal_memory_card(card: &Card, index: usize, peek_target: Option<usize>) -> bool {
+    card.state == CardState::FaceUp || (card.state == CardState::FaceDown && peek_target == Some(index))
+}
+
+/// Draw a pairwise-distinct carved geometric motif for `pattern_id` (0..15) so all 15 Hard pairs
+/// remain distinguishable independently of hue or system font glyph coverage.
+fn draw_memory_motif(frame: &mut canvas::Frame, cx: f32, cy: f32, r: f32, pattern_id: usize) {
+    let fill = Color::from_rgba(TEXT_CREAM.r, TEXT_CREAM.g, TEXT_CREAM.b, 0.92);
+    let stroke = canvas::Stroke::default()
+        .with_color(fill)
+        .with_width((r * 0.24).clamp(1.8, 3.2))
+        .with_line_cap(canvas::LineCap::Round);
+
+    match pattern_id % 15 {
+        // 0: Filled circle.
+        0 => frame.fill(&canvas::Path::circle(Point::new(cx, cy), r * 0.78), fill),
+        // 1: Hollow ring.
+        1 => frame.stroke(&canvas::Path::circle(Point::new(cx, cy), r * 0.78), stroke),
+        // 2: Filled diamond.
+        2 => {
+            let p = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx, cy - r));
+                b.line_to(Point::new(cx + r * 0.85, cy));
+                b.line_to(Point::new(cx, cy + r));
+                b.line_to(Point::new(cx - r * 0.85, cy));
+                b.close();
+            });
+            frame.fill(&p, fill);
+        }
+        // 3: Upward triangle.
+        3 => {
+            let p = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx, cy - r * 0.9));
+                b.line_to(Point::new(cx + r * 0.92, cy + r * 0.78));
+                b.line_to(Point::new(cx - r * 0.92, cy + r * 0.78));
+                b.close();
+            });
+            frame.fill(&p, fill);
+        }
+        // 4: Downward triangle.
+        4 => {
+            let p = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx - r * 0.92, cy - r * 0.78));
+                b.line_to(Point::new(cx + r * 0.92, cy - r * 0.78));
+                b.line_to(Point::new(cx, cy + r * 0.9));
+                b.close();
+            });
+            frame.fill(&p, fill);
+        }
+        // 5: Plus (+).
+        5 => {
+            let d = r * 0.82;
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx - d, cy), Point::new(cx + d, cy)),
+                stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx, cy - d), Point::new(cx, cy + d)),
+                stroke,
+            );
+        }
+        // 6: Cross (X).
+        6 => {
+            let d = r * 0.70;
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx - d, cy - d), Point::new(cx + d, cy + d)),
+                stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx + d, cy - d), Point::new(cx - d, cy + d)),
+                stroke,
+            );
+        }
+        // 7: Hollow square.
+        7 => {
+            let s = r * 1.44;
+            frame.stroke_rectangle(Point::new(cx - s * 0.5, cy - s * 0.5), Size::new(s, s), stroke);
+        }
+        // 8: Four-point star.
+        8 => {
+            let inner = r * 0.36;
+            let outer = r * 0.96;
+            let p = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx, cy - outer));
+                b.line_to(Point::new(cx + inner, cy - inner));
+                b.line_to(Point::new(cx + outer, cy));
+                b.line_to(Point::new(cx + inner, cy + inner));
+                b.line_to(Point::new(cx, cy + outer));
+                b.line_to(Point::new(cx - inner, cy + inner));
+                b.line_to(Point::new(cx - outer, cy));
+                b.line_to(Point::new(cx - inner, cy - inner));
+                b.close();
+            });
+            frame.fill(&p, fill);
+        }
+        // 9: Regular hexagon.
+        9 => {
+            let p = canvas::Path::new(|b| {
+                for k in 0..6 {
+                    let angle = (k as f32) * std::f32::consts::FRAC_PI_3 - std::f32::consts::FRAC_PI_6;
+                    let px = cx + r * 0.88 * angle.cos();
+                    let py = cy + r * 0.88 * angle.sin();
+                    if k == 0 {
+                        b.move_to(Point::new(px, py));
+                    } else {
+                        b.line_to(Point::new(px, py));
+                    }
+                }
+                b.close();
+            });
+            frame.fill(&p, fill);
+        }
+        // 10: Horizontal twin bars (=).
+        10 => {
+            let hw = r * 0.82;
+            let dy = r * 0.36;
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx - hw, cy - dy), Point::new(cx + hw, cy - dy)),
+                stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx - hw, cy + dy), Point::new(cx + hw, cy + dy)),
+                stroke,
+            );
+        }
+        // 11: Vertical twin bars (||).
+        11 => {
+            let hh = r * 0.82;
+            let dx = r * 0.36;
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx - dx, cy - hh), Point::new(cx - dx, cy + hh)),
+                stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(Point::new(cx + dx, cy - hh), Point::new(cx + dx, cy + hh)),
+                stroke,
+            );
+        }
+        // 12: Four-dot cluster (2×2).
+        12 => {
+            let d = r * 0.44;
+            let dr = (r * 0.25).max(2.0);
+            for &(sx, sy) in &[(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                frame.fill(&canvas::Path::circle(Point::new(cx + sx * d, cy + sy * d), dr), fill);
+            }
+        }
+        // 13: Hourglass (two triangles meeting at center, avoiding self-intersection).
+        13 => {
+            let hw = r * 0.78;
+            let hh = r * 0.84;
+            let top = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx - hw, cy - hh));
+                b.line_to(Point::new(cx + hw, cy - hh));
+                b.line_to(Point::new(cx, cy));
+                b.close();
+            });
+            let bottom = canvas::Path::new(|b| {
+                b.move_to(Point::new(cx, cy));
+                b.line_to(Point::new(cx + hw, cy + hh));
+                b.line_to(Point::new(cx - hw, cy + hh));
+                b.close();
+            });
+            frame.fill(&top, fill);
+            frame.fill(&bottom, fill);
+        }
+        // 14: Bullseye (outer ring + center dot).
+        _ => {
+            frame.stroke(&canvas::Path::circle(Point::new(cx, cy), r * 0.84), stroke);
+            frame.fill(&canvas::Path::circle(Point::new(cx, cy), r * 0.32), fill);
+        }
+    }
+}
+
+/// Draw the revealed face of a memory card (color + carved motif + pair number).
+fn draw_memory_card_face(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, pattern_id: usize) {
+    let color = pattern_color(pattern_id);
+    draw_wood_cell(frame, x, y, size, color, TextureSig::plain());
+    draw_memory_motif(frame, x + size * 0.5, y + size * 0.40, size * 0.23, pattern_id);
+    frame.fill_text(canvas::Text {
+        content: format!("{}", pattern_id + 1),
+        position: Point::new(x + size * 0.5, y + size * 0.80),
+        color: Color::from_rgba(TEXT_CREAM.r, TEXT_CREAM.g, TEXT_CREAM.b, 0.95),
+        size: iced::Pixels((size * 0.22).max(10.0)),
+        font: iced::Font::DEFAULT,
+        horizontal_alignment: iced::alignment::Horizontal::Center,
+        vertical_alignment: iced::alignment::Vertical::Center,
+        ..Default::default()
+    });
+}
+
+/// Draw the full memory card grid: face-down cards (wood back), face-up or L2-peeked
+/// cards (distinct color + geometric motif + number), matched cards, and L1/L2 highlights.
 pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
-    let ox = MEM_GRID_OFFSET_X;
-    let oy = MEM_GRID_OFFSET_Y;
-    let cs = MEM_CARD_SIZE;
-    let gap = 6.0;
+    let Some(layout) = compute_memory_grid_layout(mem.rows, mem.cols, frame.size()) else {
+        return;
+    };
+    let ox = layout.offset_x;
+    let oy = layout.offset_y;
+    let cs = layout.card_size;
+    let gap = layout.gap;
 
     let grid_w = mem.cols as f32 * (cs + gap) - gap;
     let grid_h = mem.rows as f32 * (cs + gap) - gap;
@@ -727,7 +999,8 @@ pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
         let col = i % mem.cols;
         let x = ox + col as f32 * (cs + gap);
         let y = oy + row as f32 * (cs + gap);
-        draw_memory_card(frame, x, y, cs, card);
+        let revealed = should_reveal_memory_card(card, i, mem.peek_target);
+        draw_memory_card(frame, x, y, cs, card, revealed);
 
         // L1: flash the pair positions (both cards highlighted).
         if let Some([a, b]) = mem.hint_flash {
@@ -736,18 +1009,22 @@ pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
                 frame.fill_rectangle(Point::new(x, y), Size::new(cs, cs), glow);
             }
         }
-        // L2: peek target gets a brighter outline.
+        // L2: golden peek outline around the revealed peek target.
         if mem.peek_target == Some(i) {
             let stroke = canvas::Stroke::default()
-                .with_color(Color::from_rgba(1.0, 0.9, 0.4, 0.9))
+                .with_color(Color::from_rgba(1.0, 0.9, 0.4, 0.95))
                 .with_width(3.0);
-            frame.stroke_rectangle(Point::new(x + 1.0, y + 1.0), Size::new(cs - 2.0, cs - 2.0), stroke);
+            frame.stroke_rectangle(Point::new(x + 1.5, y + 1.5), Size::new(cs - 3.0, cs - 3.0), stroke);
         }
     }
 }
 
-/// Draw a single memory card in its current state.
-fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: &Card) {
+/// Draw a single memory card in its current state (`revealed` overrides `FaceDown` for L2 peek).
+fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: &Card, revealed: bool) {
+    if revealed {
+        draw_memory_card_face(frame, x, y, size, card.pattern_id);
+        return;
+    }
     match card.state {
         CardState::FaceDown => {
             // Wood-tone card back — uniform, no pattern revealed.
@@ -759,34 +1036,22 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
                 Color::from_rgb(0.55, 0.42, 0.30),
                 TextureSig::plain(),
             );
-            // Decorative cross-hatch to read as a "card back".
+            // Decorative cross-hatch to read as a card back.
             let line_color = Color::from_rgba(0.4, 0.3, 0.2, 0.3);
             let stroke = canvas::Stroke::default().with_color(line_color).with_width(1.0);
             let mid = size / 2.0;
+            let inset = (size * 0.12).min(8.0);
             frame.stroke(
-                &canvas::Path::line(Point::new(x + 8.0, y + mid), Point::new(x + size - 8.0, y + mid)),
+                &canvas::Path::line(Point::new(x + inset, y + mid), Point::new(x + size - inset, y + mid)),
                 stroke,
             );
             frame.stroke(
-                &canvas::Path::line(Point::new(x + mid, y + 8.0), Point::new(x + mid, y + size - 8.0)),
+                &canvas::Path::line(Point::new(x + mid, y + inset), Point::new(x + mid, y + size - inset)),
                 stroke,
             );
         }
         CardState::FaceUp => {
-            let color = pattern_color(card.pattern_id);
-            draw_wood_cell(frame, x, y, size, color, TextureSig::plain());
-            // Pattern id label — large centered digit (UI layer draws text
-            // via canvas::Text in iced 0.13).
-            frame.fill_text(canvas::Text {
-                content: format!("{}", card.pattern_id + 1),
-                position: Point::new(x + size / 2.0, y + size / 2.0),
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.9),
-                size: iced::Pixels(size * 0.4),
-                font: iced::Font::DEFAULT,
-                horizontal_alignment: iced::alignment::Horizontal::Center,
-                vertical_alignment: iced::alignment::Vertical::Center,
-                ..Default::default()
-            });
+            draw_memory_card_face(frame, x, y, size, card.pattern_id);
         }
         CardState::Matched => {
             draw_wood_cell(
@@ -812,9 +1077,29 @@ const SOKO_FLOOR_COLOR: Color = Color::from_rgb(0.93, 0.90, 0.85);
 const SOKO_GOAL_COLOR: Color = Color::from_rgba(0.30, 0.65, 0.35, 0.25);
 const SOKO_BOX_COLOR: Color = Color::from_rgb(0.72, 0.52, 0.32);
 const SOKO_BOX_ON_GOAL_COLOR: Color = Color::from_rgb(0.45, 0.62, 0.35);
+const SOKO_BOX_DEADLOCK_COLOR: Color = Color::from_rgb(0.820, 0.353, 0.282); // warm terracotta warning
+const SOKO_BOX_DEADLOCK_BORDER: Color = Color::from_rgba(0.960, 0.480, 0.380, 0.95);
 const SOKO_PLAYER_COLOR: Color = Color::from_rgb(0.35, 0.55, 0.80);
 
+/// Whether `cell` is orthogonally adjacent to `player` (valid click-to-move target).
+fn is_orthogonally_adjacent(player: (usize, usize), cell: (usize, usize)) -> bool {
+    player.0.abs_diff(cell.0) + player.1.abs_diff(cell.1) == 1
+}
+
+/// Draw the Sokoban warehouse board (walls, goals, boxes with deadlock warning, and player).
 pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
+    draw_sokoban_board_with_hover(frame, state, None);
+}
+
+/// Draw the Sokoban board with an optional hover highlight (`SokobanCanvasState.hover_cell`).
+///
+/// Boxes reported by `state.deadlocked_boxes()` are rendered in terracotta with a warning border
+/// and corner cross so stuck crates are immediately visible without relying on hue alone.
+pub fn draw_sokoban_board_with_hover(
+    frame: &mut canvas::Frame,
+    state: &SokobanState,
+    hover_cell: Option<(usize, usize)>,
+) {
     let lvl = &state.level;
     let board_w = lvl.width as f32 * SOKO_CELL_SIZE;
     let board_h = lvl.height as f32 * SOKO_CELL_SIZE;
@@ -858,22 +1143,84 @@ pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
         }
     }
 
+    let deadlocked = state.deadlocked_boxes();
     for &(br, bc) in &state.boxes {
         let x = SOKO_BOARD_OFFSET_X + bc as f32 * SOKO_CELL_SIZE;
         let y = SOKO_BOARD_OFFSET_Y + br as f32 * SOKO_CELL_SIZE;
         let on_goal = lvl.is_goal(br, bc);
-        let color = if on_goal {
+        let is_deadlocked = deadlocked.contains(&(br, bc));
+        let color = if is_deadlocked {
+            SOKO_BOX_DEADLOCK_COLOR
+        } else if on_goal {
             SOKO_BOX_ON_GOAL_COLOR
         } else {
             SOKO_BOX_COLOR
         };
         draw_wood_cell(frame, x, y, SOKO_CELL_SIZE, color, TextureSig::plain());
+        if is_deadlocked {
+            let warn_stroke = canvas::Stroke::default()
+                .with_color(SOKO_BOX_DEADLOCK_BORDER)
+                .with_width(2.5);
+            frame.stroke_rectangle(
+                Point::new(x + 2.0, y + 2.0),
+                Size::new(SOKO_CELL_SIZE - 4.0, SOKO_CELL_SIZE - 4.0),
+                warn_stroke,
+            );
+            // Diagonal warning mark for non-hue redundancy.
+            let mark_stroke = canvas::Stroke::default()
+                .with_color(Color::from_rgba(TEXT_CREAM.r, TEXT_CREAM.g, TEXT_CREAM.b, 0.85))
+                .with_width(2.0)
+                .with_line_cap(canvas::LineCap::Round);
+            let pad = SOKO_CELL_SIZE * 0.28;
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + pad, y + pad),
+                    Point::new(x + SOKO_CELL_SIZE - pad, y + SOKO_CELL_SIZE - pad),
+                ),
+                mark_stroke,
+            );
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + SOKO_CELL_SIZE - pad, y + pad),
+                    Point::new(x + pad, y + SOKO_CELL_SIZE - pad),
+                ),
+                mark_stroke,
+            );
+        }
     }
 
     let (pr, pc) = state.player;
     let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
     let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
     draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR, TextureSig::plain());
+
+    // Subtle hover highlight for non-wall cells (stronger ring when click-to-move adjacent).
+    if let Some((hr, hc)) = hover_cell {
+        if hr < lvl.height && hc < lvl.width && !lvl.is_wall(hr, hc) {
+            let hx = SOKO_BOARD_OFFSET_X + hc as f32 * SOKO_CELL_SIZE;
+            let hy = SOKO_BOARD_OFFSET_Y + hr as f32 * SOKO_CELL_SIZE;
+            let adjacent = is_orthogonally_adjacent(state.player, (hr, hc));
+            let fill = if adjacent {
+                Color::from_rgba(0.910, 0.769, 0.290, 0.22) // honey tint for clickable neighbor
+            } else {
+                Color::from_rgba(TEXT_CREAM.r, TEXT_CREAM.g, TEXT_CREAM.b, 0.12)
+            };
+            let border_color = if adjacent {
+                Color::from_rgba(0.910, 0.769, 0.290, 0.78)
+            } else {
+                Color::from_rgba(TEXT_CREAM.r, TEXT_CREAM.g, TEXT_CREAM.b, 0.35)
+            };
+            let stroke = canvas::Stroke::default()
+                .with_color(border_color)
+                .with_width(if adjacent { 2.0 } else { 1.2 });
+            frame.fill_rectangle(Point::new(hx, hy), Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE), fill);
+            frame.stroke_rectangle(
+                Point::new(hx + 1.0, hy + 1.0),
+                Size::new(SOKO_CELL_SIZE - 2.0, SOKO_CELL_SIZE - 2.0),
+                stroke,
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -964,5 +1311,96 @@ mod tests {
             last < 0.5,
             "alpha should be well into fade-out at last frame, got {last}"
         );
+    }
+
+    #[test]
+    fn memory_peek_reveals_face_down_target_only() {
+        let down = Card {
+            pattern_id: 3,
+            state: CardState::FaceDown,
+        };
+        let up = Card {
+            pattern_id: 3,
+            state: CardState::FaceUp,
+        };
+        let matched = Card {
+            pattern_id: 3,
+            state: CardState::Matched,
+        };
+        assert!(should_reveal_memory_card(&down, 4, Some(4)));
+        assert!(!should_reveal_memory_card(&down, 4, Some(5)));
+        assert!(!should_reveal_memory_card(&down, 4, None));
+        assert!(should_reveal_memory_card(&up, 4, None));
+        assert!(!should_reveal_memory_card(&matched, 4, Some(4)));
+    }
+
+    #[test]
+    fn memory_grid_layout_guards_zero_dimensions() {
+        assert!(compute_memory_grid_layout(0, 4, Size::new(800.0, 500.0)).is_none());
+        assert!(compute_memory_grid_layout(4, 0, Size::new(800.0, 500.0)).is_none());
+        assert!(compute_memory_grid_layout(0, 0, Size::new(800.0, 500.0)).is_none());
+    }
+
+    #[test]
+    fn memory_grid_layout_hard_fits_600px_window_and_scales_when_tight() {
+        // Hard (5×6) fits inside the available canvas height of a 600px min-height window (~512px).
+        let nominal = compute_memory_grid_layout(5, 6, Size::new(860.0, 512.0)).expect("valid 5x6 layout");
+        assert_eq!(nominal.card_size, MEM_CARD_SIZE);
+        let total_h = nominal.offset_y * 2.0 + 5.0 * nominal.card_size + 4.0 * nominal.gap;
+        assert!(total_h <= 512.0, "Hard grid ({total_h}px) must fit inside 512px canvas");
+
+        // Tighter canvas bounds dynamically scale cards down so the grid never clips.
+        let tight = compute_memory_grid_layout(5, 6, Size::new(500.0, 340.0)).expect("scaled 5x6 layout");
+        assert!(tight.card_size < MEM_CARD_SIZE, "tight bounds must shrink card_size");
+        let tight_w = tight.offset_x * 2.0 + 6.0 * tight.card_size + 5.0 * tight.gap;
+        let tight_h = tight.offset_y * 2.0 + 5.0 * tight.card_size + 4.0 * tight.gap;
+        assert!(tight_w <= 500.5, "scaled width {tight_w} must not clip 500px");
+        assert!(tight_h <= 340.5, "scaled height {tight_h} must not clip 340px");
+    }
+
+    #[test]
+    fn memory_palette_has_15_pairwise_distinct_colors() {
+        assert_eq!(MEMORY_PALETTE.len(), 15);
+        for i in 0..15 {
+            for j in (i + 1)..15 {
+                let a = pattern_color(i);
+                let b = pattern_color(j);
+                let dist = (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs();
+                assert!(dist > 0.10, "memory pattern colors {i} and {j} are too close ({dist})");
+            }
+        }
+    }
+
+    #[test]
+    fn tray_panel_height_grows_for_tall_rotated_inventory() {
+        let mut blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().enumerate().collect();
+        // Rotate every block so tall shapes stretch column height beyond a fixed 400px box.
+        for (_, b) in &mut blocks {
+            b.rotate_cw();
+        }
+        let layout = compute_tray_layout(&blocks, 560.0);
+        let min_h = 6.0 * CELL_SIZE + 20.0;
+        let panel_h = compute_tray_panel_height(&layout, &blocks, min_h);
+        let panel_bottom = (BOARD_OFFSET_Y - 10.0) + panel_h;
+        for (id, _bx, by) in &layout {
+            let block = &blocks.iter().find(|(bid, _)| bid == id).unwrap().1;
+            let max_row = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+            let block_bottom = by + (max_row + 1.0) * TRAY_CELL_SIZE;
+            assert!(
+                block_bottom <= panel_bottom,
+                "block {id} bottom ({block_bottom}) clipped past tray panel bottom ({panel_bottom})"
+            );
+        }
+    }
+
+    #[test]
+    fn sokoban_orthogonal_adjacency_helper() {
+        assert!(is_orthogonally_adjacent((2, 2), (1, 2)));
+        assert!(is_orthogonally_adjacent((2, 2), (3, 2)));
+        assert!(is_orthogonally_adjacent((2, 2), (2, 1)));
+        assert!(is_orthogonally_adjacent((2, 2), (2, 3)));
+        assert!(!is_orthogonally_adjacent((2, 2), (2, 2)));
+        assert!(!is_orthogonally_adjacent((2, 2), (1, 1)));
+        assert!(!is_orthogonally_adjacent((2, 2), (4, 2)));
     }
 }

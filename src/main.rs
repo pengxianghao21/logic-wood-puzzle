@@ -31,11 +31,15 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     PuzzleApp {
         tiling,
         memory: games::memory::MemoryState::new(),
+        memory_last_tick: None,
+        memory_status: None,
         sokoban: sokoban::SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
         soko_phase: SokoShellPhase::LevelSelection,
+        soko_start_time: None,
         active_game: core::GameKind::Tiling,
         on_home: !show_tutorial,
         meta,
+        checkin_bonus: 0,
         pattern_select: false,
         show_settings: false,
         solver_task: None,
@@ -86,6 +90,7 @@ fn main() -> Result<(), iced::Error> {
     let cjk_available = font_info.is_some();
 
     let mut app = iced::application(PuzzleApp::title, PuzzleApp::update, PuzzleApp::view)
+        .theme(|_| iced::Theme::Dark)
         .subscription(PuzzleApp::subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(1000.0, 640.0),
@@ -94,6 +99,7 @@ fn main() -> Result<(), iced::Error> {
         });
 
     if let Some((font_data, family_name)) = font_info {
+        ui::set_cjk_font_family(family_name);
         let font_data: &'static [u8] = Box::leak(font_data.into_boxed_slice());
         app = app.font(font_data).default_font(iced::Font {
             family: iced::font::Family::Name(family_name),
@@ -101,7 +107,11 @@ fn main() -> Result<(), iced::Error> {
         });
     }
 
-    app.run_with(move || (build_initial_state(cjk_available), iced::Task::none()))
+    app.run_with(move || {
+        let mut state = build_initial_state(cjk_available);
+        state.run_startup_checkin();
+        (state, iced::Task::none())
+    })
 }
 
 #[cfg(test)]

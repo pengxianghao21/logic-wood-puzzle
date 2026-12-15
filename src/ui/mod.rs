@@ -8,17 +8,20 @@
 mod draw;
 
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, row, text, Canvas};
+use iced::widget::{button, canvas, column, container, row, scrollable, text, Canvas};
 use iced::{keyboard, mouse, Color, Element, Length, Rectangle, Renderer, Subscription, Task, Theme};
 
-use crate::core::{deadlock_threshold, CompletionReport, Game, GameKind, HintLevel, ProgressionSink, Tier};
+use crate::core::{
+    deadlock_threshold, hint_cost, resolve_hint, star_from_hint_max, CompletionReport, Game, GameKind, HintLevel,
+    Language, ProgressionSink, Tier,
+};
 use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
 use crate::games::sokoban::i18n::I18n as SokoI18n;
 use crate::games::sokoban::i18n::I18nKey as SokoI18nKey;
-use crate::games::sokoban::level::Direction;
+use crate::games::sokoban::level::{Difficulty as SokoDifficulty, Direction};
 use crate::games::sokoban::state::{MoveOutcome, SokobanPhase};
 use crate::games::sokoban::{self, SokobanCanvasState, SokobanState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
@@ -99,10 +102,86 @@ pub(super) const TEXT_SUCCESS: Color = Color {
     b: 0.478,
     a: 1.0,
 };
+/// Warm walnut page background so `TEXT_CREAM` has high contrast on every screen.
+const DARK_WOOD_BG: Color = Color {
+    r: 0.122, // #1F1812
+    g: 0.094,
+    b: 0.071,
+    a: 1.0,
+};
+/// Dark wood modal surface for overlays, victory cards, and the home Meta HUD.
+const MODAL_PANEL_BG: Color = Color {
+    r: 0.227, // #3A2318
+    g: 0.137,
+    b: 0.094,
+    a: 0.96,
+};
+/// Warm carved-wood accent border for modals and HUD cards.
+const MODAL_BORDER: Color = Color {
+    r: 0.722, // #B9783E
+    g: 0.471,
+    b: 0.243,
+    a: 0.85,
+};
+/// Warm honey accent for deadlock nudges, stars, and active solver status.
+const ACCENT_GOLD: Color = Color {
+    r: 0.910, // #E8C44A
+    g: 0.769,
+    b: 0.290,
+    a: 1.0,
+};
+/// Muted warm cream for secondary labels and planned/disabled badges.
+const TEXT_MUTED: Color = Color {
+    r: 0.760,
+    g: 0.690,
+    b: 0.600,
+    a: 1.0,
+};
+
+/// Dark-wood page container style ensuring `TEXT_CREAM` stays readable across all views.
+fn dark_wood_page_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(iced::Background::Color(DARK_WOOD_BG)),
+        text_color: Some(TEXT_CREAM),
+        ..Default::default()
+    }
+}
+
+/// Dark-wood modal/panel container style with warm wood border and drop shadow.
+fn dark_wood_panel_style(border_color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_theme: &Theme| container::Style {
+        background: Some(iced::Background::Color(MODAL_PANEL_BG)),
+        text_color: Some(TEXT_CREAM),
+        border: iced::Border {
+            color: border_color,
+            width: 1.5,
+            radius: 10.0.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
+    }
+}
+
+/// Family name of the CJK font actually loaded at startup (populated by `main.rs`).
+static LOADED_CJK_FONT: OnceLock<&'static str> = OnceLock::new();
+
+/// Record the actual CJK font family discovered and registered by `main.rs`.
+pub fn set_cjk_font_family(name: &'static str) {
+    let _ = LOADED_CJK_FONT.set(name);
+}
 
 pub(super) fn cjk_font(cjk_available: bool) -> iced::Font {
     if !cjk_available {
         return iced::Font::DEFAULT;
+    }
+    if let Some(&family_name) = LOADED_CJK_FONT.get() {
+        return iced::Font {
+            family: iced::font::Family::Name(family_name),
+            ..iced::Font::DEFAULT
+        };
     }
     #[cfg(target_os = "macos")]
     {
@@ -170,7 +249,7 @@ pub struct SolverTaskState {
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectMode(GameMode),
-    StartDrag(usize),
+    StartDrag(usize, f32, f32),
     DragMove(f32, f32),
     EndDrag,
     RotateBlock,
@@ -180,7 +259,7 @@ pub enum Message {
     RequestHint,
     RequestSolution,
     NextLevel,
-    PickUpBlock(usize),
+    PickUpBlock(usize, f32, f32),
     ReturnBlockToTray(usize),
     RotateHovered(usize),
     FlipHovered(usize),
@@ -218,6 +297,7 @@ pub enum Message {
     SokoBackToLevels,
     // --- Collection shell ---
     BackToHome,
+    SelectTier(Tier),
     /// Background solver spinner animation tick.
     SolverTick,
     /// User clicked "Cancel" to abort the current background solve.
@@ -258,11 +338,19 @@ impl From<SolveOutcome> for SolveResult {
 pub struct PuzzleApp {
     pub tiling: TilingState,
     pub memory: MemoryState,
+    /// Wall-clock timestamp of the previous Memory Match tick (drives real-time `dt`).
+    pub memory_last_tick: Option<Instant>,
+    /// Transient status message shown in Memory Match (e.g. hint disabled/downgraded).
+    pub memory_status: Option<String>,
     pub sokoban: SokobanState,
     pub soko_phase: SokoShellPhase,
+    /// Level start timestamp for Sokoban completion elapsed reporting.
+    pub soko_start_time: Option<Instant>,
     pub active_game: GameKind,
     pub on_home: bool,
     pub meta: MetaState,
+    /// Coins awarded by today's startup check-in (0 if already checked in today).
+    pub checkin_bonus: u32,
     pub pattern_select: bool,
     pub show_settings: bool,
     pub solver_task: Option<SolverTaskState>,
@@ -274,6 +362,47 @@ impl PuzzleApp {
         String::from("益智木质拼图 - Logic Wood Puzzle")
     }
 
+    /// Run the daily check-in at application startup and record today's bonus for the home HUD.
+    pub fn run_startup_checkin(&mut self) -> u32 {
+        let award = self.meta.checkin_now();
+        self.checkin_bonus = award;
+        award
+    }
+
+    /// Check whether a tiling save file exists in `self.meta.data_dir`.
+    fn has_save_file(&self) -> bool {
+        self.meta
+            .data_dir
+            .as_deref()
+            .map(|dir| dir.join("save.json").exists())
+            .unwrap_or(false)
+    }
+
+    /// Compute the board snap position for a dragged block centered at canvas pixel `(x, y)`.
+    fn compute_drag_snap(&self, block: &Block, x: f32, y: f32) -> Option<BoardPos> {
+        let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
+        let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
+        let min_c = block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
+        let max_c = block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
+        let half_w = (max_c - min_c + 1.0) * CELL_SIZE / 2.0;
+        let half_h = (max_r - min_r + 1.0) * CELL_SIZE / 2.0;
+        let bx = x - BOARD_OFFSET_X - half_w + CELL_SIZE / 2.0;
+        let by = y - BOARD_OFFSET_Y - half_h + CELL_SIZE / 2.0;
+        let board_w = self.tiling.board.active_cols as f32 * CELL_SIZE;
+        let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
+        if bx >= -CELL_SIZE && by >= -CELL_SIZE && bx < board_w && by < board_h {
+            Some(snap_to_grid(
+                bx.max(0.0),
+                by.max(0.0),
+                CELL_SIZE,
+                self.tiling.board.rows,
+                self.tiling.board.active_cols,
+            ))
+        } else {
+            None
+        }
+    }
+
     /// Whether a board completion should trigger level-completion (coin/star
     /// award). FreePlay (creative sandbox) never awards — it's not a challenge.
     fn awards_completion(&self, is_win: bool) -> bool {
@@ -282,17 +411,16 @@ impl PuzzleApp {
 
     /// Complete the current tiling level via the single meta entry point
     /// (`MetaState::complete_level`). `auto_solved` marks an L4 SolutionAnim
-    /// completion (0★); otherwise the hint-max is derived from `hint_level`.
+    /// completion (0★); otherwise `hint_max` is read from the monotonic
+    /// `self.tiling.max_hint_used` (never reset on drag, unaffected by passive nudges).
     fn complete_tiling_level(&mut self, auto_solved: bool) {
+        if auto_solved {
+            self.tiling.record_hint_used(HintLevel::L4);
+        }
         let hint_max = if auto_solved {
             Some(HintLevel::L4)
         } else {
-            match self.tiling.hint_level {
-                0 => None,
-                1 => Some(HintLevel::L1),
-                2 => Some(HintLevel::L2),
-                _ => Some(HintLevel::L3),
-            }
+            self.tiling.max_hint_used
         };
         let report = CompletionReport {
             level_key: TilingState::mode_key(&self.tiling.mode),
@@ -302,6 +430,15 @@ impl PuzzleApp {
             tier: self.meta.tier,
         };
         self.meta.complete_level(report);
+        self.tiling.phase = GamePhase::Won;
+        self.tiling.spawn_win_particles();
+        if self.meta.sound_enabled {
+            sound::play(SoundEffect::Win);
+        }
+    }
+
+    /// Celebrate completing a Creative Mode pattern without awarding coins or stars.
+    fn complete_creative_tiling(&mut self) {
         self.tiling.phase = GamePhase::Won;
         self.tiling.spawn_win_particles();
         if self.meta.sound_enabled {
@@ -361,6 +498,7 @@ impl PuzzleApp {
                     crate::core::HintResult::Ok(cells) => {
                         self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
                         self.tiling.hint_level = 1;
+                        self.tiling.record_hint_used(HintLevel::L1);
                         self.tiling.status_message = Some(I18n::t(&lang, I18nKey::HintL1).to_string());
                     }
                     crate::core::HintResult::DeadEnd => {
@@ -377,6 +515,7 @@ impl PuzzleApp {
                     crate::core::HintResult::Ok((block_id, block_type)) => {
                         self.tiling.hint_highlight = Some(HintHighlight::Direction { block_id, block_type });
                         self.tiling.hint_level = 2;
+                        self.tiling.record_hint_used(HintLevel::L2);
                         self.tiling.status_message = Some(I18n::t(&lang, I18nKey::HintL2).to_string());
                     }
                     crate::core::HintResult::DeadEnd => {
@@ -447,14 +586,14 @@ impl PuzzleApp {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        // SolveDone/HintDone apply against the board snapshot taken at spawn;
-        // letting the user mutate the board mid-solve would diverge live state
-        // from that snapshot and corrupt the animation (lost/duplicated blocks).
-        if self.solver_task.is_some()
+        // SolveDone/HintDone and SolutionAnimTick apply against a fixed snapshot;
+        // letting the user mutate the board mid-solve or mid-auto-solve would
+        // diverge live state and corrupt placements (lost/duplicated blocks).
+        if (self.solver_task.is_some() || self.tiling.solution_anim.is_some())
             && matches!(
                 message,
-                Message::StartDrag(_)
-                    | Message::PickUpBlock(_)
+                Message::StartDrag(_, _, _)
+                    | Message::PickUpBlock(_, _, _)
                     | Message::ReturnBlockToTray(_)
                     | Message::DragMove(_, _)
                     | Message::EndDrag
@@ -492,18 +631,30 @@ impl PuzzleApp {
             }
             Message::NewGame => {
                 self.cancel_active_solver();
-                self.tiling.save_game(&self.meta);
+                // Only save in-progress games; never overwrite save.json with an already-won board.
+                if self.tiling.phase == GamePhase::Playing {
+                    self.tiling.save_game(&self.meta);
+                }
                 self.tiling.new_game();
                 self.on_home = true;
             }
             Message::Undo => {
-                self.tiling.undo();
+                if self.tiling.dragging.is_none() {
+                    self.tiling.undo();
+                }
             }
             Message::Redo => {
-                self.tiling.redo();
+                if self.tiling.dragging.is_none() {
+                    self.tiling.redo();
+                }
             }
             Message::ToggleLanguage => {
-                self.meta.toggle_language();
+                if self.meta.cjk_available {
+                    self.meta.toggle_language();
+                }
+            }
+            Message::SelectTier(tier) => {
+                self.meta.tier = tier;
             }
             Message::ToggleSound => {
                 self.meta.sound_enabled = !self.meta.sound_enabled;
@@ -512,7 +663,9 @@ impl PuzzleApp {
                 self.meta.show_help = !self.meta.show_help;
             }
             Message::SaveGame => {
-                self.tiling.save_game(&self.meta);
+                if self.tiling.phase == GamePhase::Playing {
+                    self.tiling.save_game(&self.meta);
+                }
             }
             Message::LoadGame => {
                 if self.tiling.load_game(&mut self.meta) {
@@ -521,7 +674,10 @@ impl PuzzleApp {
                 }
             }
             Message::Tick => {
-                self.tiling.tick_timer(&mut self.meta);
+                if !self.on_home && self.active_game == GameKind::Tiling {
+                    self.tiling.tick_timer(&mut self.meta);
+                    self.check_deadlock_nudge();
+                }
                 if let Some(ref mut anim) = self.tiling.place_anim {
                     anim.frames_remaining = anim.frames_remaining.saturating_sub(1);
                     if anim.frames_remaining == 0 {
@@ -529,11 +685,22 @@ impl PuzzleApp {
                     }
                 }
                 self.tiling.tick_win_anim();
-                // Memory: advance preview countdown + mismatch auto-resolve.
-                if self.active_game == GameKind::Memory {
-                    self.memory.tick(1.0 / 60.0);
+                // Memory: advance preview countdown, timed hint visuals, and mismatch auto-resolve
+                // using real wall-clock delta (clamped to avoid large jumps after OS sleep).
+                if !self.on_home
+                    && self.active_game == GameKind::Memory
+                    && matches!(self.memory.phase, MemoryPhase::Preview | MemoryPhase::Playing)
+                {
+                    let now = Instant::now();
+                    let dt = self
+                        .memory_last_tick
+                        .map(|prev| now.saturating_duration_since(prev).as_secs_f64().clamp(0.0, 0.1))
+                        .unwrap_or(1.0 / 60.0);
+                    self.memory_last_tick = Some(now);
+                    self.memory.tick(dt);
+                } else {
+                    self.memory_last_tick = None;
                 }
-                self.check_deadlock_nudge();
             }
             Message::ShowPatternSelect => {
                 self.pattern_select = true;
@@ -559,13 +726,13 @@ impl PuzzleApp {
                     if let Some(next_step) = next {
                         self.tiling.phase = GamePhase::Tutorial(next_step);
                     } else {
-                        Self::mark_tutorial_done();
+                        self.mark_tutorial_done();
                         self.on_home = true;
                     }
                 }
             }
             Message::TutorialSkip => {
-                Self::mark_tutorial_done();
+                self.mark_tutorial_done();
                 self.on_home = true;
             }
             Message::SelectCreativePattern(pattern) => {
@@ -586,23 +753,24 @@ impl PuzzleApp {
                     }
                 }
             }
-            Message::StartDrag(block_id) => {
+            Message::StartDrag(block_id, x, y) => {
                 self.tiling.hint_highlight = None;
                 self.tiling.hint_level = 0;
                 self.tiling.status_message = None;
                 if let Some(idx) = self.tiling.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                     let (id, block) = self.tiling.tray_blocks.remove(idx);
+                    let snap_pos = self.compute_drag_snap(&block, x, y);
                     self.tiling.dragging = Some(DragState {
                         block_id: id,
                         block,
-                        cursor_pos: (0.0, 0.0),
-                        snap_pos: None,
+                        cursor_pos: (x, y),
+                        snap_pos,
                         from_board: false,
                         tray_index: Some(idx),
                     });
                 }
             }
-            Message::PickUpBlock(block_id) => {
+            Message::PickUpBlock(block_id, x, y) => {
                 self.tiling.hint_highlight = None;
                 self.tiling.hint_level = 0;
                 self.tiling.status_message = None;
@@ -613,11 +781,12 @@ impl PuzzleApp {
                         origin: placed.origin,
                     });
                     self.tiling.redo_stack.clear();
+                    let snap_pos = self.compute_drag_snap(&placed.block, x, y);
                     self.tiling.dragging = Some(DragState {
                         block_id: placed.block_id,
                         block: placed.block,
-                        cursor_pos: (0.0, 0.0),
-                        snap_pos: None,
+                        cursor_pos: (x, y),
+                        snap_pos,
                         from_board: true,
                         tray_index: None,
                     });
@@ -635,29 +804,11 @@ impl PuzzleApp {
                 }
             }
             Message::DragMove(x, y) => {
-                if let Some(ref mut drag) = self.tiling.dragging {
-                    drag.cursor_pos = (x, y);
-                    let min_r = drag.block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
-                    let max_r = drag.block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
-                    let min_c = drag.block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
-                    let max_c = drag.block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
-                    let half_w = (max_c - min_c + 1.0) * CELL_SIZE / 2.0;
-                    let half_h = (max_r - min_r + 1.0) * CELL_SIZE / 2.0;
-                    let bx = x - BOARD_OFFSET_X - half_w + CELL_SIZE / 2.0;
-                    let by = y - BOARD_OFFSET_Y - half_h + CELL_SIZE / 2.0;
-                    let board_w = self.tiling.board.active_cols as f32 * CELL_SIZE;
-                    let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
-                    if bx >= -CELL_SIZE && by >= -CELL_SIZE && bx < board_w && by < board_h {
-                        let snap = snap_to_grid(
-                            bx.max(0.0),
-                            by.max(0.0),
-                            CELL_SIZE,
-                            self.tiling.board.rows,
-                            self.tiling.board.active_cols,
-                        );
-                        drag.snap_pos = Some(snap);
-                    } else {
-                        drag.snap_pos = None;
+                if let Some(drag_block) = self.tiling.dragging.as_ref().map(|d| d.block.clone()) {
+                    let snap = self.compute_drag_snap(&drag_block, x, y);
+                    if let Some(ref mut drag) = self.tiling.dragging {
+                        drag.cursor_pos = (x, y);
+                        drag.snap_pos = snap;
                     }
                 }
             }
@@ -677,13 +828,15 @@ impl PuzzleApp {
                                 block_id: drag.block_id,
                                 frames_remaining: 8,
                             });
-                            let is_win = if self.tiling.creative_pattern.is_some() {
-                                self.tiling.check_creative_complete()
-                            } else {
-                                self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full()
-                            };
-                            if self.awards_completion(is_win) {
+                            let is_creative_win =
+                                self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete();
+                            let is_challenge_win = self.tiling.creative_pattern.is_none()
+                                && self.tiling.mode != GameMode::FreePlay
+                                && self.tiling.board.is_full();
+                            if self.awards_completion(is_challenge_win) {
                                 self.complete_tiling_level(false);
+                            } else if is_creative_win {
+                                self.complete_creative_tiling();
                             } else if self.meta.sound_enabled {
                                 sound::play(SoundEffect::Place);
                             }
@@ -720,6 +873,9 @@ impl PuzzleApp {
                     let origin = placed.origin;
                     if self.tiling.board.is_valid_placement(&block, origin) {
                         self.tiling.board.try_place(placed.block_id, &block, origin);
+                        if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
+                            self.complete_creative_tiling();
+                        }
                     } else {
                         block.rotate_cw();
                         block.rotate_cw();
@@ -735,6 +891,9 @@ impl PuzzleApp {
                     let origin = placed.origin;
                     if self.tiling.board.is_valid_placement(&block, origin) {
                         self.tiling.board.try_place(placed.block_id, &block, origin);
+                        if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
+                            self.complete_creative_tiling();
+                        }
                     } else {
                         block.flip_horizontal();
                         self.tiling.board.try_place(placed.block_id, &block, origin);
@@ -771,6 +930,7 @@ impl PuzzleApp {
                                 block,
                                 origin: pos,
                             });
+                            self.tiling.record_hint_used(HintLevel::L3);
                             // hint_level already 3 (set when L3 was requested).
                         } else {
                             self.tiling.status_message =
@@ -838,19 +998,31 @@ impl PuzzleApp {
             }
             // --- Memory Match ---
             Message::SelectGame(kind) => {
+                self.cancel_active_solver();
+                self.tiling.solution_anim = None;
+                self.memory_last_tick = None;
+                self.memory_status = None;
+                if kind == GameKind::Sudoku {
+                    // Sudoku is planned (not yet implemented); stay on home instead of falling through.
+                    self.on_home = true;
+                    return Task::none();
+                }
                 self.active_game = kind;
                 self.on_home = false;
                 match kind {
                     GameKind::Memory => self.memory.phase = MemoryPhase::DifficultySelection,
                     GameKind::Tiling => self.tiling.phase = GamePhase::ModeSelection,
                     GameKind::Sokoban => self.soko_phase = SokoShellPhase::LevelSelection,
-                    GameKind::Sudoku => {}
+                    GameKind::Sudoku => unreachable!(),
                 }
             }
             Message::MemorySelectDifficulty(d) => {
                 self.memory.start_game(d);
+                self.memory_last_tick = Some(Instant::now());
+                self.memory_status = None;
             }
             Message::MemoryFlipCard(idx) => {
+                self.memory_status = None;
                 let flipped_two = self.memory.flipped_this_turn.len() == 1;
                 let accepted = self.memory.flip_card(idx);
                 if accepted && flipped_two {
@@ -868,41 +1040,21 @@ impl PuzzleApp {
                 }
             }
             Message::MemoryHint => {
-                // Single button cycles L1→L2→L3 (PRD §六 tier progression).
-                match self.memory.hint_tier {
-                    0 => {
-                        self.memory.hint_l1();
-                    }
-                    1 => {
-                        // L2: auto-pick the first face-down card as peek target.
-                        if let Some(idx) = self
-                            .memory
-                            .cards
-                            .iter()
-                            .position(|c| c.state == crate::games::memory::CardState::FaceDown)
-                        {
-                            self.memory.hint_l2(idx);
-                        }
-                    }
-                    _ => {
-                        self.memory.hint_l3();
-                        if self.memory.is_won() {
-                            self.complete_memory_level();
-                        }
-                    }
-                }
+                self.handle_memory_hint();
             }
             Message::MemoryAutoSolve => {
-                self.memory.auto_solve();
-                if self.memory.is_won() {
-                    self.complete_memory_level();
-                }
+                self.handle_memory_auto_solve();
             }
             Message::MemoryReset => {
                 self.memory.reset();
+                self.memory_last_tick = None;
+                self.memory_status = None;
             }
             Message::MemoryBackToGames | Message::BackToHome => {
                 self.cancel_active_solver();
+                self.tiling.solution_anim = None;
+                self.memory_last_tick = None;
+                self.memory_status = None;
                 self.pattern_select = false;
                 self.show_settings = false;
                 self.on_home = true;
@@ -912,6 +1064,7 @@ impl PuzzleApp {
                 if let Some(state) = SokobanState::from_key(&key) {
                     self.sokoban = state;
                     self.soko_phase = SokoShellPhase::InGame;
+                    self.soko_start_time = Some(Instant::now());
                 }
             }
             Message::SokoMove(dir) => {
@@ -920,10 +1073,7 @@ impl PuzzleApp {
                     MoveOutcome::Pushed if self.meta.sound_enabled => sound::play(SoundEffect::Place),
                     MoveOutcome::Blocked if self.meta.sound_enabled => sound::play(SoundEffect::Error),
                     MoveOutcome::Won => {
-                        self.meta.record_steps(self.sokoban.level_key(), self.sokoban.steps);
-                        if self.meta.sound_enabled {
-                            sound::play(SoundEffect::Win);
-                        }
+                        self.complete_sokoban_level();
                     }
                     _ => {}
                 }
@@ -932,10 +1082,15 @@ impl PuzzleApp {
                 self.sokoban.undo();
             }
             Message::SokoRedo => {
+                let was_won = self.sokoban.phase == SokobanPhase::Won;
                 self.sokoban.redo();
+                if !was_won && self.sokoban.phase == SokobanPhase::Won {
+                    self.complete_sokoban_level();
+                }
             }
             Message::SokoReset => {
                 self.sokoban.reset();
+                self.soko_start_time = Some(Instant::now());
             }
             Message::SokoBackToLevels => {
                 self.soko_phase = SokoShellPhase::LevelSelection;
@@ -947,24 +1102,133 @@ impl PuzzleApp {
         Task::none()
     }
 
-    /// Record a Memory level completion via the single meta entry point. The
-    /// hint-max is derived from `hint_tier` (0-3) and `auto_solved` (L4).
-    fn complete_memory_level(&mut self) {
-        let hint_max = if self.memory.auto_solved {
-            Some(HintLevel::L4)
-        } else {
-            match self.memory.hint_tier {
-                0 => None,
-                1 => Some(HintLevel::L1),
-                2 => Some(HintLevel::L2),
-                _ => Some(HintLevel::L3),
-            }
+    /// Execute a progressive Memory Match hint (L1 → L2 → L3) gated by the shared
+    /// meta hint economy (`resolve_hint` / `charge_hint`). Never charges coins when
+    /// disabled, downgraded to an already-used tier, or when no valid target exists.
+    fn handle_memory_hint(&mut self) {
+        if self.memory.phase != MemoryPhase::Playing || self.memory.matched_pairs >= self.memory.difficulty.pairs() {
+            return;
+        }
+        let lang = self.meta.language;
+        if self.memory.hint_count >= self.memory.difficulty.hint_limit() {
+            let msg = match lang {
+                Language::Chinese => "本局提示次数已用完",
+                Language::English => "Hint limit reached for this round.",
+            };
+            self.memory_status = Some(msg.to_string());
+            return;
+        }
+        let requested = match self.memory.hint_tier {
+            0 => HintLevel::L1,
+            1 => HintLevel::L2,
+            _ => HintLevel::L3,
         };
+        let Some(resolved) = resolve_hint(requested, self.meta.tier, self.meta.profile.coins) else {
+            self.memory_status = Some(I18n::t(&lang, I18nKey::HintDisabled).to_string());
+            return;
+        };
+        let can_execute = match resolved {
+            HintLevel::L1 => self.memory.hint_tier == 0,
+            HintLevel::L2 => self.memory.hint_tier == 1,
+            HintLevel::L3 => self.memory.hint_tier >= 2,
+            HintLevel::L4 => false,
+        };
+        if !can_execute {
+            let key = if hint_cost(requested, self.meta.tier).is_none() {
+                I18nKey::HintDisabled
+            } else {
+                I18nKey::HintDowngraded
+            };
+            self.memory_status = Some(I18n::t(&lang, key).to_string());
+            return;
+        }
+        // Pre-validate target availability for L2 before charging coins.
+        let l2_target = if resolved == HintLevel::L2 {
+            let candidate = self.memory.cards.iter().enumerate().find_map(|(idx, card)| {
+                if card.state == crate::games::memory::CardState::FaceDown
+                    && !self.memory.flipped_this_turn.contains(&idx)
+                {
+                    Some(idx)
+                } else {
+                    None
+                }
+            });
+            if candidate.is_none() {
+                return;
+            }
+            candidate
+        } else {
+            None
+        };
+
+        let charged = self.meta.charge_hint(resolved, self.meta.tier);
+        debug_assert_eq!(charged, Some(resolved), "resolve_hint and charge_hint disagreed");
+        self.memory_status = None;
+        match resolved {
+            HintLevel::L1 => {
+                self.memory.hint_l1();
+            }
+            HintLevel::L2 => {
+                if let Some(idx) = l2_target {
+                    self.memory.hint_l2(idx);
+                }
+            }
+            HintLevel::L3 => {
+                self.memory.hint_l3();
+                if self.memory.is_won() {
+                    self.complete_memory_level();
+                }
+            }
+            HintLevel::L4 => {}
+        }
+    }
+
+    /// Execute Memory Match L4 auto-solve, gated by `meta.charge_hint(L4, tier)`.
+    fn handle_memory_auto_solve(&mut self) {
+        if self.memory.phase != MemoryPhase::Playing {
+            return;
+        }
+        if self.meta.charge_hint(HintLevel::L4, self.meta.tier).is_none() {
+            self.memory_status = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
+            return;
+        }
+        self.memory_status = None;
+        self.memory.auto_solve();
+        if self.memory.is_won() {
+            self.complete_memory_level();
+        }
+    }
+
+    /// Record a Memory level completion via the single meta entry point, using
+    /// `MemoryState::max_hint_used()` so displayed stars and profile stars match.
+    fn complete_memory_level(&mut self) {
+        self.memory_last_tick = None;
         let report = CompletionReport {
             level_key: self.memory.mode_key(),
             elapsed_secs: self.memory.elapsed_secs,
             hint_count: self.memory.hint_count as u32,
-            hint_max,
+            hint_max: self.memory.max_hint_used(),
+            tier: self.meta.tier,
+        };
+        self.meta.complete_level(report);
+        if self.meta.sound_enabled {
+            sound::play(SoundEffect::Win);
+        }
+    }
+
+    /// Record a Sokoban completion into both `best_steps` and `ProgressionSink::complete_level`.
+    fn complete_sokoban_level(&mut self) {
+        let elapsed_secs = self
+            .soko_start_time
+            .map(|start| start.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        let key = self.sokoban.level_key().to_string();
+        self.meta.record_steps(&key, self.sokoban.steps);
+        let report = CompletionReport {
+            level_key: key,
+            elapsed_secs,
+            hint_count: self.sokoban.hint_count,
+            hint_max: None,
             tier: self.meta.tier,
         };
         self.meta.complete_level(report);
@@ -999,6 +1263,9 @@ impl PuzzleApp {
                 }
             };
         }
+        if self.active_game == GameKind::Sudoku {
+            return self.view_collection_home();
+        }
         match self.tiling.phase {
             GamePhase::ModeSelection => self.view_mode_selection(),
             GamePhase::Tutorial(_) => self.view_tutorial(),
@@ -1013,9 +1280,9 @@ impl PuzzleApp {
             .unwrap_or(false)
     }
 
-    fn mark_tutorial_done() {
-        if let Some(dir) = dirs::data_dir().map(|d| d.join("logic-wood-puzzle")) {
-            let _ = std::fs::create_dir_all(&dir);
+    fn mark_tutorial_done(&self) {
+        if let Some(dir) = self.meta.data_dir.as_deref() {
+            let _ = std::fs::create_dir_all(dir);
             let _ = std::fs::write(dir.join("tutorial_done"), "1");
         }
     }
@@ -1065,16 +1332,72 @@ impl PuzzleApp {
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
     fn view_collection_home(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let total_stars: u32 = self.meta.profile.stars.values().map(|&s| u32::from(s)).sum();
+        let meta_stats = match lang {
+            Language::Chinese => format!(
+                "木币: {}   总星数: {}★   等级: Lv.{} ({} EXP)   连签: {}天",
+                self.meta.profile.coins,
+                total_stars,
+                self.meta.profile.level,
+                self.meta.profile.exp,
+                self.meta.profile.checkin_streak,
+            ),
+            Language::English => format!(
+                "Coins: {}   Stars: {}★   Lv.{} ({} EXP)   Streak: {}d",
+                self.meta.profile.coins,
+                total_stars,
+                self.meta.profile.level,
+                self.meta.profile.exp,
+                self.meta.profile.checkin_streak,
+            ),
+        };
+        let tier_title = match lang {
+            Language::Chinese => "难度档位:",
+            Language::English => "Tier:",
+        };
+        let mut tier_row = row![text(tier_title).size(13).color(TEXT_MUTED)]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+        for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
+            let name = tier_label(lang, tier);
+            let label = if self.meta.tier == tier {
+                format!("\u{2713} {name}")
+            } else {
+                name.to_string()
+            };
+            tier_row = tier_row.push(
+                button(text(label).size(12))
+                    .padding([4, 12])
+                    .on_press(Message::SelectTier(tier)),
+            );
+        }
+
+        let mut meta_col = column![text(meta_stats).size(13).color(TEXT_CREAM), tier_row]
+            .spacing(8)
+            .align_x(iced::Alignment::Center);
+        if self.checkin_bonus > 0 {
+            let bonus_text = match lang {
+                Language::Chinese => format!("\u{1F381} 今日签到奖励: +{} 木币", self.checkin_bonus),
+                Language::English => format!("\u{1F381} Daily Check-in: +{} Coins", self.checkin_bonus),
+            };
+            meta_col = meta_col.push(text(bonus_text).size(13).color(ACCENT_GOLD));
+        }
+        let meta_bar = container(meta_col)
+            .padding([10, 18])
+            .style(dark_wood_panel_style(MODAL_BORDER));
+
         let mut content = column![
-            text(I18n::t(lang, I18nKey::Title)).size(38).color(TEXT_CREAM),
-            text(I18n::t(lang, I18nKey::SelectGame)).size(18).color(TEXT_CREAM),
+            text(I18n::t(lang, I18nKey::Title)).size(36).color(TEXT_CREAM),
+            meta_bar,
+            text(I18n::t(lang, I18nKey::SelectGame)).size(17).color(TEXT_CREAM),
         ]
-        .spacing(14)
+        .spacing(12)
         .align_x(iced::Alignment::Center);
 
         let levels_label = I18n::t(lang, I18nKey::Levels);
@@ -1087,33 +1410,45 @@ impl PuzzleApp {
                     .spacing(2)
                     .align_x(iced::Alignment::Center),
             )
-            .padding([14, 36])
+            .padding([12, 36])
             .on_press(Message::SelectGame(plugin.id()));
             content = content.push(btn);
         }
 
-        let has_save = MetaState::data_dir_has_save();
-        if has_save {
+        // Sudoku is forward-declared in GameKind; display as planned/disabled instead of falling through.
+        let sudoku_label = match lang {
+            Language::Chinese => "数独 · 敬请期待",
+            Language::English => "Sudoku · Coming Soon",
+        };
+        content = content.push(button(text(sudoku_label).size(14).color(TEXT_MUTED)).padding([8, 28]));
+
+        if self.has_save_file() {
             content = content.push(
-                button(text(I18n::t(lang, I18nKey::Continue)).size(16))
-                    .padding([10, 24])
+                button(text(I18n::t(lang, I18nKey::Continue)).size(15))
+                    .padding([8, 24])
                     .on_press(Message::LoadGame),
             );
         }
 
-        content = content.push(btn_lang_button(lang));
+        content = content.push(btn_lang_button(lang, self.meta.cjk_available));
 
-        container(content)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
-            .into()
+        container(scrollable(
+            container(content)
+                .width(Length::Fill)
+                .padding(20)
+                .align_x(iced::alignment::Horizontal::Center),
+        ))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .style(dark_wood_page_style)
+        .into()
     }
 
     fn view_mode_selection(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let has_save = MetaState::data_dir_has_save();
+        let has_save = self.has_save_file();
 
         let game_label = self
             .meta
@@ -1138,9 +1473,7 @@ impl PuzzleApp {
         let btn_back = button(text(back_label).size(13))
             .padding([6, 14])
             .on_press(Message::BackToHome);
-        let btn_lang = button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
-            .padding([6, 14])
-            .on_press(Message::ToggleLanguage);
+        let btn_lang = btn_lang_button(lang, self.meta.cjk_available);
 
         let mut content = column![
             text(game_label).size(28).color(TEXT_CREAM),
@@ -1167,6 +1500,7 @@ impl PuzzleApp {
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
@@ -1217,13 +1551,14 @@ impl PuzzleApp {
             content = content.push(b);
         }
         content = content.push(btn_back);
-        content = content.push(btn_lang_button(lang));
+        content = content.push(btn_lang_button(lang, self.meta.cjk_available));
 
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
@@ -1232,7 +1567,10 @@ impl PuzzleApp {
         let pairs = self.memory.difficulty.pairs();
         // Hide timer during Preview (PRD §5.3: timer not meaningful until play).
         let timer_str = if self.memory.phase == MemoryPhase::Preview {
-            "Preview".to_string()
+            match lang {
+                Language::Chinese => "预览中...".to_string(),
+                Language::English => "Preview".to_string(),
+            }
         } else {
             format!("{:.0}s", self.memory.elapsed_secs)
         };
@@ -1247,8 +1585,13 @@ impl PuzzleApp {
             timer_str,
         );
         let hint_label = format!("\u{2728} {}", MemoryI18n::t(lang, MemoryI18nKey::Hint));
+        let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
         let reset_label = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
         let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
+        let can_hint =
+            self.memory.phase == MemoryPhase::Playing && self.memory.hint_count < self.memory.difficulty.hint_limit();
+        let can_auto_solve =
+            self.memory.phase == MemoryPhase::Playing && hint_cost(HintLevel::L4, self.meta.tier).is_some();
 
         let header = row![
             text(MemoryI18n::t(lang, MemoryI18nKey::Title))
@@ -1256,34 +1599,52 @@ impl PuzzleApp {
                 .color(TEXT_CREAM),
             text(stats).size(14).color(TEXT_CREAM),
             button(text(hint_label).size(13))
-                .padding([6, 14])
-                .on_press(Message::MemoryHint),
+                .padding([6, 12])
+                .on_press_maybe(if can_hint { Some(Message::MemoryHint) } else { None }),
+            button(text(solve_label).size(13))
+                .padding([6, 12])
+                .on_press_maybe(if can_auto_solve {
+                    Some(Message::MemoryAutoSolve)
+                } else {
+                    None
+                }),
             button(text(reset_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::MemoryReset),
             button(text(back_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::MemoryBackToGames),
-            btn_lang_button(lang),
+            btn_lang_button(lang, self.meta.cjk_available),
         ]
-        .spacing(10)
+        .spacing(8)
         .align_y(iced::Alignment::Center);
 
-        let cw = self.memory_canvas_width();
-        let ch = self.memory_canvas_height();
-        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
-            .width(Length::Fixed(cw))
-            .height(Length::Fixed(ch));
+        let status_row: Element<'_, Message> = if let Some(ref msg) = self.memory_status {
+            text(msg.as_str()).size(13).color(TEXT_ERROR).into()
+        } else {
+            text("").size(12).into()
+        };
 
-        let content = column![header, game_canvas].spacing(8).padding(20);
+        let game_canvas: Canvas<&PuzzleApp, Message> =
+            canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
 
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        let content = column![header, status_row, game_canvas].spacing(8).padding(16);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(dark_wood_page_style)
+            .into()
     }
 
     fn view_memory_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let stars = self.memory.compute_stars();
-        let star_str = "\u{2605}".repeat(stars as usize);
+        let stars = if self.memory.is_won() {
+            star_from_hint_max(self.memory.max_hint_used())
+        } else {
+            0
+        };
+        let star_str = format_stars(stars);
         let time_str = format!(
             "{}: {:.0}s",
             MemoryI18n::t(lang, MemoryI18nKey::Time),
@@ -1292,40 +1653,33 @@ impl PuzzleApp {
         let play_again = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
         let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
 
-        let content = column![
-            text(MemoryI18n::t(lang, MemoryI18nKey::Congrats))
-                .size(28)
-                .color(TEXT_CREAM),
-            text(star_str).size(40).color(TEXT_CREAM),
-            text(time_str).size(16).color(TEXT_CREAM),
-            button(text(play_again).size(16))
-                .padding([10, 24])
-                .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
-            button(text(back_label).size(13))
-                .padding([6, 14])
-                .on_press(Message::MemoryBackToGames),
-        ]
-        .spacing(16)
-        .align_x(iced::Alignment::Center);
+        let card = container(
+            column![
+                text(MemoryI18n::t(lang, MemoryI18nKey::Congrats))
+                    .size(28)
+                    .color(TEXT_SUCCESS),
+                text(star_str).size(36).color(ACCENT_GOLD),
+                text(time_str).size(16).color(TEXT_CREAM),
+                button(text(play_again).size(16))
+                    .padding([10, 24])
+                    .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
+                button(text(back_label).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::MemoryBackToGames),
+            ]
+            .spacing(16)
+            .align_x(iced::Alignment::Center),
+        )
+        .padding(28)
+        .style(dark_wood_panel_style(MODAL_BORDER));
 
-        container(content)
+        container(card)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
-    }
-
-    fn memory_canvas_width(&self) -> f32 {
-        let gap = 6.0;
-        let grid_w = self.memory.cols as f32 * (draw::MEM_CARD_SIZE + gap);
-        draw::MEM_GRID_OFFSET_X * 2.0 + grid_w
-    }
-
-    fn memory_canvas_height(&self) -> f32 {
-        let gap = 6.0;
-        let grid_h = self.memory.rows as f32 * (draw::MEM_CARD_SIZE + gap);
-        draw::MEM_GRID_OFFSET_Y * 2.0 + grid_h
     }
 
     // === Sokoban views ===
@@ -1333,48 +1687,96 @@ impl PuzzleApp {
     fn view_sokoban_level_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
 
-        let mut content = column![
-            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(32).color(TEXT_CREAM),
-            text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
-                .size(18)
-                .color(TEXT_CREAM),
-        ]
-        .spacing(14)
-        .align_x(iced::Alignment::Center);
+        let mut list = column![].spacing(10).align_x(iced::Alignment::Center);
 
         for level in sokoban::level::library() {
-            let label = format!("{}: {}", level.name, level.key);
+            let tier_name = match level.difficulty {
+                SokoDifficulty::Intro => SokoI18n::t(lang, SokoI18nKey::Intro),
+                SokoDifficulty::Beginner => SokoI18n::t(lang, SokoI18nKey::Beginner),
+                SokoDifficulty::Intermediate => match lang {
+                    Language::Chinese => "中级",
+                    Language::English => "Intermediate",
+                },
+                SokoDifficulty::Advanced => match lang {
+                    Language::Chinese => "高级",
+                    Language::English => "Advanced",
+                },
+            };
+            let number = level.key.rsplit('_').next().unwrap_or("1");
+            let par_str = level
+                .par()
+                .map(|p| format!("{}: {p}", SokoI18n::t(lang, SokoI18nKey::Par)))
+                .unwrap_or_default();
+            let best_str = self
+                .meta
+                .best_steps(&level.key)
+                .map(|b| format!("  ·  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+                .unwrap_or_default();
+            let star_str = self
+                .meta
+                .profile
+                .stars
+                .get(&level.key)
+                .copied()
+                .map(|s| format!("  {}", format_stars(s)))
+                .unwrap_or_default();
+            let label = format!("{tier_name} {number}  ·  {par_str}{best_str}{star_str}");
             let btn = button(text(label).size(15))
-                .padding([8, 20])
+                .padding([8, 22])
                 .on_press(Message::SokoSelectLevel(level.key.clone()));
-            content = content.push(btn);
+            list = list.push(btn);
         }
 
         let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
-        content = content.push(
+        let footer = row![
             button(text(back_label).size(13))
                 .padding([6, 14])
                 .on_press(Message::BackToHome),
-        );
-        content = content.push(btn_lang_button(lang));
+            btn_lang_button(lang, self.meta.cjk_available),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center);
+
+        let content = column![
+            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(30).color(TEXT_CREAM),
+            text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
+                .size(16)
+                .color(TEXT_MUTED),
+            scrollable(
+                container(list)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .height(Length::Fill),
+            footer,
+        ]
+        .spacing(12)
+        .padding(20)
+        .align_x(iced::Alignment::Center);
 
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
     fn view_sokoban_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
 
+        let best_part = self
+            .meta
+            .best_steps(self.sokoban.level_key())
+            .map(|b| format!("   {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+            .unwrap_or_default();
         let stats = format!(
-            "{}: {}   {}: {}",
+            "{}: {}   {}: {}{}",
             SokoI18n::t(lang, SokoI18nKey::Steps),
             self.sokoban.steps,
             SokoI18n::t(lang, SokoI18nKey::Par),
             self.sokoban.par().unwrap_or(0),
+            best_part,
         );
         let undo_label = format!("\u{21A9} {}", SokoI18n::t(lang, SokoI18nKey::Undo));
         let redo_label = format!("\u{21AA} {}", SokoI18n::t(lang, SokoI18nKey::Redo));
@@ -1385,20 +1787,20 @@ impl PuzzleApp {
             text(SokoI18n::t(lang, SokoI18nKey::Title)).size(18).color(TEXT_CREAM),
             text(stats).size(14).color(TEXT_CREAM),
             button(text(undo_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::SokoUndo),
             button(text(redo_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::SokoRedo),
             button(text(reset_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::SokoReset),
             button(text(back_label).size(13))
-                .padding([6, 14])
+                .padding([6, 12])
                 .on_press(Message::BackToHome),
-            btn_lang_button(lang),
+            btn_lang_button(lang, self.meta.cjk_available),
         ]
-        .spacing(10)
+        .spacing(8)
         .align_y(iced::Alignment::Center);
 
         let cw = self.sokoban_canvas_width();
@@ -1409,43 +1811,77 @@ impl PuzzleApp {
 
         let controls = text(SokoI18n::t(lang, SokoI18nKey::Controls))
             .size(12)
-            .color(TEXT_CREAM);
+            .color(TEXT_MUTED);
 
-        let content = column![header, controls, game_canvas].spacing(8).padding(20);
+        let deadlock_banner: Element<'_, Message> = if !self.sokoban.deadlocked_boxes().is_empty() {
+            text(format!("\u{26A0} {}", SokoI18n::t(lang, SokoI18nKey::DeadlockWarn)))
+                .size(14)
+                .color(TEXT_ERROR)
+                .into()
+        } else {
+            text("").size(12).into()
+        };
 
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        let content = column![header, controls, deadlock_banner, game_canvas]
+            .spacing(8)
+            .padding(20);
+
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(dark_wood_page_style)
+            .into()
     }
 
     fn view_sokoban_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
 
+        let best_part = self
+            .meta
+            .best_steps(self.sokoban.level_key())
+            .map(|b| format!("   {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+            .unwrap_or_default();
         let steps_str = format!(
-            "{}: {}   {}: {}",
+            "{}: {}   {}: {}{}",
             SokoI18n::t(lang, SokoI18nKey::Steps),
             self.sokoban.steps,
             SokoI18n::t(lang, SokoI18nKey::Par),
             self.sokoban.par().unwrap_or(0),
+            best_part,
         );
+        let stars = self
+            .meta
+            .profile
+            .stars
+            .get(self.sokoban.level_key())
+            .copied()
+            .unwrap_or(3);
         let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
 
-        let content = column![
-            text(SokoI18n::t(lang, SokoI18nKey::Won)).size(28).color(TEXT_SUCCESS),
-            text(steps_str).size(16).color(TEXT_CREAM),
-            button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(16))
-                .padding([10, 24])
-                .on_press(Message::SokoBackToLevels),
-            button(text(back_label).size(13))
-                .padding([6, 14])
-                .on_press(Message::BackToHome),
-        ]
-        .spacing(16)
-        .align_x(iced::Alignment::Center);
+        let card = container(
+            column![
+                text(SokoI18n::t(lang, SokoI18nKey::Won)).size(28).color(TEXT_SUCCESS),
+                text(format_stars(stars)).size(34).color(ACCENT_GOLD),
+                text(steps_str).size(16).color(TEXT_CREAM),
+                button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(16))
+                    .padding([10, 24])
+                    .on_press(Message::SokoBackToLevels),
+                button(text(back_label).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::BackToHome),
+            ]
+            .spacing(16)
+            .align_x(iced::Alignment::Center),
+        )
+        .padding(28)
+        .style(dark_wood_panel_style(MODAL_BORDER));
 
-        container(content)
+        container(card)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
@@ -1484,11 +1920,13 @@ impl PuzzleApp {
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
+            .style(dark_wood_page_style)
             .into()
     }
 
     fn view_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let busy = self.solver_task.is_some() || self.tiling.solution_anim.is_some();
         let mode_label = match &self.tiling.mode {
             GameMode::FullBoard => I18n::t(lang, I18nKey::FullChallenge).to_string(),
             GameMode::Ladder(level) => {
@@ -1521,30 +1959,27 @@ impl PuzzleApp {
         let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
         let hint_label = format!("\u{2728} {}", I18n::t(lang, I18nKey::Hint));
         let settings_label = "\u{2699}";
-        header =
-            header
-                .push(
-                    button(text(undo_label).size(13))
-                        .padding([6, 14])
-                        .on_press(Message::Undo),
-                )
-                .push(
-                    button(text(redo_label).size(13))
-                        .padding([6, 14])
-                        .on_press(Message::Redo),
-                )
-                .push(button(text(hint_label).size(13)).padding([6, 14]).on_press_maybe(
-                    if self.solver_task.is_some() {
-                        None
-                    } else {
-                        Some(Message::RequestHint)
-                    },
-                ))
-                .push(
-                    button(text(settings_label).size(13))
-                        .padding([6, 14])
-                        .on_press(Message::ToggleSettings),
-                );
+        header = header
+            .push(
+                button(text(undo_label).size(13))
+                    .padding([6, 14])
+                    .on_press_maybe(if busy { None } else { Some(Message::Undo) }),
+            )
+            .push(
+                button(text(redo_label).size(13))
+                    .padding([6, 14])
+                    .on_press_maybe(if busy { None } else { Some(Message::Redo) }),
+            )
+            .push(
+                button(text(hint_label).size(13))
+                    .padding([6, 14])
+                    .on_press_maybe(if busy { None } else { Some(Message::RequestHint) }),
+            )
+            .push(
+                button(text(settings_label).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::ToggleSettings),
+            );
 
         let placed = self.tiling.board.placed_blocks.len();
         let remaining = self.tiling.tray_blocks.len();
@@ -1587,17 +2022,17 @@ impl PuzzleApp {
                     .on_press(Message::NewGame),
                 button(text(solve_label).size(12))
                     .padding([4, 10])
-                    .on_press_maybe(if self.solver_task.is_some() {
-                        None
-                    } else {
-                        Some(Message::RequestSolution)
-                    }),
+                    .on_press_maybe(if busy { None } else { Some(Message::RequestSolution) },),
                 button(text(sound_label).size(12))
                     .padding([4, 10])
                     .on_press(Message::ToggleSound),
                 button(text(I18n::t(lang, I18nKey::LangToggle)).size(12))
                     .padding([4, 10])
-                    .on_press(Message::ToggleLanguage),
+                    .on_press_maybe(if self.meta.cjk_available {
+                        Some(Message::ToggleLanguage)
+                    } else {
+                        None
+                    }),
                 button(text("?").size(12))
                     .padding([4, 10])
                     .on_press(Message::ToggleHelp),
@@ -1626,31 +2061,22 @@ impl PuzzleApp {
         let content = column![header, info_row, settings_row, hint_text, status_row, game_canvas]
             .spacing(6)
             .padding(20);
+        let base_page = container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(dark_wood_page_style);
 
         if self.meta.show_help {
             let help_panel = container(
                 container(
                     column![
-                        text(I18n::t(lang, I18nKey::HelpTitle)).size(15).color(TEXT_CREAM),
+                        text(I18n::t(lang, I18nKey::HelpTitle)).size(15).color(ACCENT_GOLD),
                         text(I18n::t(lang, I18nKey::HelpContent)).size(13).color(TEXT_CREAM),
                     ]
                     .spacing(6),
                 )
-                .padding(12)
-                .style(|_theme: &Theme| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.92))),
-                    border: iced::Border {
-                        color: Color::from_rgba(0.8, 0.8, 0.85, 0.8),
-                        width: 1.0,
-                        radius: 8.0.into(),
-                    },
-                    shadow: iced::Shadow {
-                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.1),
-                        offset: iced::Vector::new(0.0, 2.0),
-                        blur_radius: 8.0,
-                    },
-                    ..Default::default()
-                }),
+                .padding(14)
+                .style(dark_wood_panel_style(MODAL_BORDER)),
             )
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Right)
@@ -1661,8 +2087,7 @@ impl PuzzleApp {
                 left: 0.0,
             });
 
-            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), help_panel,];
-            stack.into()
+            iced::widget::stack![base_page, help_panel].into()
         } else if self.meta.show_break_reminder {
             let reminder_panel = container(
                 container(
@@ -1675,32 +2100,15 @@ impl PuzzleApp {
                     .spacing(12)
                     .align_x(iced::Alignment::Center),
                 )
-                .padding(20)
-                .style(|_theme: &Theme| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.95))),
-                    border: iced::Border {
-                        color: Color::from_rgba(0.7, 0.8, 0.9, 0.8),
-                        width: 1.5,
-                        radius: 12.0.into(),
-                    },
-                    shadow: iced::Shadow {
-                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.15),
-                        offset: iced::Vector::new(0.0, 4.0),
-                        blur_radius: 16.0,
-                    },
-                    ..Default::default()
-                }),
+                .padding(22)
+                .style(dark_wood_panel_style(MODAL_BORDER)),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center);
 
-            let stack = iced::widget::stack![
-                container(content).width(Length::Fill).height(Length::Fill),
-                reminder_panel,
-            ];
-            stack.into()
+            iced::widget::stack![base_page, reminder_panel].into()
         } else if self.tiling.show_deadlock_nudge {
             let nudge_text = nudge_key(self.meta.tier)
                 .map(|k| I18n::t(lang, k).to_string())
@@ -1717,20 +2125,7 @@ impl PuzzleApp {
                     .align_x(iced::Alignment::Center),
                 )
                 .padding(16)
-                .style(|_theme: &Theme| container::Style {
-                    background: Some(iced::Background::Color(Color::from_rgba(1.0, 0.96, 0.82, 0.96))),
-                    border: iced::Border {
-                        color: Color::from_rgba(0.85, 0.70, 0.20, 0.8),
-                        width: 1.5,
-                        radius: 12.0.into(),
-                    },
-                    shadow: iced::Shadow {
-                        color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
-                        offset: iced::Vector::new(0.0, 3.0),
-                        blur_radius: 12.0,
-                    },
-                    ..Default::default()
-                }),
+                .style(dark_wood_panel_style(ACCENT_GOLD)),
             )
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
@@ -1741,10 +2136,9 @@ impl PuzzleApp {
                 left: 0.0,
             });
 
-            let stack = iced::widget::stack![container(content).width(Length::Fill).height(Length::Fill), nudge_panel,];
-            stack.into()
+            iced::widget::stack![base_page, nudge_panel].into()
         } else {
-            container(content).width(Length::Fill).height(Length::Fill).into()
+            base_page.into()
         }
     }
 
@@ -1755,9 +2149,25 @@ impl PuzzleApp {
         let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
             .width(Length::Fixed(canvas_width))
             .height(Length::Fixed(canvas_height));
-        let congrats = text(I18n::t(lang, I18nKey::Congrats)).size(26).color(TEXT_SUCCESS);
+        let heading = if let Some(ref pattern) = self.tiling.creative_pattern {
+            format!("{} ({})", I18n::t(lang, I18nKey::CreativeComplete), pattern.name(lang))
+        } else {
+            I18n::t(lang, I18nKey::Congrats).to_string()
+        };
+        let congrats = text(heading).size(24).color(TEXT_SUCCESS);
         let time_str = self.tiling.format_elapsed();
-        let time_text = text(time_str).size(18).color(TEXT_CREAM);
+        let summary_row: Element<'_, Message> = if self.tiling.creative_pattern.is_some() {
+            text(time_str).size(16).color(TEXT_CREAM).into()
+        } else {
+            let stars = star_from_hint_max(self.tiling.max_hint_used);
+            row![
+                text(format_stars(stars)).size(22).color(ACCENT_GOLD),
+                text(time_str).size(16).color(TEXT_CREAM),
+            ]
+            .spacing(14)
+            .align_y(iced::Alignment::Center)
+            .into()
+        };
         let mut btns = row![button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
             .padding([8, 20])
             .on_press(Message::NewGame),]
@@ -1775,21 +2185,36 @@ impl PuzzleApp {
                 .spacing(12);
             }
         }
-        let content = column![congrats, time_text, btns, game_canvas]
+        let banner = container(
+            column![congrats, summary_row, btns]
+                .spacing(10)
+                .align_x(iced::Alignment::Center),
+        )
+        .padding([12, 24])
+        .style(dark_wood_panel_style(MODAL_BORDER));
+        let content = column![banner, game_canvas]
             .spacing(12)
-            .padding(20)
+            .padding(16)
             .align_x(iced::Alignment::Center);
-        container(content).width(Length::Fill).height(Length::Fill).into()
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(dark_wood_page_style)
+            .into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         use std::time::Duration;
         let need_anim = self.tiling.place_anim.is_some() || self.tiling.win_anim.is_some();
-        let need_timer = self.tiling.phase == GamePhase::Playing;
+        let need_memory_tick = !self.on_home
+            && self.active_game == GameKind::Memory
+            && matches!(self.memory.phase, MemoryPhase::Preview | MemoryPhase::Playing);
+        let need_timer =
+            !self.on_home && self.active_game == GameKind::Tiling && self.tiling.phase == GamePhase::Playing;
         let need_solver_spinner = self.solver_task.is_some();
 
         let mut subs: Vec<Subscription<Message>> = Vec::new();
-        if need_anim {
+        if need_anim || need_memory_tick {
             subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         } else if need_timer {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
@@ -1886,7 +2311,7 @@ impl PuzzleApp {
         );
         let cancel_label = format!("\u{2715} {}", I18n::t(lang, I18nKey::Cancel));
         row![
-            text(label).size(13).color(Color::from_rgb(0.25, 0.45, 0.75)),
+            text(label).size(13).color(ACCENT_GOLD),
             button(text(cancel_label).size(12))
                 .padding([4, 12])
                 .on_press(Message::CancelSolver),
@@ -1906,36 +2331,64 @@ impl PuzzleApp {
         (BOARD_OFFSET_Y + board_h + 24.0).max(500.0)
     }
 
-    /// Parse a canvas click into a Memory card-flip message. Converts cursor
-    /// position to grid (row, col) → card index; ignores clicks outside the grid
-    /// or when input is locked / not in Playing/Preview.
+    /// Parse a canvas click into a Memory card-flip message using `draw::compute_memory_grid_layout`
+    /// so click hit-testing stays aligned with responsive grid rendering at every window size.
     fn memory_handle_event(
         &self,
         ev: canvas::Event,
-        _bounds: Rectangle,
+        bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> (canvas::event::Status, Option<Message>) {
         let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = ev else {
             return (canvas::event::Status::Ignored, None);
         };
-        let Some(pos) = cursor.position_in(_bounds) else {
+        let Some(pos) = cursor.position_in(bounds) else {
             return (canvas::event::Status::Ignored, None);
         };
         if self.memory.input_locked {
             return (canvas::event::Status::Captured, None);
         }
-        let gap = 6.0;
-        let cs = draw::MEM_CARD_SIZE;
-        let col = ((pos.x - draw::MEM_GRID_OFFSET_X) / (cs + gap)).floor() as i32;
-        let row = ((pos.y - draw::MEM_GRID_OFFSET_Y) / (cs + gap)).floor() as i32;
-        if col < 0 || row < 0 || col as usize >= self.memory.cols || row as usize >= self.memory.rows {
+        let Some(layout) = draw::compute_memory_grid_layout(self.memory.rows, self.memory.cols, bounds.size()) else {
+            return (canvas::event::Status::Ignored, None);
+        };
+        let rx = pos.x - layout.offset_x;
+        let ry = pos.y - layout.offset_y;
+        if rx < 0.0 || ry < 0.0 {
             return (canvas::event::Status::Ignored, None);
         }
-        let idx = row as usize * self.memory.cols + col as usize;
+        let step = layout.card_size + layout.gap;
+        let col = (rx / step).floor() as usize;
+        let row = (ry / step).floor() as usize;
+        if col >= self.memory.cols || row >= self.memory.rows {
+            return (canvas::event::Status::Ignored, None);
+        }
+        if (rx - col as f32 * step) > layout.card_size || (ry - row as f32 * step) > layout.card_size {
+            return (canvas::event::Status::Ignored, None);
+        }
+        let idx = row * self.memory.cols + col;
         if idx >= self.memory.cards.len() {
             return (canvas::event::Status::Ignored, None);
         }
         (canvas::event::Status::Captured, Some(Message::MemoryFlipCard(idx)))
+    }
+}
+
+/// Format a 0..=3 star rating as filled/empty star glyphs (e.g. `★★☆`).
+fn format_stars(stars: u8) -> String {
+    let filled = usize::from(stars.min(3));
+    let empty = 3 - filled;
+    format!("{}{}", "\u{2605}".repeat(filled), "\u{2606}".repeat(empty))
+}
+
+/// Localized display label for a progression difficulty tier.
+fn tier_label(lang: &Language, tier: Tier) -> &'static str {
+    match (lang, tier) {
+        (Language::Chinese, Tier::Sprout) => "萌新",
+        (Language::English, Tier::Sprout) => "Sprout",
+        (Language::Chinese, Tier::Artisan) => "匠人",
+        (Language::English, Tier::Artisan) => "Artisan",
+        (Language::Chinese, Tier::Master) => "大师",
+        (Language::English, Tier::Master) => "Master",
     }
 }
 
@@ -1958,11 +2411,15 @@ fn nudge_key(tier: Tier) -> Option<I18nKey> {
     }
 }
 
-/// Shared language-toggle button used by both Tiling and Memory views.
-fn btn_lang_button(lang: &crate::core::Language) -> Element<'static, Message> {
+/// Shared language-toggle button disabled when no CJK font is available.
+fn btn_lang_button(lang: &crate::core::Language, cjk_available: bool) -> Element<'static, Message> {
     button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
         .padding([6, 14])
-        .on_press(Message::ToggleLanguage)
+        .on_press_maybe(if cjk_available {
+            Some(Message::ToggleLanguage)
+        } else {
+            None
+        })
         .into()
 }
 
@@ -2018,7 +2475,11 @@ impl canvas::Program<Message> for &PuzzleApp {
             return vec![frame.into_geometry()];
         }
         if self.active_game == GameKind::Sokoban {
-            draw::draw_sokoban_board(&mut frame, &self.sokoban);
+            if let Some(hover) = state.sokoban.hover_cell {
+                draw::draw_sokoban_board_with_hover(&mut frame, &self.sokoban, Some(hover));
+            } else {
+                draw::draw_sokoban_board(&mut frame, &self.sokoban);
+            }
             return vec![frame.into_geometry()];
         }
 
@@ -2083,22 +2544,55 @@ mod tests {
         }
     }
 
-    fn fresh_app() -> PuzzleApp {
+    fn fresh_app_with_dir(dir: Option<std::path::PathBuf>) -> PuzzleApp {
         let mut app = PuzzleApp {
             tiling: TilingState::new(),
             memory: crate::games::memory::MemoryState::new(),
+            memory_last_tick: None,
+            memory_status: None,
             sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
             soko_phase: SokoShellPhase::LevelSelection,
+            soko_start_time: None,
             active_game: GameKind::Tiling,
             on_home: false,
-            meta: MetaState::new(),
+            meta: MetaState::with_data_dir(dir),
+            checkin_bonus: 0,
             pattern_select: false,
             show_settings: false,
             solver_task: None,
             solver_token_seq: 0,
         };
+        app.meta.sound_enabled = false;
         app.tiling.start_game(GameMode::FullBoard);
         app
+    }
+
+    fn fresh_app() -> PuzzleApp {
+        fresh_app_with_dir(None)
+    }
+
+    struct TempTestDir(std::path::PathBuf);
+
+    impl TempTestDir {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("lwp-ui-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp test dir");
+            Self(path)
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.clone()
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     // Token guard: stale SolveDone(Cancelled) from task A must NOT clobber active task B's state.
@@ -2323,32 +2817,34 @@ mod tests {
 
     // Regression (reviewer must-fix #1): LoadGame from collection home loaded
     // the save into TilingState but left on_home=true, so the user was stuck
-    // on the home screen. On successful load, must leave home + route to Tiling.
+    // on the home screen. Uses an isolated temp dir so tests never touch real user saves.
     #[test]
     fn load_game_from_home_leaves_home_on_success() {
-        let mut app = PuzzleApp {
-            tiling: TilingState::new(),
-            memory: crate::games::memory::MemoryState::new(),
-            sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
-            soko_phase: SokoShellPhase::LevelSelection,
-            active_game: GameKind::Sokoban,
-            on_home: true,
-            meta: MetaState::new(),
-            pattern_select: false,
-            show_settings: false,
-            solver_task: None,
-            solver_token_seq: 0,
-        };
-        // TilingState::new() starts in ModeSelection, not Playing — so if
-        // phase becomes Playing after LoadGame, the load genuinely succeeded.
-        assert_ne!(app.tiling.phase, GamePhase::Playing);
+        let dir = TempTestDir::new("load-home");
+
+        // Case 1: no save exists -> LoadGame keeps user on home.
+        let mut empty_app = fresh_app_with_dir(Some(dir.path()));
+        empty_app.tiling = TilingState::new();
+        empty_app.active_game = GameKind::Sokoban;
+        empty_app.on_home = true;
+        let _ = empty_app.update(Message::LoadGame);
+        assert!(empty_app.on_home, "LoadGame must stay home when no save exists");
+        assert_ne!(empty_app.tiling.phase, GamePhase::Playing);
+
+        // Case 2: save exists in temp dir -> LoadGame leaves home and routes to Tiling.
+        let mut writer = fresh_app_with_dir(Some(dir.path()));
+        writer.tiling.start_game(GameMode::FullBoard);
+        writer.tiling.save_game(&writer.meta);
+        assert!(writer.has_save_file(), "save.json should exist in temp dir");
+
+        let mut app = fresh_app_with_dir(Some(dir.path()));
+        app.tiling = TilingState::new();
+        app.active_game = GameKind::Sokoban;
+        app.on_home = true;
         let _ = app.update(Message::LoadGame);
-        if app.tiling.phase == GamePhase::Playing {
-            assert!(!app.on_home, "LoadGame must leave home on successful load");
-            assert_eq!(app.active_game, GameKind::Tiling);
-        } else {
-            assert!(app.on_home, "LoadGame must stay home when no save exists");
-        }
+        assert!(!app.on_home, "LoadGame must leave home on successful load");
+        assert_eq!(app.active_game, GameKind::Tiling);
+        assert_eq!(app.tiling.phase, GamePhase::Playing);
     }
 
     // Reviewer should-fix #2: returning to collection home must clear stale
@@ -2521,5 +3017,473 @@ mod tests {
         assert_eq!(app.tiling.hint_count, count_before, "no hint_count bump on downgrade");
         assert_eq!(app.tiling.hint_level, 2, "level unchanged on downgrade");
         assert!(app.tiling.status_message.is_some(), "downgrade message shown");
+    }
+
+    // --- Wave 2 UI regression tests ---
+
+    #[test]
+    fn memory_tick_drives_preview_mismatch_and_win() {
+        use std::time::Duration;
+        let mut app = fresh_app();
+        app.tiling.phase = GamePhase::ModeSelection; // Typical state when entering from Home
+        let _ = app.update(Message::SelectGame(GameKind::Memory));
+        app.memory.start_game_seeded(MemoryDifficulty::Beginner, 42);
+        app.memory_last_tick = Some(Instant::now());
+        assert_eq!(app.memory.phase, MemoryPhase::Preview);
+
+        // Advance Preview (2.0s) in 50ms real-dt ticks.
+        for _ in 0..45 {
+            app.memory_last_tick = Instant::now().checked_sub(Duration::from_millis(50));
+            let _ = app.update(Message::Tick);
+            if app.memory.phase == MemoryPhase::Playing {
+                break;
+            }
+        }
+        assert_eq!(
+            app.memory.phase,
+            MemoryPhase::Playing,
+            "Preview must transition to Playing"
+        );
+
+        // Trigger a mismatch and verify Tick unlocks input after mismatch_show_secs (1.5s).
+        let mismatch_pair = (0..app.memory.cards.len())
+            .find_map(|i| {
+                ((i + 1)..app.memory.cards.len())
+                    .find(|&j| app.memory.cards[i].pattern_id != app.memory.cards[j].pattern_id)
+                    .map(|j| (i, j))
+            })
+            .expect("mismatch pair exists");
+        let _ = app.update(Message::MemoryFlipCard(mismatch_pair.0));
+        let _ = app.update(Message::MemoryFlipCard(mismatch_pair.1));
+        assert!(app.memory.input_locked, "mismatch must lock input");
+
+        for _ in 0..40 {
+            app.memory_last_tick = Instant::now().checked_sub(Duration::from_millis(50));
+            let _ = app.update(Message::Tick);
+            if !app.memory.input_locked {
+                break;
+            }
+        }
+        assert!(
+            !app.memory.input_locked,
+            "Tick must unlock mismatch after show duration"
+        );
+
+        // Match every pair through Message::MemoryFlipCard and verify Won + profile stars.
+        let total_pairs = app.memory.difficulty.pairs();
+        for _ in 0..total_pairs {
+            let (a, b) = (0..app.memory.cards.len())
+                .find_map(|i| {
+                    if app.memory.cards[i].state != crate::games::memory::CardState::FaceDown {
+                        return None;
+                    }
+                    ((i + 1)..app.memory.cards.len())
+                        .find(|&j| {
+                            app.memory.cards[j].state == crate::games::memory::CardState::FaceDown
+                                && app.memory.cards[i].pattern_id == app.memory.cards[j].pattern_id
+                        })
+                        .map(|j| (i, j))
+                })
+                .expect("unmatched pair exists");
+            let _ = app.update(Message::MemoryFlipCard(a));
+            let _ = app.update(Message::MemoryFlipCard(b));
+        }
+        assert_eq!(app.memory.phase, MemoryPhase::Won);
+        assert_eq!(
+            app.meta.profile.stars.get("memory_beginner").copied(),
+            Some(star_from_hint_max(app.memory.max_hint_used())),
+            "profile stars must match unified star_from_hint_max"
+        );
+        assert_eq!(app.meta.profile.stars.get("memory_beginner"), Some(&3));
+    }
+
+    #[test]
+    fn memory_handle_event_matches_responsive_grid_layout() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Memory;
+        app.memory.start_game_seeded(MemoryDifficulty::Hard, 7);
+        // Tight bounds forcing scaled-down card size from compute_memory_grid_layout.
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 420.0,
+            height: 360.0,
+        };
+        let layout =
+            draw::compute_memory_grid_layout(app.memory.rows, app.memory.cols, bounds.size()).expect("valid layout");
+        let target_row = 2;
+        let target_col = 3;
+        let cx = layout.offset_x + target_col as f32 * (layout.card_size + layout.gap) + layout.card_size * 0.5;
+        let cy = layout.offset_y + target_row as f32 * (layout.card_size + layout.gap) + layout.card_size * 0.5;
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let (status, msg) =
+            app.memory_handle_event(ev.clone(), bounds, mouse::Cursor::Available(iced::Point::new(cx, cy)));
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(Message::MemoryFlipCard(idx)) if idx == target_row * app.memory.cols + target_col));
+
+        // Clicking inside the inter-card gap must be ignored.
+        let gap_x = layout.offset_x + layout.card_size + layout.gap * 0.5;
+        let (status, msg) = app.memory_handle_event(ev, bounds, mouse::Cursor::Available(iced::Point::new(gap_x, cy)));
+        assert_eq!(status, canvas::event::Status::Ignored);
+        assert!(msg.is_none());
+    }
+
+    #[test]
+    fn memory_hints_and_auto_solve_respect_meta_economy_and_master_tier() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Memory;
+        app.meta.tier = Tier::Artisan;
+        app.meta.profile.coins = 5;
+        // Easy has 8 pairs and hint_limit == 5, allowing us to exercise both
+        // insufficient-coin downgrade (before hitting limit) and the hint_limit cap.
+        app.memory.start_game_seeded(MemoryDifficulty::Easy, 11);
+        app.memory.tick(app.memory.difficulty.preview_secs() + 0.01);
+        assert_eq!(app.memory.phase, MemoryPhase::Playing);
+
+        // L1 free.
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.memory.hint_tier, 1);
+        assert_eq!(app.memory.hint_count, 1);
+        assert_eq!(app.meta.profile.coins, 5);
+
+        // L2 costs 1 coin at Artisan.
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.memory.hint_tier, 2);
+        assert_eq!(app.memory.hint_count, 2);
+        assert_eq!(app.meta.profile.coins, 4);
+
+        // L3 costs 3 coins at Artisan.
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.memory.hint_tier, 3);
+        assert_eq!(app.memory.hint_count, 3);
+        assert_eq!(app.meta.profile.coins, 1);
+
+        // Insufficient coins (1 < 3) while still under hint_limit (3 < 5):
+        // downgrade lands on already-used L2 -> blocked without charging, status = HintDowngraded.
+        let matched_before = app.memory.matched_pairs;
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.meta.profile.coins, 1, "downgrade must not deduct coins");
+        assert_eq!(app.memory.hint_count, 3, "downgrade must not burn hint_limit");
+        assert_eq!(app.memory.matched_pairs, matched_before);
+        assert_eq!(
+            app.memory_status.as_deref(),
+            Some(I18n::t(&app.meta.language, I18nKey::HintDowngraded))
+        );
+
+        // Top up coins and consume remaining 2 hints to hit Easy's hint_limit (5).
+        app.meta.profile.coins = 10;
+        let _ = app.update(Message::MemoryHint); // hint #4 (-3 -> 7)
+        let _ = app.update(Message::MemoryHint); // hint #5 (-3 -> 4)
+        assert_eq!(app.memory.hint_count, 5);
+        assert_eq!(app.meta.profile.coins, 4);
+        assert!(app.memory_status.is_none());
+
+        // Hint #6 hits hint_limit cap: no coin deduction, clear limit status shown.
+        let matched_at_cap = app.memory.matched_pairs;
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.meta.profile.coins, 4, "hint_limit cap must not deduct coins");
+        assert_eq!(app.memory.hint_count, 5);
+        assert_eq!(app.memory.matched_pairs, matched_at_cap);
+        assert!(
+            app.memory_status.is_some(),
+            "hint_limit cap must surface status message"
+        );
+        assert_ne!(
+            app.memory_status.as_deref(),
+            Some(I18n::t(&app.meta.language, I18nKey::HintDowngraded))
+        );
+
+        // Master tier disables L4 auto-solve cleanly.
+        app.meta.tier = Tier::Master;
+        let _ = app.update(Message::MemoryAutoSolve);
+        assert_eq!(
+            app.memory.phase,
+            MemoryPhase::Playing,
+            "Master must block L4 auto-solve"
+        );
+        assert!(app.memory_status.is_some());
+
+        // Artisan tier allows L4 auto-solve (free, 0★).
+        app.meta.tier = Tier::Artisan;
+        let _ = app.update(Message::MemoryAutoSolve);
+        assert_eq!(app.memory.phase, MemoryPhase::Won);
+        assert_eq!(star_from_hint_max(app.memory.max_hint_used()), 0);
+        assert!(app.meta.profile.cleared.contains("memory_easy"));
+        assert!(!app.meta.profile.stars.contains_key("memory_easy"));
+    }
+
+    #[test]
+    fn tutorial_skip_writes_marker_only_to_configured_data_dir() {
+        // In-memory MetaState (data_dir = None): TutorialSkip completes without disk I/O.
+        let mut mem_app = fresh_app();
+        mem_app.tiling.phase = GamePhase::Tutorial(TutorialStep::Welcome);
+        mem_app.on_home = false;
+        let _ = mem_app.update(Message::TutorialSkip);
+        assert!(mem_app.on_home);
+
+        // Configured temp dir: TutorialSkip writes tutorial_done inside that dir only.
+        let dir = TempTestDir::new("tutorial-done");
+        let mut dir_app = fresh_app_with_dir(Some(dir.path()));
+        dir_app.tiling.phase = GamePhase::Tutorial(TutorialStep::Welcome);
+        dir_app.on_home = false;
+        assert!(!dir.path().join("tutorial_done").exists());
+        let _ = dir_app.update(Message::TutorialSkip);
+        assert!(dir_app.on_home);
+        assert!(dir.path().join("tutorial_done").exists());
+    }
+
+    #[test]
+    fn tiling_hints_persist_across_drag_into_star_scoring() {
+        use std::time::Duration;
+
+        // 1. Passive deadlock nudge alone must NOT penalize 3★.
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(20));
+        app.check_deadlock_nudge();
+        assert!(app.tiling.show_deadlock_nudge);
+        assert_eq!(
+            app.tiling.max_hint_used, None,
+            "passive nudge must not record hint usage"
+        );
+        app.complete_tiling_level(false);
+        assert_eq!(app.meta.profile.stars.get("ladder_Level1"), Some(&3));
+
+        // 2. Active L1 hint + dragging a block resets hint_level to 0, yet awards 2★ (not 3★).
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.max_hint_used, Some(HintLevel::L1));
+        let block_id = app.tiling.tray_blocks[0].0;
+        let _ = app.update(Message::StartDrag(block_id, 50.0, 50.0));
+        assert_eq!(app.tiling.hint_level, 0, "hint_level resets on drag");
+        assert_eq!(app.tiling.max_hint_used, Some(HintLevel::L1), "max_hint_used persists");
+        app.complete_tiling_level(false);
+        assert_eq!(app.meta.profile.stars.get("ladder_Level1"), Some(&2));
+
+        // 3. Active L2 hint + drag -> 2★.
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level2));
+        let _ = app.update(Message::RequestHint);
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.max_hint_used, Some(HintLevel::L2));
+        let block_id = app.tiling.tray_blocks[0].0;
+        let _ = app.update(Message::StartDrag(block_id, 50.0, 50.0));
+        app.complete_tiling_level(false);
+        assert_eq!(app.meta.profile.stars.get("ladder_Level2"), Some(&2));
+
+        // 4. Active L3 HintDone + drag -> 1★.
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level3));
+        let _ = app.update(Message::RequestHint); // L1
+        let _ = app.update(Message::RequestHint); // L2
+        let _ = app.update(Message::RequestHint); // L3 -> spawns solver
+        let token = app.solver_task.as_ref().unwrap().token;
+        let (bid, blk) = app.tiling.tray_blocks[0].clone();
+        let _ = app.update(Message::HintDone {
+            token,
+            result: SolveResult::Found(vec![(bid, BoardPos { row: 0, col: 0 }, blk)]),
+        });
+        assert_eq!(app.tiling.max_hint_used, Some(HintLevel::L3));
+        let _ = app.update(Message::StartDrag(bid, 50.0, 50.0));
+        app.complete_tiling_level(false);
+        assert_eq!(app.meta.profile.stars.get("ladder_Level3"), Some(&1));
+    }
+
+    #[test]
+    fn tiling_undo_and_redo_blocked_while_dragging() {
+        let mut app = fresh_app();
+        let (bid, blk) = app.tiling.tray_blocks[0].clone();
+        // Place block 0 on board at (0,0) via drag lifecycle.
+        let _ = app.update(Message::StartDrag(bid, BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0));
+        assert!(app.tiling.dragging.is_some());
+        if let Some(ref mut drag) = app.tiling.dragging {
+            drag.snap_pos = Some(BoardPos { row: 0, col: 0 });
+        }
+        let _ = app.update(Message::EndDrag);
+        assert_eq!(app.tiling.board.placed_blocks.len(), 1);
+
+        // Pick up the placed block (which pushes UndoAction::Remove onto undo_stack).
+        let _ = app.update(Message::PickUpBlock(bid, BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0));
+        assert!(app.tiling.dragging.is_some());
+        assert_eq!(app.tiling.board.placed_blocks.len(), 0);
+        let undo_len = app.tiling.undo_stack.len();
+
+        // Undo and Redo while dragging must be ignored (preventing duplicate block_ids).
+        let _ = app.update(Message::Undo);
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.tiling.board.placed_blocks.len(), 0);
+        assert_eq!(app.tiling.undo_stack.len(), undo_len);
+
+        // Dropping off-board returns block cleanly to tray once (no duplicate).
+        if let Some(ref mut drag) = app.tiling.dragging {
+            drag.snap_pos = None;
+        }
+        let _ = app.update(Message::EndDrag);
+        let count_in_tray = app.tiling.tray_blocks.iter().filter(|(id, _)| *id == bid).count();
+        let count_on_board = app
+            .tiling
+            .board
+            .placed_blocks
+            .iter()
+            .filter(|pb| pb.block_id == bid)
+            .count();
+        assert_eq!(count_in_tray + count_on_board, 1, "block {blk:?} must never duplicate");
+    }
+
+    #[test]
+    fn tiling_start_drag_and_pickup_preserve_cursor_coords() {
+        let mut app = fresh_app();
+        let bid = app.tiling.tray_blocks[0].0;
+        let _ = app.update(Message::StartDrag(bid, 312.5, 198.0));
+        let drag = app.tiling.dragging.as_ref().expect("dragging started");
+        assert_eq!(drag.cursor_pos, (312.5, 198.0));
+
+        // Place at (0,0) and pick up with explicit coordinates.
+        if let Some(ref mut d) = app.tiling.dragging {
+            d.snap_pos = Some(BoardPos { row: 0, col: 0 });
+        }
+        let _ = app.update(Message::EndDrag);
+        let _ = app.update(Message::PickUpBlock(bid, 42.0, 38.0));
+        let drag = app.tiling.dragging.as_ref().expect("block picked up");
+        assert_eq!(drag.cursor_pos, (42.0, 38.0));
+    }
+
+    #[test]
+    fn tiling_creative_completion_enters_won_without_awarding_coins() {
+        let mut app = fresh_app();
+        app.tiling.start_creative(CreativePattern::Flower);
+        let coins_before = app.meta.profile.coins;
+        let targets = CreativePattern::Flower.target_cells();
+
+        // Pre-fill all target cells except the last one.
+        for &(r, c) in &targets[..targets.len() - 1] {
+            app.tiling.board.grid[r][c] = Some(999);
+        }
+        let (last_r, last_c) = *targets.last().unwrap();
+
+        // Find the 1x1 Filler block in the tray and drop it onto the final target cell.
+        let filler_id = app
+            .tiling
+            .tray_blocks
+            .iter()
+            .find(|(_, b)| b.block_type == crate::games::tiling::block::BlockType::Filler)
+            .expect("inventory includes 1x1 Filler")
+            .0;
+        let _ = app.update(Message::StartDrag(filler_id, 100.0, 100.0));
+        if let Some(ref mut drag) = app.tiling.dragging {
+            drag.snap_pos = Some(BoardPos {
+                row: last_r,
+                col: last_c,
+            });
+        }
+        let _ = app.update(Message::EndDrag);
+
+        assert_eq!(app.tiling.phase, GamePhase::Won, "Creative completion must enter Won");
+        assert!(app.tiling.win_anim.is_some(), "Creative completion must spawn win anim");
+        assert_eq!(app.meta.profile.coins, coins_before, "Creative Mode awards no coins");
+        assert!(
+            app.meta.profile.cleared.is_empty(),
+            "Creative Mode does not mark cleared"
+        );
+    }
+
+    #[test]
+    fn tiling_new_game_does_not_save_won_board() {
+        let dir = TempTestDir::new("new-game-won");
+        let mut app = fresh_app_with_dir(Some(dir.path()));
+        app.tiling.phase = GamePhase::Won;
+        let _ = app.update(Message::NewGame);
+        assert!(app.on_home);
+        assert!(!app.has_save_file(), "NewGame from Won must not write save.json");
+
+        // In Playing phase, NewGame DOES save progress.
+        app.tiling.start_game(GameMode::FullBoard);
+        app.on_home = false;
+        let _ = app.update(Message::NewGame);
+        assert!(app.has_save_file(), "NewGame from Playing must write save.json");
+    }
+
+    #[test]
+    fn sokoban_win_and_redo_record_progression_without_double_award() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        let coins_before = app.meta.profile.coins;
+
+        // Solve intro 1: R, U, L(push).
+        let _ = app.update(Message::SokoMove(Direction::Right));
+        let _ = app.update(Message::SokoMove(Direction::Up));
+        let _ = app.update(Message::SokoMove(Direction::Left));
+
+        assert_eq!(app.sokoban.phase, SokobanPhase::Won);
+        assert_eq!(app.meta.best_steps("sokoban_intro_1"), Some(3));
+        assert!(app.meta.profile.cleared.contains("sokoban_intro_1"));
+        assert_eq!(app.meta.profile.stars.get("sokoban_intro_1"), Some(&3));
+        let coins_after_win = app.meta.profile.coins;
+        assert!(coins_after_win > coins_before, "Sokoban first clear must award coins");
+
+        // Undo then Redo back into Won: anti-grind ensures no double coin award.
+        let _ = app.update(Message::SokoUndo);
+        assert_eq!(app.sokoban.phase, SokobanPhase::Playing);
+        let _ = app.update(Message::SokoRedo);
+        assert_eq!(app.sokoban.phase, SokobanPhase::Won);
+        assert_eq!(
+            app.meta.profile.coins, coins_after_win,
+            "Redo win must not double-award"
+        );
+    }
+
+    #[test]
+    fn select_tier_startup_checkin_language_guard_and_sudoku_guard() {
+        let mut app = fresh_app();
+
+        // Tier switcher updates meta.tier.
+        let _ = app.update(Message::SelectTier(Tier::Master));
+        assert_eq!(app.meta.tier, Tier::Master);
+        let _ = app.update(Message::SelectTier(Tier::Artisan));
+        assert_eq!(app.meta.tier, Tier::Artisan);
+
+        // Startup check-in awards coins once per day and stores checkin_bonus.
+        let coins_before = app.meta.profile.coins;
+        let bonus = app.run_startup_checkin();
+        assert_eq!(bonus, 5);
+        assert_eq!(app.checkin_bonus, 5);
+        assert_eq!(app.meta.profile.coins, coins_before + 5);
+        assert_eq!(app.run_startup_checkin(), 0, "same-day check-in awards 0");
+
+        // Language toggle is blocked when no CJK font is available.
+        app.meta.cjk_available = false;
+        app.meta.language = Language::English;
+        let _ = app.update(Message::ToggleLanguage);
+        assert_eq!(
+            app.meta.language,
+            Language::English,
+            "ToggleLanguage must not switch to Chinese without a CJK font"
+        );
+        app.meta.cjk_available = true;
+        let _ = app.update(Message::ToggleLanguage);
+        assert_eq!(app.meta.language, Language::Chinese);
+
+        // Selecting planned Sudoku stays on collection home instead of falling through to Tiling.
+        app.on_home = true;
+        app.active_game = GameKind::Tiling;
+        let _ = app.update(Message::SelectGame(GameKind::Sudoku));
+        assert!(app.on_home, "Sudoku must stay on home while planned");
+        assert_ne!(app.active_game, GameKind::Sudoku);
+    }
+
+    #[test]
+    fn board_interaction_is_blocked_while_solution_anim_active() {
+        let mut app = fresh_app();
+        app.tiling.solution_anim = Some(SolutionAnimation {
+            steps: vec![],
+            current_step: 0,
+        });
+        let bid = app.tiling.tray_blocks[0].0;
+        let tray_before = app.tiling.tray_blocks.len();
+        let _ = app.update(Message::StartDrag(bid, 50.0, 50.0));
+        assert!(app.tiling.dragging.is_none());
+        assert_eq!(app.tiling.tray_blocks.len(), tray_before);
     }
 }

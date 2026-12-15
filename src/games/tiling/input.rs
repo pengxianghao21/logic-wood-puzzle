@@ -62,6 +62,83 @@ impl Game for TilingState {
             }
         }
 
+        // Keyboard shortcuts are cursor-independent (except R/F on hovered board blocks),
+        // so handle them before cursor bounds checks.
+        if let canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
+            if modifiers.command() {
+                if let keyboard::Key::Character(c) = key.as_ref() {
+                    if c.eq_ignore_ascii_case("z") {
+                        if modifiers.shift() {
+                            return (canvas::event::Status::Captured, Some(TilingMessage::Redo));
+                        }
+                        return (canvas::event::Status::Captured, Some(TilingMessage::Undo));
+                    }
+                }
+                // Never intercept other OS command chords (e.g. Cmd+H, Cmd+R, Cmd+F, Cmd+W).
+                return (canvas::event::Status::Ignored, None);
+            }
+            if let keyboard::Key::Character(c) = key.as_ref() {
+                match c.to_lowercase().as_str() {
+                    "r" => {
+                        if self.dragging.is_some() {
+                            return (canvas::event::Status::Captured, Some(TilingMessage::RotateBlock));
+                        }
+                        if let Some(pos) = cursor.position_in(bounds) {
+                            if let Some(block_id) = hit_test_board_block(self, pos.x, pos.y) {
+                                return (
+                                    canvas::event::Status::Captured,
+                                    Some(TilingMessage::RotateHovered(block_id)),
+                                );
+                            }
+                        }
+                    }
+                    "f" => {
+                        if self.dragging.is_some() {
+                            return (canvas::event::Status::Captured, Some(TilingMessage::FlipBlock));
+                        }
+                        if let Some(pos) = cursor.position_in(bounds) {
+                            if let Some(block_id) = hit_test_board_block(self, pos.x, pos.y) {
+                                return (
+                                    canvas::event::Status::Captured,
+                                    Some(TilingMessage::FlipHovered(block_id)),
+                                );
+                            }
+                        }
+                    }
+                    "h" => {
+                        return (canvas::event::Status::Captured, Some(TilingMessage::ToggleHelp));
+                    }
+                    _ => {}
+                }
+            }
+            return (canvas::event::Status::Ignored, None);
+        }
+
+        // Always finish an active drag on Left button release, even when the pointer
+        // leaves the canvas bounds (prevents permanently stuck drags).
+        if let canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event {
+            if let Some(ref drag) = self.dragging {
+                if cursor.position_in(bounds).is_none() {
+                    state.hover_pos = None;
+                }
+                if let Some(snap) = drag.snap_pos {
+                    if !self.board.is_valid_placement(&drag.block, snap) {
+                        state.invalid_flash_remaining = INVALID_FLASH_FRAMES;
+                        state.invalid_cells.clear();
+                        for &(dr, dc) in &drag.block.cells {
+                            let r = snap.row as i8 + dr;
+                            let c = snap.col as i8 + dc;
+                            if r >= 0 && c >= 0 {
+                                state.invalid_cells.push((r as usize, c as usize));
+                            }
+                        }
+                    }
+                }
+                return (canvas::event::Status::Captured, Some(TilingMessage::EndDrag));
+            }
+            return (canvas::event::Status::Ignored, None);
+        }
+
         let cursor_pos = match cursor.position_in(bounds) {
             Some(p) => p,
             None => {
@@ -81,14 +158,17 @@ impl Game for TilingState {
                 for (id, bx, by) in &layout {
                     if let Some((_, block)) = self.tray_blocks.iter().find(|(bid, _)| bid == id) {
                         if hit_test_tray_block(block, *bx, *by, cursor_pos.x, cursor_pos.y) {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::StartDrag(*id)));
+                            return (
+                                canvas::event::Status::Captured,
+                                Some(TilingMessage::StartDrag(*id, cursor_pos.x, cursor_pos.y)),
+                            );
                         }
                     }
                 }
                 if let Some(block_id) = hit_test_board_block(self, cursor_pos.x, cursor_pos.y) {
                     return (
                         canvas::event::Status::Captured,
-                        Some(TilingMessage::PickUpBlock(block_id)),
+                        Some(TilingMessage::PickUpBlock(block_id, cursor_pos.x, cursor_pos.y)),
                     );
                 }
                 (canvas::event::Status::Ignored, None)
@@ -111,70 +191,244 @@ impl Game for TilingState {
                 }
                 (canvas::event::Status::Ignored, None)
             }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if self.dragging.is_some() {
-                    if let Some(ref drag) = self.dragging {
-                        if let Some(snap) = drag.snap_pos {
-                            if !self.board.is_valid_placement(&drag.block, snap) {
-                                state.invalid_flash_remaining = INVALID_FLASH_FRAMES;
-                                state.invalid_cells.clear();
-                                for &(dr, dc) in &drag.block.cells {
-                                    let r = snap.row as i8 + dr;
-                                    let c = snap.col as i8 + dc;
-                                    if r >= 0 && c >= 0 {
-                                        state.invalid_cells.push((r as usize, c as usize));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    return (canvas::event::Status::Captured, Some(TilingMessage::EndDrag));
-                }
-                (canvas::event::Status::Ignored, None)
-            }
-            canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                if modifiers.command() {
-                    if let keyboard::Key::Character(c) = key.as_ref() {
-                        if c == "z" {
-                            if modifiers.shift() {
-                                return (canvas::event::Status::Captured, Some(TilingMessage::Redo));
-                            } else {
-                                return (canvas::event::Status::Captured, Some(TilingMessage::Undo));
-                            }
-                        }
-                    }
-                }
-                match key.as_ref() {
-                    keyboard::Key::Character("r") => {
-                        if self.dragging.is_some() {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::RotateBlock));
-                        }
-                        if let Some(block_id) = hit_test_board_block(self, cursor_pos.x, cursor_pos.y) {
-                            return (
-                                canvas::event::Status::Captured,
-                                Some(TilingMessage::RotateHovered(block_id)),
-                            );
-                        }
-                    }
-                    keyboard::Key::Character("f") => {
-                        if self.dragging.is_some() {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::FlipBlock));
-                        }
-                        if let Some(block_id) = hit_test_board_block(self, cursor_pos.x, cursor_pos.y) {
-                            return (
-                                canvas::event::Status::Captured,
-                                Some(TilingMessage::FlipHovered(block_id)),
-                            );
-                        }
-                    }
-                    keyboard::Key::Character("h") => {
-                        return (canvas::event::Status::Captured, Some(TilingMessage::ToggleHelp));
-                    }
-                    _ => {}
-                }
-                (canvas::event::Status::Ignored, None)
-            }
             _ => (canvas::event::Status::Ignored, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::games::tiling::{BoardPos, DragState, GameMode};
+
+    fn bounds() -> Rectangle {
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 500.0,
+        }
+    }
+
+    fn key_event(ch: &str, modifiers: keyboard::Modifiers) -> canvas::Event {
+        let key = keyboard::Key::Character(ch.into());
+        canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+        })
+    }
+
+    fn playing_state() -> TilingState {
+        let mut s = TilingState::new();
+        s.start_game(GameMode::FullBoard);
+        s
+    }
+
+    #[test]
+    fn left_release_outside_canvas_ends_active_drag() {
+        let mut s = playing_state();
+        let (id, block) = s.tray_blocks.remove(0);
+        s.dragging = Some(DragState {
+            block_id: id,
+            block,
+            cursor_pos: (100.0, 100.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+        let mut cs = TilingCanvasState {
+            hover_pos: Some((100.0, 100.0)),
+            ..Default::default()
+        };
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let (status, msg) = s.handle_event(&mut cs, ev, bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(TilingMessage::EndDrag)));
+        assert!(cs.hover_pos.is_none());
+    }
+
+    #[test]
+    fn keyboard_shortcuts_fire_when_cursor_outside_canvas() {
+        let mut s = playing_state();
+        let mut cs = TilingCanvasState::default();
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("z", keyboard::Modifiers::COMMAND),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(TilingMessage::Undo)));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("z", keyboard::Modifiers::COMMAND.union(keyboard::Modifiers::SHIFT)),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(TilingMessage::Redo)));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("h", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(TilingMessage::ToggleHelp)));
+
+        // R and F work while dragging even if cursor left the canvas.
+        let (id, block) = s.tray_blocks.remove(0);
+        s.dragging = Some(DragState {
+            block_id: id,
+            block,
+            cursor_pos: (50.0, 50.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+        let (_, msg_r) = s.handle_event(
+            &mut cs,
+            key_event("r", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        let (_, msg_f) = s.handle_event(
+            &mut cs,
+            key_event("f", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert!(matches!(msg_r, Some(TilingMessage::RotateBlock)));
+        assert!(matches!(msg_f, Some(TilingMessage::FlipBlock)));
+    }
+
+    #[test]
+    fn uppercase_keys_match_case_insensitively() {
+        let mut s = playing_state();
+        let mut cs = TilingCanvasState::default();
+
+        // Cmd+Shift+"Z" (common when Shift uppercases key character) must trigger Redo.
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("Z", keyboard::Modifiers::COMMAND.union(keyboard::Modifiers::SHIFT)),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert!(matches!(msg, Some(TilingMessage::Redo)));
+
+        // CapsLock uppercase H / R / F.
+        let (_, msg_h) = s.handle_event(
+            &mut cs,
+            key_event("H", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert!(matches!(msg_h, Some(TilingMessage::ToggleHelp)));
+
+        let (id, block) = s.tray_blocks.remove(0);
+        s.dragging = Some(DragState {
+            block_id: id,
+            block,
+            cursor_pos: (50.0, 50.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+        let (_, msg_r) = s.handle_event(
+            &mut cs,
+            key_event("R", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        let (_, msg_f) = s.handle_event(
+            &mut cs,
+            key_event("F", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert!(matches!(msg_r, Some(TilingMessage::RotateBlock)));
+        assert!(matches!(msg_f, Some(TilingMessage::FlipBlock)));
+    }
+
+    #[test]
+    fn command_modifier_does_not_intercept_r_f_h() {
+        let mut s = playing_state();
+        let (id, block) = s.tray_blocks.remove(0);
+        s.dragging = Some(DragState {
+            block_id: id,
+            block,
+            cursor_pos: (50.0, 50.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+        let mut cs = TilingCanvasState::default();
+        for ch in ["r", "R", "f", "F", "h", "H"] {
+            let (status, msg) = s.handle_event(
+                &mut cs,
+                key_event(ch, keyboard::Modifiers::COMMAND),
+                bounds(),
+                mouse::Cursor::Available(iced::Point::new(50.0, 50.0)),
+            );
+            assert_eq!(status, canvas::event::Status::Ignored, "Cmd+{ch} must be ignored");
+            assert!(msg.is_none(), "Cmd+{ch} must not emit a message");
+        }
+    }
+
+    #[test]
+    fn click_tray_and_board_pass_cursor_coordinates() {
+        let mut s = playing_state();
+        let mut cs = TilingCanvasState::default();
+        let tray_x = s.tray_start_x();
+        let layout = compute_tray_layout(&s.tray_blocks, tray_x);
+        let (first_id, bx, by) = layout[0];
+        let click_x = bx + 5.0;
+        let click_y = by + 5.0;
+
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            ev.clone(),
+            bounds(),
+            mouse::Cursor::Available(iced::Point::new(click_x, click_y)),
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        match msg {
+            Some(TilingMessage::StartDrag(id, x, y)) => {
+                assert_eq!(id, first_id);
+                assert!((x - click_x).abs() < 1e-4);
+                assert!((y - click_y).abs() < 1e-4);
+            }
+            other => panic!("expected StartDrag with cursor coords, got {other:?}"),
+        }
+
+        // Place block 0 on the board at (0,0) and click it to verify PickUpBlock coords.
+        let (bid, blk) = s.tray_blocks.remove(0);
+        assert!(s.board.try_place(bid, &blk, BoardPos { row: 0, col: 0 }));
+        let board_click_x = BOARD_OFFSET_X + 10.0;
+        let board_click_y = BOARD_OFFSET_Y + 10.0;
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            ev,
+            bounds(),
+            mouse::Cursor::Available(iced::Point::new(board_click_x, board_click_y)),
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        match msg {
+            Some(TilingMessage::PickUpBlock(id, x, y)) => {
+                assert_eq!(id, bid);
+                assert!((x - board_click_x).abs() < 1e-4);
+                assert!((y - board_click_y).abs() < 1e-4);
+            }
+            other => panic!("expected PickUpBlock with cursor coords, got {other:?}"),
         }
     }
 }
