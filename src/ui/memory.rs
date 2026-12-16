@@ -6,14 +6,18 @@ use iced::widget::{button, canvas, column, container, row, text, Canvas};
 use iced::{mouse, Element, Length, Rectangle};
 
 use crate::core::{
-    hint_cost, resolve_hint, star_from_hint_max, CompletionReport, GameKind, HintLevel, Language, ProgressionSink,
+    hint_cost, resolve_hint, star_from_hint_max, CompletionReport, Game, GameKind, HintLevel, HintProvider, HintResult,
+    Language, ProgressionSink,
 };
-use crate::games::memory::{MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase};
+use crate::games::memory::{
+    MemoryCanvasState, MemoryDifficulty, MemoryHintProvider, MemoryI18n, MemoryI18nKey, MemoryInput, MemoryPhase,
+    MemoryState,
+};
 use crate::games::tiling::{I18n, I18nKey};
 use crate::sound::{self, SoundEffect};
 
 use super::{
-    btn_lang_button, dark_wood_page_style, dark_wood_panel_style, draw, format_stars, Message, PuzzleApp, ACCENT_GOLD,
+    btn_lang_button, dark_wood_page_style, dark_wood_panel_style, format_stars, Message, PuzzleApp, ACCENT_GOLD,
     MODAL_BORDER, TEXT_CREAM, TEXT_ERROR, TEXT_SUCCESS,
 };
 
@@ -108,50 +112,60 @@ impl PuzzleApp {
             self.memory_status = Some(I18n::t(&lang, key).to_string());
             return;
         }
-        // Pre-validate target availability for L2 before charging coins.
-        let l2_target = if resolved == HintLevel::L2 {
-            let candidate = self.memory.cards.iter().enumerate().find_map(|(idx, card)| {
-                if card.state == crate::games::memory::CardState::FaceDown
-                    && !self.memory.flipped_this_turn.contains(&idx)
-                {
-                    Some(idx)
-                } else {
-                    None
-                }
-            });
-            if candidate.is_none() {
-                return;
-            }
-            candidate
-        } else {
-            None
+        // Pre-validate hint availability via `MemoryHintProvider` before charging coins.
+        enum PendingMemoryHint {
+            L1([usize; 2]),
+            L2(usize),
+            L3([usize; 2]),
+        }
+
+        let provider = MemoryHintProvider;
+        let pending = match resolved {
+            HintLevel::L1 => match provider.key_decision_points(&self.memory) {
+                HintResult::Ok(cards) if cards.len() == 2 => PendingMemoryHint::L1([cards[0], cards[1]]),
+                _ => return,
+            },
+            HintLevel::L2 => match provider.direction_hint(&self.memory) {
+                HintResult::Ok(peek) => PendingMemoryHint::L2(peek.card_index),
+                HintResult::DeadEnd => return,
+            },
+            HintLevel::L3 => match provider.exact_hint(&self.memory) {
+                HintResult::Ok(exact) => PendingMemoryHint::L3(exact.pair),
+                HintResult::DeadEnd => return,
+            },
+            HintLevel::L4 => return,
         };
 
         let charged = self.meta.charge_hint(resolved, self.meta.tier);
         debug_assert_eq!(charged, Some(resolved), "resolve_hint and charge_hint disagreed");
         self.memory_status = None;
-        match resolved {
-            HintLevel::L1 => {
-                self.memory.hint_l1();
+        match pending {
+            PendingMemoryHint::L1(pair) => {
+                let applied = self.memory.hint_l1();
+                debug_assert_eq!(applied, Some(pair));
             }
-            HintLevel::L2 => {
-                if let Some(idx) = l2_target {
-                    self.memory.hint_l2(idx);
-                }
+            PendingMemoryHint::L2(idx) => {
+                let applied = self.memory.hint_l2(idx);
+                debug_assert_eq!(applied, Some(idx));
             }
-            HintLevel::L3 => {
-                self.memory.hint_l3();
+            PendingMemoryHint::L3(pair) => {
+                let applied = self.memory.hint_l3();
+                debug_assert_eq!(applied, Some(pair));
                 if self.memory.is_won() {
                     self.complete_memory_level();
                 }
             }
-            HintLevel::L4 => {}
         }
     }
 
-    /// Execute Memory Match L4 auto-solve, gated by `meta.charge_hint(L4, tier)`.
+    /// Execute Memory Match L4 auto-solve via `MemoryHintProvider`, gated by
+    /// `meta.charge_hint(L4, tier)`.
     pub(super) fn handle_memory_auto_solve(&mut self) {
-        if self.memory.phase != MemoryPhase::Playing {
+        let provider = MemoryHintProvider;
+        let HintResult::Ok(solution) = provider.full_solution(&self.memory) else {
+            return;
+        };
+        if solution.is_empty() {
             return;
         }
         if self.meta.charge_hint(HintLevel::L4, self.meta.tier).is_none() {
@@ -358,50 +372,30 @@ impl PuzzleApp {
             .into()
     }
 
-    /// Parse a canvas click into a Memory card-flip message using `draw::compute_memory_grid_layout`
-    /// so click hit-testing stays aligned with responsive grid rendering at every window size.
-    pub(super) fn memory_handle_event(
+    /// Parse a canvas event into a Memory Match UI message by delegating to
+    /// `<MemoryState as crate::core::Game>::handle_event`.
+    pub(crate) fn memory_handle_event(
         &self,
         ev: canvas::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> (canvas::event::Status, Option<Message>) {
-        let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = ev else {
-            return (canvas::event::Status::Ignored, None);
-        };
-        let Some(pos) = cursor.position_in(bounds) else {
-            return (canvas::event::Status::Ignored, None);
-        };
-        if self.memory.input_locked {
-            return (canvas::event::Status::Captured, None);
-        }
-        let Some(layout) = draw::compute_memory_grid_layout(self.memory.rows, self.memory.cols, bounds.size()) else {
-            return (canvas::event::Status::Ignored, None);
-        };
-        let rx = pos.x - layout.offset_x;
-        let ry = pos.y - layout.offset_y;
-        if rx < 0.0 || ry < 0.0 {
-            return (canvas::event::Status::Ignored, None);
-        }
-        let step = layout.card_size + layout.gap;
-        let col = (rx / step).floor() as usize;
-        let row = (ry / step).floor() as usize;
-        if col >= self.memory.cols || row >= self.memory.rows {
-            return (canvas::event::Status::Ignored, None);
-        }
-        if (rx - col as f32 * step) > layout.card_size || (ry - row as f32 * step) > layout.card_size {
-            return (canvas::event::Status::Ignored, None);
-        }
-        let idx = row * self.memory.cols + col;
-        if idx >= self.memory.cards.len() {
-            return (canvas::event::Status::Ignored, None);
-        }
-        (canvas::event::Status::Captured, Some(Message::MemoryFlipCard(idx)))
+        let mut canvas_state = MemoryCanvasState::default();
+        let (status, input) = <MemoryState as Game>::handle_event(&self.memory, &mut canvas_state, ev, bounds, cursor);
+        (status, input.map(memory_input_to_ui))
+    }
+}
+
+/// Map a game-local `MemoryInput` intent into a UI `Message`.
+pub(super) fn memory_input_to_ui(input: MemoryInput) -> Message {
+    match input {
+        MemoryInput::FlipCard(idx) => Message::MemoryFlipCard(idx),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::draw;
     use super::super::tests::fresh_app;
     use super::*;
     use crate::core::Tier;
@@ -605,5 +599,79 @@ mod tests {
         assert_eq!(star_from_hint_max(app.memory.max_hint_used()), 0);
         assert!(app.meta.profile.cleared.contains("memory_easy"));
         assert!(!app.meta.profile.stars.contains_key("memory_easy"));
+    }
+
+    #[test]
+    fn memory_input_layout_matches_draw_layout_across_sizes() {
+        let sizes = [
+            iced::Size::new(1000.0, 640.0),
+            iced::Size::new(860.0, 512.0),
+            iced::Size::new(500.0, 340.0),
+            iced::Size::new(420.0, 360.0),
+            iced::Size::new(200.0, 500.0),
+            iced::Size::new(600.0, 160.0),
+            iced::Size::new(70.0, 60.0),
+        ];
+        let grids = [
+            (0, 0),
+            (0, 4),
+            (4, 0),
+            MemoryDifficulty::Beginner.grid(),
+            MemoryDifficulty::Easy.grid(),
+            MemoryDifficulty::Medium.grid(),
+            MemoryDifficulty::Hard.grid(),
+        ];
+
+        for &(rows, cols) in &grids {
+            for &size in &sizes {
+                let ui_layout = draw::compute_memory_grid_layout(rows, cols, size);
+                let game_layout = crate::games::memory::compute_memory_grid_layout(rows, cols, size);
+                match (ui_layout, game_layout) {
+                    (None, None) => {}
+                    (Some(u), Some(g)) => {
+                        assert_eq!(
+                            u.card_size, g.card_size,
+                            "card_size mismatch for {rows}x{cols} @ {size:?}"
+                        );
+                        assert_eq!(u.gap, g.gap, "gap mismatch for {rows}x{cols} @ {size:?}");
+                        assert_eq!(u.offset_x, g.offset_x, "offset_x mismatch for {rows}x{cols} @ {size:?}");
+                        assert_eq!(u.offset_y, g.offset_y, "offset_y mismatch for {rows}x{cols} @ {size:?}");
+                    }
+                    (u, g) => panic!("layout None/Some mismatch for {rows}x{cols} @ {size:?}: draw={u:?}, game={g:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn memory_input_maps_to_ui_message() {
+        assert!(matches!(
+            memory_input_to_ui(MemoryInput::FlipCard(9)),
+            Message::MemoryFlipCard(9)
+        ));
+    }
+
+    #[test]
+    fn memory_l2_dead_end_does_not_charge_coins() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Memory;
+        app.meta.tier = Tier::Artisan;
+        app.meta.profile.coins = 5;
+        app.memory.start_game_seeded(MemoryDifficulty::Easy, 19);
+        app.memory.tick(app.memory.difficulty.preview_secs() + 0.01);
+
+        // Consume L1 so next requested hint is L2 (cost 1 coin at Artisan).
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.memory.hint_tier, 1);
+        assert_eq!(app.meta.profile.coins, 5);
+
+        // Leave no FaceDown cards while still having an unmatched pair so L2 returns DeadEnd.
+        for c in &mut app.memory.cards {
+            c.state = crate::games::memory::CardState::FaceUp;
+        }
+        let _ = app.update(Message::MemoryHint);
+        assert_eq!(app.meta.profile.coins, 5, "DeadEnd L2 must not charge coins");
+        assert_eq!(app.memory.hint_count, 1, "DeadEnd L2 must not increment hint_count");
+        assert_eq!(app.memory.hint_tier, 1);
     }
 }
