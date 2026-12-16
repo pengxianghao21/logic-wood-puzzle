@@ -316,6 +316,8 @@ pub enum Message {
     SokoUndo,
     SokoRedo,
     SokoReset,
+    SokoHint,
+    SokoAutoStep,
     SokoBackToLevels,
     // --- Collection shell ---
     BackToHome,
@@ -507,6 +509,8 @@ impl PuzzleApp {
             Message::SokoUndo => self.handle_soko_undo(),
             Message::SokoRedo => self.handle_soko_redo(),
             Message::SokoReset => self.handle_soko_reset(),
+            Message::SokoHint => self.handle_soko_hint(),
+            Message::SokoAutoStep => self.handle_soko_auto_step(),
             Message::SokoBackToLevels => self.handle_soko_back_to_levels(),
         }
         Task::none()

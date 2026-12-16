@@ -10,12 +10,17 @@
 
 #![allow(dead_code)]
 
+pub mod difficulty;
+pub mod hint;
 pub mod i18n;
 pub mod input;
 pub mod level;
 pub mod persistence;
 pub mod state;
 
+#[allow(unused_imports)]
+pub use difficulty::SokobanDifficultyScorer;
+pub use hint::SokobanHintProvider;
 pub use state::SokobanState;
 
 use crate::core::{GameKind, GamePlugin};

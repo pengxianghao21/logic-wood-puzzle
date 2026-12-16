@@ -1068,7 +1068,7 @@ fn draw_memory_card(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, card: 
 
 // === Sokoban rendering ===
 
-use crate::games::sokoban::level::Cell;
+use crate::games::sokoban::level::{Cell, Direction};
 use crate::games::sokoban::state::SokobanState;
 use crate::games::sokoban::{SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, SOKO_CELL_SIZE};
 
@@ -1080,6 +1080,36 @@ const SOKO_BOX_ON_GOAL_COLOR: Color = Color::from_rgb(0.45, 0.62, 0.35);
 const SOKO_BOX_DEADLOCK_COLOR: Color = Color::from_rgb(0.820, 0.353, 0.282); // warm terracotta warning
 const SOKO_BOX_DEADLOCK_BORDER: Color = Color::from_rgba(0.960, 0.480, 0.380, 0.95);
 const SOKO_PLAYER_COLOR: Color = Color::from_rgb(0.35, 0.55, 0.80);
+const SOKO_HINT_HONEY_FILL: Color = Color::from_rgba(0.910, 0.769, 0.290, 0.28);
+const SOKO_HINT_HONEY_BORDER: Color = Color::from_rgba(0.910, 0.769, 0.290, 0.95);
+const SOKO_HINT_SAGE_FILL: Color = Color::from_rgba(0.435, 0.682, 0.353, 0.32);
+const SOKO_HINT_SAGE_BORDER: Color = Color::from_rgba(0.435, 0.682, 0.353, 0.92);
+
+/// Compute the shaft start, tip, and arrowhead wing points for a Sokoban hint arrow.
+fn sokoban_arrow_geometry(cx: f32, cy: f32, dir: Direction, half_len: f32) -> (Point, Point, Point, Point) {
+    let (dr, dc) = dir.delta();
+    let dx = dc as f32;
+    let dy = dr as f32;
+    let start = Point::new(cx - dx * half_len * 0.65, cy - dy * half_len * 0.65);
+    let tip = Point::new(cx + dx * half_len, cy + dy * half_len);
+    let head = half_len * 0.55;
+    // Perpendicular unit vector (-dy, dx) for arrowhead wings.
+    let wing_l = Point::new(tip.x - dx * head - dy * head * 0.7, tip.y - dy * head + dx * head * 0.7);
+    let wing_r = Point::new(tip.x - dx * head + dy * head * 0.7, tip.y - dy * head - dx * head * 0.7);
+    (start, tip, wing_l, wing_r)
+}
+
+/// Draw a directional arrow centered at `(cx, cy)` pointing in `dir`.
+fn draw_sokoban_direction_arrow(frame: &mut canvas::Frame, cx: f32, cy: f32, dir: Direction, color: Color) {
+    let (start, tip, wing_l, wing_r) = sokoban_arrow_geometry(cx, cy, dir, SOKO_CELL_SIZE * 0.32);
+    let stroke = canvas::Stroke::default()
+        .with_color(color)
+        .with_width(3.0)
+        .with_line_cap(canvas::LineCap::Round);
+    frame.stroke(&canvas::Path::line(start, tip), stroke);
+    frame.stroke(&canvas::Path::line(tip, wing_l), stroke);
+    frame.stroke(&canvas::Path::line(tip, wing_r), stroke);
+}
 
 /// Whether `cell` is orthogonally adjacent to `player` (valid click-to-move target).
 fn is_orthogonally_adjacent(player: (usize, usize), cell: (usize, usize)) -> bool {
@@ -1193,6 +1223,72 @@ pub fn draw_sokoban_board_with_hover(
     let px = SOKO_BOARD_OFFSET_X + pc as f32 * SOKO_CELL_SIZE;
     let py = SOKO_BOARD_OFFSET_Y + pr as f32 * SOKO_CELL_SIZE;
     draw_wood_cell(frame, px, py, SOKO_CELL_SIZE, SOKO_PLAYER_COLOR, TextureSig::plain());
+
+    // Active hint highlights:
+    //   - L1/L2/L3: honey glow ring around `hint_box`.
+    //   - L2: push-direction arrow overlaid on `hint_box`.
+    //   - L3: sage target highlight on `player + hint_dir` + exact move arrow on `player`.
+    if let Some((hr, hc)) = state.hint_box {
+        if hr < lvl.height && hc < lvl.width {
+            let hx = SOKO_BOARD_OFFSET_X + hc as f32 * SOKO_CELL_SIZE;
+            let hy = SOKO_BOARD_OFFSET_Y + hr as f32 * SOKO_CELL_SIZE;
+            frame.fill_rectangle(
+                Point::new(hx, hy),
+                Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                SOKO_HINT_HONEY_FILL,
+            );
+            let ring = canvas::Stroke::default()
+                .with_color(SOKO_HINT_HONEY_BORDER)
+                .with_width(3.0);
+            frame.stroke_rectangle(
+                Point::new(hx + 1.5, hy + 1.5),
+                Size::new(SOKO_CELL_SIZE - 3.0, SOKO_CELL_SIZE - 3.0),
+                ring,
+            );
+            if state.hint_level != 3 {
+                if let Some(dir) = state.hint_dir {
+                    draw_sokoban_direction_arrow(
+                        frame,
+                        hx + SOKO_CELL_SIZE * 0.5,
+                        hy + SOKO_CELL_SIZE * 0.5,
+                        dir,
+                        TEXT_CREAM,
+                    );
+                }
+            }
+        }
+    }
+    if state.hint_level >= 3 {
+        if let Some(dir) = state.hint_dir {
+            let (dr, dc) = dir.delta();
+            if let (Some(nr), Some(nc)) = (pr.checked_add_signed(dr as isize), pc.checked_add_signed(dc as isize)) {
+                if nr < lvl.height && nc < lvl.width {
+                    let nx = SOKO_BOARD_OFFSET_X + nc as f32 * SOKO_CELL_SIZE;
+                    let ny = SOKO_BOARD_OFFSET_Y + nr as f32 * SOKO_CELL_SIZE;
+                    frame.fill_rectangle(
+                        Point::new(nx, ny),
+                        Size::new(SOKO_CELL_SIZE, SOKO_CELL_SIZE),
+                        SOKO_HINT_SAGE_FILL,
+                    );
+                    let border = canvas::Stroke::default()
+                        .with_color(SOKO_HINT_SAGE_BORDER)
+                        .with_width(2.5);
+                    frame.stroke_rectangle(
+                        Point::new(nx + 1.5, ny + 1.5),
+                        Size::new(SOKO_CELL_SIZE - 3.0, SOKO_CELL_SIZE - 3.0),
+                        border,
+                    );
+                }
+            }
+            draw_sokoban_direction_arrow(
+                frame,
+                px + SOKO_CELL_SIZE * 0.5,
+                py + SOKO_CELL_SIZE * 0.5,
+                dir,
+                SOKO_HINT_SAGE_BORDER,
+            );
+        }
+    }
 
     // Subtle hover highlight for non-wall cells (stronger ring when click-to-move adjacent).
     if let Some((hr, hc)) = hover_cell {
@@ -1402,5 +1498,18 @@ mod tests {
         assert!(!is_orthogonally_adjacent((2, 2), (2, 2)));
         assert!(!is_orthogonally_adjacent((2, 2), (1, 1)));
         assert!(!is_orthogonally_adjacent((2, 2), (4, 2)));
+    }
+
+    #[test]
+    fn sokoban_arrow_geometry_points_in_each_direction() {
+        let (cx, cy, len) = (100.0, 100.0, 10.0);
+        let (s_up, t_up, _, _) = sokoban_arrow_geometry(cx, cy, Direction::Up, len);
+        assert!(t_up.y < s_up.y && (t_up.x - s_up.x).abs() < 1e-5);
+        let (s_dn, t_dn, _, _) = sokoban_arrow_geometry(cx, cy, Direction::Down, len);
+        assert!(t_dn.y > s_dn.y && (t_dn.x - s_dn.x).abs() < 1e-5);
+        let (s_lt, t_lt, _, _) = sokoban_arrow_geometry(cx, cy, Direction::Left, len);
+        assert!(t_lt.x < s_lt.x && (t_lt.y - s_lt.y).abs() < 1e-5);
+        let (s_rt, t_rt, _, _) = sokoban_arrow_geometry(cx, cy, Direction::Right, len);
+        assert!(t_rt.x > s_rt.x && (t_rt.y - s_rt.y).abs() < 1e-5);
     }
 }

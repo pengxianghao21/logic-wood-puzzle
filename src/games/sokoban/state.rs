@@ -14,7 +14,9 @@
 
 use std::collections::HashSet;
 
-use super::level::{Cell, Difficulty, Direction, Level};
+use crate::core::HintLevel;
+
+use super::level::{Difficulty, Direction, Level};
 
 /// Game phase — drives the UI shell (playing vs. won screen).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +62,15 @@ pub struct SokobanState {
     pub steps: u32,
     pub phase: SokobanPhase,
     pub hint_count: u32,
+    /// Monotonic highest hint tier used during this attempt (drives star scoring).
+    /// Reset only on `load_level` / `reset`.
+    pub max_hint_used: Option<HintLevel>,
+    /// Active hint target box coordinate for canvas highlight (L1/L2/L3).
+    pub hint_box: Option<(usize, usize)>,
+    /// Active hint direction arrow (L2 box push direction or L3 exact player move).
+    pub hint_dir: Option<Direction>,
+    /// Current escalating hint tier active on this board position (`0..=3`).
+    pub hint_level: u8,
     pub status_message: Option<String>,
     undo_stack: Vec<MoveRecord>,
     redo_stack: Vec<MoveRecord>,
@@ -77,9 +88,39 @@ impl SokobanState {
             steps: 0,
             phase: SokobanPhase::Playing,
             hint_count: 0,
+            max_hint_used: None,
+            hint_box: None,
+            hint_dir: None,
+            hint_level: 0,
             status_message: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+        }
+    }
+
+    /// Replace the current level with a fresh playing state, clearing hint history.
+    pub fn load_level(&mut self, level: Level) {
+        *self = Self::new(level);
+    }
+
+    /// Clear transient active hint highlights and status text without touching
+    /// `hint_count` or `max_hint_used`.
+    pub fn clear_active_hint(&mut self) {
+        self.hint_box = None;
+        self.hint_dir = None;
+        self.hint_level = 0;
+        self.status_message = None;
+    }
+
+    /// Monotonically record the highest hint level used in this attempt
+    /// (`None < L1 < L2 < L3 < L4`).
+    pub fn record_hint_used(&mut self, level: HintLevel) {
+        let should_update = match self.max_hint_used {
+            None => true,
+            Some(prev) => hint_level_rank(level) > hint_level_rank(prev),
+        };
+        if should_update {
+            self.max_hint_used = Some(level);
         }
     }
 
@@ -112,6 +153,7 @@ impl SokobanState {
             self.player = target;
             self.steps += 1;
             self.redo_stack.clear();
+            self.clear_active_hint();
             let record = MoveRecord::Push {
                 from,
                 to: target,
@@ -129,6 +171,7 @@ impl SokobanState {
             self.player = target;
             self.steps += 1;
             self.redo_stack.clear();
+            self.clear_active_hint();
             self.undo_stack.push(MoveRecord::Walk { from, to: target });
             MoveOutcome::Moved
         }
@@ -154,6 +197,7 @@ impl SokobanState {
         }
         self.steps = self.steps.saturating_sub(1);
         self.redo_stack.push(record);
+        self.clear_active_hint();
         true
     }
 
@@ -174,25 +218,25 @@ impl SokobanState {
         }
         self.steps += 1;
         self.undo_stack.push(record);
+        self.clear_active_hint();
         if self.is_won() {
             self.phase = SokobanPhase::Won;
         }
         true
     }
 
-    /// Reset to the level's initial positions. Does not clear undo history of
-    /// prior sessions — it clears the stacks because the board is now foreign
-    /// to them. Step count resets to 0 (reset never costs stars; that's a
-    /// scoring-layer concern, not a state one).
+    /// Reset to the level's initial positions. Clears undo/redo stacks, active
+    /// hint highlights, `hint_count`, and `max_hint_used`.
     pub fn reset(&mut self) {
         self.boxes = self.level.boxes.iter().copied().collect();
         self.player = self.level.player;
         self.steps = 0;
         self.phase = SokobanPhase::Playing;
         self.hint_count = 0;
+        self.max_hint_used = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.status_message = None;
+        self.clear_active_hint();
     }
 
     /// Win check: every box sits on a goal cell.
@@ -205,30 +249,19 @@ impl SokobanState {
         self.boxes.iter().filter(|&&(r, c)| !self.level.is_goal(r, c)).count()
     }
 
-    /// Static corner-deadlock detection: any box NOT on a goal that is wedged
-    /// into a corner (two perpendicular wall neighbors) can never reach a goal.
-    /// This is the MVP deadlock check; dynamic/freeze deadlocks land with LOG-8.
+    /// Freeze-deadlock detection: returns true if any box NOT on a goal is
+    /// permanently immobilized on both axes by walls or other frozen boxes
+    /// (covering single-box corners, two-box wall locks, and 2×2 clusters).
     pub fn is_deadlocked(&self) -> bool {
-        self.deadlocked_boxes().iter().any(|&(r, c)| !self.level.is_goal(r, c))
+        !self.deadlocked_boxes().is_empty()
     }
 
-    /// Positions of non-goal boxes currently frozen in a wall corner.
-    /// Out-of-bounds edges (row 0 / col 0) are treated as walls.
+    /// Sorted positions of non-goal boxes currently immobilized in a freeze
+    /// deadlock (single-box corner, multi-box wall lock, or 2×2 cluster).
+    /// Out-of-bounds edges (row 0 / col 0 / past height or width) act as walls.
     pub fn deadlocked_boxes(&self) -> Vec<(usize, usize)> {
-        self.boxes
-            .iter()
-            .copied()
-            .filter(|&(r, c)| {
-                if self.level.is_goal(r, c) {
-                    return false;
-                }
-                let wall_up = r.checked_sub(1).is_none_or(|nr| self.level.is_wall(nr, c));
-                let wall_down = self.level.cell(r + 1, c) == Cell::Wall;
-                let wall_left = c.checked_sub(1).is_none_or(|nc| self.level.is_wall(r, nc));
-                let wall_right = self.level.cell(r, c + 1) == Cell::Wall;
-                (wall_up || wall_down) && (wall_left || wall_right)
-            })
-            .collect()
+        let boxes: Vec<(usize, usize)> = self.boxes.iter().copied().collect();
+        compute_deadlocked_boxes(&self.level, &boxes)
     }
 
     /// The level key, for persistence (best_steps lookup).
@@ -260,6 +293,82 @@ impl SokobanState {
 
 fn add_delta((r, c): (usize, usize), (dr, dc): (i32, i32)) -> (usize, usize) {
     (((r as i32) + dr) as usize, ((c as i32) + dc) as usize)
+}
+
+fn hint_level_rank(level: HintLevel) -> u8 {
+    match level {
+        HintLevel::L1 => 1,
+        HintLevel::L2 => 2,
+        HintLevel::L3 => 3,
+        HintLevel::L4 => 4,
+    }
+}
+
+/// Compute the greatest-fixpoint freeze mask over `boxes`.
+///
+/// Optimistically marks all boxes frozen, then iteratively unfreezes any box
+/// that has at least one unblocked axis (neither neighbor on that axis is a
+/// wall or a currently-frozen box). By Tarski's fixpoint theorem this
+/// converges cleanly on cycles (two-box wall locks, 2×2 clusters, L-chains)
+/// with zero false positives: no box remaining `true` can ever be pushed.
+fn freeze_mask(level: &Level, boxes: &[(usize, usize)]) -> Vec<bool> {
+    let mut frozen = vec![true; boxes.len()];
+    let is_blocked = |coord: Option<(usize, usize)>, frozen: &[bool]| -> bool {
+        let Some((r, c)) = coord else {
+            return true; // out-of-bounds edge acts as a wall
+        };
+        if level.is_wall(r, c) {
+            return true;
+        }
+        boxes.iter().enumerate().any(|(idx, &b)| frozen[idx] && b == (r, c))
+    };
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, &(r, c)) in boxes.iter().enumerate() {
+            if !frozen[i] {
+                continue;
+            }
+            let blocked_v = is_blocked(r.checked_sub(1).map(|nr| (nr, c)), &frozen)
+                || is_blocked(r.checked_add(1).map(|nr| (nr, c)), &frozen);
+            let blocked_h = is_blocked(c.checked_sub(1).map(|nc| (r, nc)), &frozen)
+                || is_blocked(c.checked_add(1).map(|nc| (r, nc)), &frozen);
+            if !(blocked_v && blocked_h) {
+                frozen[i] = false;
+                changed = true;
+            }
+        }
+    }
+    frozen
+}
+
+/// Return sorted coordinates of all off-goal boxes in a freeze deadlock.
+pub(crate) fn compute_deadlocked_boxes(level: &Level, boxes: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    let frozen = freeze_mask(level, boxes);
+    let mut result: Vec<(usize, usize)> = boxes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(r, c))| (frozen[i] && !level.is_goal(r, c)).then_some((r, c)))
+        .collect();
+    result.sort_unstable();
+    result
+}
+
+/// Fast predicate checking whether any off-goal box in `boxes` is freeze-deadlocked.
+/// Used by the BFS hint solver to prune provably unsolvable branches losslessly.
+pub(crate) fn has_freeze_deadlock(level: &Level, boxes: &[(usize, usize)]) -> bool {
+    if boxes.is_empty() {
+        return false;
+    }
+    let frozen = freeze_mask(level, boxes);
+    boxes
+        .iter()
+        .enumerate()
+        .any(|(i, &(r, c))| frozen[i] && !level.is_goal(r, c))
 }
 
 #[cfg(test)]
@@ -509,12 +618,164 @@ mod tests {
 
     #[test]
     fn reset_clears_hint_count() {
-        // Regression: reset() must zero hint_count alongside steps/phase/stacks.
+        // Regression: reset() must zero hint_count, max_hint_used, and active hints.
         let mut s = SokobanState::from_key("sokoban_intro_1").unwrap();
         s.hint_count = 5;
+        s.record_hint_used(HintLevel::L3);
+        s.hint_box = Some((2, 2));
+        s.hint_dir = Some(Direction::Left);
+        s.hint_level = 3;
         s.move_player(Direction::Right);
+        // Move clears active hint highlight but preserves monotonic max_hint_used.
+        assert_eq!(s.hint_box, None);
+        assert_eq!(s.hint_dir, None);
+        assert_eq!(s.hint_level, 0);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
         s.reset();
         assert_eq!(s.hint_count, 0);
+        assert_eq!(s.max_hint_used, None);
+        assert_eq!(s.hint_box, None);
+        assert_eq!(s.hint_dir, None);
+        assert_eq!(s.hint_level, 0);
         assert_eq!(s.steps, 0);
+    }
+
+    #[test]
+    fn two_box_against_wall_deadlock_off_goal_flagged() {
+        // Two horizontally adjacent boxes pressed against the top wall, both off-goal.
+        let xsb = "######\n# $$ #\n# .. #\n# @  #\n######";
+        let lvl = parse_xsb("wall2_off", "Wall2Off", Difficulty::Beginner, xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        assert!(s.is_deadlocked());
+        assert_eq!(s.deadlocked_boxes(), vec![(1, 2), (1, 3)]);
+
+        // One box on a goal and the adjacent box off-goal against the same wall:
+        // both boxes are frozen, so the off-goal box is deadlocked.
+        let xsb_mixed = "######\n# *$ #\n# .  #\n# @  #\n######";
+        let lvl_mixed = parse_xsb("wall2_mix", "Wall2Mix", Difficulty::Beginner, xsb_mixed).expect("parses");
+        let s_mixed = SokobanState::new(lvl_mixed);
+        assert!(s_mixed.is_deadlocked());
+        assert_eq!(s_mixed.deadlocked_boxes(), vec![(1, 3)]);
+
+        // Two vertically adjacent boxes pressed against the left wall, both off-goal.
+        let xsb_vert = "#####\n# . #\n#$  #\n#$@ #\n# . #\n#####";
+        let lvl_vert = parse_xsb("wall2_vert", "Wall2Vert", Difficulty::Beginner, xsb_vert).expect("parses");
+        let s_vert = SokobanState::new(lvl_vert);
+        assert!(s_vert.is_deadlocked());
+        assert_eq!(s_vert.deadlocked_boxes(), vec![(2, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn two_box_against_wall_both_on_goal_not_flagged() {
+        // Two boxes pressed against a wall, both already on goals: valid solved cluster.
+        let xsb = "######\n# ** #\n# @  #\n######";
+        let lvl = parse_xsb("wall2_goal", "Wall2Goal", Difficulty::Beginner, xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        assert!(!s.is_deadlocked());
+        assert!(s.deadlocked_boxes().is_empty());
+    }
+
+    #[test]
+    fn two_adjacent_boxes_in_open_space_not_flagged() {
+        // Adjacent boxes away from walls can still be pushed perpendicularly: no false positive.
+        let xsb = "######\n# .. #\n# $$ #\n# @  #\n######";
+        let lvl = parse_xsb("open2", "Open2", Difficulty::Beginner, xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        assert!(!s.is_deadlocked());
+        assert!(s.deadlocked_boxes().is_empty());
+
+        // One box has a wall above, but its neighbor is completely unblocked vertically,
+        // so the neighbor can move away and free the first box -> not deadlocked.
+        let xsb_free = "#######\n#  #  #\n# $$  #\n# ..@ #\n#######";
+        let lvl_free = parse_xsb("half_wall", "HalfWall", Difficulty::Beginner, xsb_free).expect("parses");
+        let s_free = SokobanState::new(lvl_free);
+        assert!(!s_free.is_deadlocked());
+        assert!(s_free.deadlocked_boxes().is_empty());
+    }
+
+    #[test]
+    fn two_by_two_box_cluster_deadlock_detected() {
+        // 2x2 cluster of four off-goal boxes in open floor: mutually frozen on both axes.
+        let xsb = "######\n#....#\n# $$ #\n# $$ #\n# @  #\n######";
+        let lvl = parse_xsb("quad", "Quad", Difficulty::Beginner, xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        assert!(s.is_deadlocked());
+        assert_eq!(s.deadlocked_boxes(), vec![(2, 2), (2, 3), (3, 2), (3, 3)]);
+
+        // 2x2 cluster composed of 3 boxes and 1 protruding wall (all off-goal).
+        let xsb_wall_quad = "#######\n# ... #\n#  #$ #\n#  $$ #\n# @   #\n#######";
+        let lvl_wq = parse_xsb("wall_quad", "WallQuad", Difficulty::Beginner, xsb_wall_quad).expect("parses");
+        let s_wq = SokobanState::new(lvl_wq);
+        assert!(s_wq.is_deadlocked());
+        assert_eq!(s_wq.deadlocked_boxes(), vec![(2, 4), (3, 3), (3, 4)]);
+
+        // 2x2 cluster where all four boxes sit on goals: not deadlocked.
+        let xsb_goal_quad = "######\n#    #\n# ** #\n# ** #\n# @  #\n######";
+        let lvl_gq = parse_xsb("goal_quad", "GoalQuad", Difficulty::Beginner, xsb_goal_quad).expect("parses");
+        let s_gq = SokobanState::new(lvl_gq);
+        assert!(!s_gq.is_deadlocked());
+        assert!(s_gq.deadlocked_boxes().is_empty());
+    }
+
+    #[test]
+    fn all_shipped_levels_have_zero_initial_deadlocks() {
+        let lib = super::super::level::library();
+        assert_eq!(lib.len(), 12);
+        for level in lib {
+            let key = level.key.clone();
+            let s = SokobanState::new(level);
+            assert!(
+                s.deadlocked_boxes().is_empty(),
+                "shipped level {key} must have zero deadlocked boxes at initial state, got {:?}",
+                s.deadlocked_boxes()
+            );
+            assert!(
+                !s.is_deadlocked(),
+                "shipped level {key} must not be deadlocked initially"
+            );
+        }
+    }
+
+    #[test]
+    fn max_hint_used_is_monotonic_and_survives_undo_redo() {
+        let mut s = intro1();
+        assert_eq!(s.max_hint_used, None);
+        s.record_hint_used(HintLevel::L2);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L2));
+        // Lower tier does not regress max_hint_used.
+        s.record_hint_used(HintLevel::L1);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L2));
+        // Higher tier advances max_hint_used.
+        s.record_hint_used(HintLevel::L3);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
+        // Move, undo, redo clear active hint highlight but never clear max_hint_used.
+        s.hint_box = Some((2, 2));
+        s.hint_dir = Some(Direction::Right);
+        s.hint_level = 3;
+        s.move_player(Direction::Right);
+        assert_eq!(s.hint_level, 0);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
+        s.hint_box = Some((2, 2));
+        s.hint_level = 1;
+        assert!(s.undo());
+        assert_eq!(s.hint_box, None);
+        assert_eq!(s.hint_level, 0);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
+        s.hint_box = Some((2, 2));
+        s.hint_level = 1;
+        assert!(s.redo());
+        assert_eq!(s.hint_box, None);
+        assert_eq!(s.hint_level, 0);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
+        // load_level resets max_hint_used cleanly.
+        let next_lvl = super::super::level::find("sokoban_intro_2").expect("intro 2 exists");
+        s.load_level(next_lvl);
+        assert_eq!(s.max_hint_used, None);
+        assert_eq!(s.hint_count, 0);
     }
 }

@@ -20,6 +20,16 @@ pub enum I18nKey {
     LevelLabel,
     Intro,
     Beginner,
+    Hint,
+    SolveStep,
+    HintL1,
+    HintL2,
+    HintL3,
+    HintDeadEnd,
+    DirUp,
+    DirDown,
+    DirLeft,
+    DirRight,
 }
 
 pub struct I18n;
@@ -77,6 +87,37 @@ impl I18n {
             (English, Intro) => "Intro",
             (Chinese, Beginner) => "初级",
             (English, Beginner) => "Beginner",
+            (Chinese, Hint) => "提示",
+            (English, Hint) => "Hint",
+            (Chinese, SolveStep) => "单步解法",
+            (English, SolveStep) => "Solve Step",
+            (Chinese, HintL1) => "提示 (L1): 关注高亮的箱子",
+            (English, HintL1) => "Hint (L1): Focus on the highlighted box",
+            (Chinese, HintL2) => "提示 (L2): 推动高亮箱子",
+            (English, HintL2) => "Hint (L2): Push highlighted box",
+            (Chinese, HintL3) => "提示 (L3): 下一步移动",
+            (English, HintL3) => "Hint (L3): Next move",
+            (Chinese, HintDeadEnd) => "当前局面无解，请撤销或重置",
+            (English, HintDeadEnd) => "No solution from here — try undoing or resetting",
+            (Chinese, DirUp) => "上",
+            (English, DirUp) => "Up",
+            (Chinese, DirDown) => "下",
+            (English, DirDown) => "Down",
+            (Chinese, DirLeft) => "左",
+            (English, DirLeft) => "Left",
+            (Chinese, DirRight) => "右",
+            (English, DirRight) => "Right",
+        }
+    }
+
+    /// Return the localized label for a movement direction.
+    pub fn direction(lang: &Language, dir: super::level::Direction) -> &'static str {
+        use super::level::Direction;
+        match dir {
+            Direction::Up => Self::t(lang, I18nKey::DirUp),
+            Direction::Down => Self::t(lang, I18nKey::DirDown),
+            Direction::Left => Self::t(lang, I18nKey::DirLeft),
+            Direction::Right => Self::t(lang, I18nKey::DirRight),
         }
     }
 }
@@ -103,6 +144,16 @@ mod tests {
             I18nKey::LevelLabel,
             I18nKey::Intro,
             I18nKey::Beginner,
+            I18nKey::Hint,
+            I18nKey::SolveStep,
+            I18nKey::HintL1,
+            I18nKey::HintL2,
+            I18nKey::HintL3,
+            I18nKey::HintDeadEnd,
+            I18nKey::DirUp,
+            I18nKey::DirDown,
+            I18nKey::DirLeft,
+            I18nKey::DirRight,
         ];
         for k in keys {
             assert!(!I18n::t(&Language::Chinese, k).is_empty());
