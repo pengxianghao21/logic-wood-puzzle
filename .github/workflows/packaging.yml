@@ -114,7 +114,7 @@ jobs:
 
           mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/scalable/apps
           cp target/release/logic-wood-puzzle AppDir/usr/bin/
-          cp assets/logo.svg AppDir/usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg
+          cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg
 
           ./linuxdeploy --appdir AppDir --desktop-file assets/logic-wood-puzzle.desktop --output appimage
 
@@ -132,30 +132,27 @@ jobs:
           name: logic-wood-puzzle-linux-appimage
           path: logic-wood-puzzle.AppImage
 
-  # Stage 3: Build Linux .rpm from the .deb via fpm.
-  # fpm reuses the .deb's file list; --no-auto-depends drops Debian package
-  # names so explicit Fedora/RPM -d flags define the RPM Requires cleanly.
+  # Stage 3: Build Linux .rpm by converting the .deb artifact via fpm.
+  # Reuses linux-deb's artifact (including the release binary and hicolor
+  # scalable square icon logic-wood-puzzle.svg) without rebuilding cargo-deb;
+  # --no-auto-depends drops Debian package names so explicit Fedora/RPM -d
+  # flags define the RPM Requires cleanly.
   linux-rpm:
     name: Linux .rpm package
     runs-on: ubuntu-latest
+    needs: linux-deb
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: logic-wood-puzzle-linux-deb
+          path: deb/
 
-      - name: Install system dependencies
+      - name: Install fpm and rpm tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev rpm ruby ruby-dev
-
-      - name: Install cargo-deb and fpm
-        run: |
-          cargo install cargo-deb --locked
+          sudo apt-get install -y rpm ruby ruby-dev
           sudo gem install fpm --no-document
-
-      - name: Build .deb package
-        run: cargo deb --output target/debian/logic-wood-puzzle.deb
 
       - name: Convert .deb to .rpm
         run: |
@@ -170,7 +167,7 @@ jobs:
             -d libxkbcommon-x11 \
             -d libstdc++ \
             -d libgcc \
-            target/debian/logic-wood-puzzle.deb
+            deb/logic-wood-puzzle.deb
 
       - name: Verify .rpm contents and dependencies
         run: |

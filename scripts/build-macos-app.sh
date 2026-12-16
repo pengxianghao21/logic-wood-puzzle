@@ -36,9 +36,9 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BINARY" "$APP_DIR/Contents/MacOS/logic-wood-puzzle"
 chmod +x "$APP_DIR/Contents/MacOS/logic-wood-puzzle"
 
-# Regenerate .icns from logo.svg if missing or stale.
-if [ ! -f assets/logo.icns ] || [ assets/logo.svg -nt assets/logo.icns ]; then
-    echo "==> Generating .icns from logo.svg..."
+# Regenerate .icns from icon.svg if missing or stale.
+if [ ! -f assets/logo.icns ] || [ assets/icon.svg -nt assets/logo.icns ]; then
+    echo "==> Generating .icns from icon.svg..."
     if ! command -v rsvg-convert >/dev/null 2>&1; then
         echo "Error: rsvg-convert not found. Install with: brew install librsvg" >&2
         exit 1
@@ -46,14 +46,11 @@ if [ ! -f assets/logo.icns ] || [ assets/logo.svg -nt assets/logo.icns ]; then
     TMP_DIR=$(mktemp -d)
     TMP_ICONSET="$TMP_DIR/logo.iconset"
     mkdir -p "$TMP_ICONSET"
-    for size in 16 32 64 128 256 512 1024; do
-        rsvg-convert -w "$size" -h "$size" assets/logo.svg -o "$TMP_ICONSET/icon_${size}x${size}.png"
+    for size in 16 32 128 256 512; do
+        size2x=$((size * 2))
+        rsvg-convert --keep-aspect-ratio -w "$size"   -h "$size"   assets/icon.svg -o "$TMP_ICONSET/icon_${size}x${size}.png"
+        rsvg-convert --keep-aspect-ratio -w "$size2x" -h "$size2x" assets/icon.svg -o "$TMP_ICONSET/icon_${size}x${size}@2x.png"
     done
-    cp "$TMP_ICONSET/icon_32x32.png"   "$TMP_ICONSET/icon_16x16@2x.png"
-    cp "$TMP_ICONSET/icon_64x64.png"   "$TMP_ICONSET/icon_32x32@2x.png"
-    cp "$TMP_ICONSET/icon_256x256.png" "$TMP_ICONSET/icon_128x128@2x.png"
-    cp "$TMP_ICONSET/icon_512x512.png" "$TMP_ICONSET/icon_256x256@2x.png"
-    cp "$TMP_ICONSET/icon_1024x1024.png" "$TMP_ICONSET/icon_512x512@2x.png"
     iconutil -c icns "$TMP_ICONSET" -o assets/logo.icns
     rm -rf "$TMP_DIR"
     TMP_DIR=""

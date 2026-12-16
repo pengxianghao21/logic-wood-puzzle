@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Logic Wood Puzzle app icon</title>
+  <desc id="desc">A carved dark-walnut rounded square tray containing four interlocking wooden polyomino blocks in honey gold, terracotta, sage, and warm maple with wood grain.</desc>
+  <defs>
+    <!-- Outer dark-walnut plaque gradient (matches docs/visual-system.md #wood) -->
+    <linearGradient id="frameWood" x1="96" y1="80" x2="928" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#B9783E"/>
+      <stop offset="0.46" stop-color="#7B4B2A"/>
+      <stop offset="1" stop-color="#3A2318"/>
+    </linearGradient>
+
+    <!-- Outer plaque bevel rim: top-left warm highlight -> bottom-right deep shadow -->
+    <linearGradient id="frameBevel" x1="120" y1="120" x2="904" y2="904" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F7CFA0" stop-opacity="0.62"/>
+      <stop offset="0.38" stop-color="#F4C184" stop-opacity="0.14"/>
+      <stop offset="0.62" stop-color="#221108" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#1C0E06" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <!-- Recessed walnut play tray (darker top-left inner shadow, warmer bottom-right lip) -->
+    <linearGradient id="recessBg" x1="160" y1="160" x2="864" y2="864" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#24130A"/>
+      <stop offset="0.52" stop-color="#361F13"/>
+      <stop offset="1" stop-color="#4A2C1A"/>
+    </linearGradient>
+
+    <!-- Recessed tray lip bevel (inverted light: dark top-left, warm bottom-right) -->
+    <linearGradient id="recessBevel" x1="160" y1="160" x2="864" y2="864" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#140904" stop-opacity="0.80"/>
+      <stop offset="0.45" stop-color="#26140B" stop-opacity="0.25"/>
+      <stop offset="0.68" stop-color="#D99C5E" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#F4C184" stop-opacity="0.52"/>
+    </linearGradient>
+
+    <!-- Piece A: Honey Gold (BlockType::C / EYE_RGB / WIN_BREATHE_RGB) -->
+    <linearGradient id="honeyWood" x1="180" y1="180" x2="614" y2="614" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F8DC6E"/>
+      <stop offset="0.50" stop-color="#E8C043"/>
+      <stop offset="1" stop-color="#C88B20"/>
+    </linearGradient>
+
+    <!-- Piece B: Warm Forest Sage Wood (BlockType::D / TEXT_SUCCESS) -->
+    <linearGradient id="sageWood" x1="640" y1="180" x2="844" y2="614" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8DC56E"/>
+      <stop offset="0.50" stop-color="#6CA653"/>
+      <stop offset="1" stop-color="#437233"/>
+    </linearGradient>
+
+    <!-- Piece C: Warm Terracotta Cedar (BlockType::A) -->
+    <linearGradient id="terracottaWood" x1="410" y1="410" x2="844" y2="844" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EA755C"/>
+      <stop offset="0.50" stop-color="#D9614F"/>
+      <stop offset="1" stop-color="#A13B2B"/>
+    </linearGradient>
+
+    <!-- Piece D: Warm Maple Ivory (BlockType::Filler / TEXT_CREAM) -->
+    <linearGradient id="mapleWood" x1="180" y1="640" x2="384" y2="844" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FAF0DC"/>
+      <stop offset="0.52" stop-color="#E8D2AE"/>
+      <stop offset="1" stop-color="#C29F6E"/>
+    </linearGradient>
+
+    <!-- Raised-piece inner bevel rims (top-left warm light -> bottom-right shade) -->
+    <linearGradient id="pieceBevelA" x1="180" y1="180" x2="614" y2="614" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF7D6" stop-opacity="0.80"/>
+      <stop offset="0.42" stop-color="#FFF0B8" stop-opacity="0.12"/>
+      <stop offset="0.60" stop-color="#5E3809" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#4A2906" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="pieceBevelB" x1="640" y1="180" x2="844" y2="614" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E4F9D6" stop-opacity="0.68"/>
+      <stop offset="0.42" stop-color="#D2F0BF" stop-opacity="0.10"/>
+      <stop offset="0.62" stop-color="#1E3B16" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#183011" stop-opacity="0.58"/>
+    </linearGradient>
+    <linearGradient id="pieceBevelC" x1="410" y1="410" x2="844" y2="844" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD4C2" stop-opacity="0.68"/>
+      <stop offset="0.42" stop-color="#F7B89E" stop-opacity="0.10"/>
+      <stop offset="0.62" stop-color="#4F180F" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3F120A" stop-opacity="0.60"/>
+    </linearGradient>
+    <linearGradient id="pieceBevelD" x1="180" y1="640" x2="384" y2="844" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFDF7" stop-opacity="0.85"/>
+      <stop offset="0.45" stop-color="#FFF5E0" stop-opacity="0.14"/>
+      <stop offset="0.62" stop-color="#5A4021" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#4A3217" stop-opacity="0.52"/>
+    </linearGradient>
+
+    <!-- Piece geometry paths: outer tray-facing corners use R=80 (concentric with tray rx=120
+         and outer plaque rx=196); interior corners use R=40 with r=66 concentric concave fillets. -->
+    <path id="pathA" d="M 260 180 H 574 A 40 40 0 0 1 614 220 V 344 A 40 40 0 0 1 574 384 H 450 A 66 66 0 0 0 384 450 V 574 A 40 40 0 0 1 344 614 H 220 A 40 40 0 0 1 180 574 V 260 A 80 80 0 0 1 260 180 Z"/>
+    <path id="pathB" d="M 680 180 H 764 A 80 80 0 0 1 844 260 V 574 A 40 40 0 0 1 804 614 H 680 A 40 40 0 0 1 640 574 V 220 A 40 40 0 0 1 680 180 Z"/>
+    <path id="pathC" d="M 450 410 H 574 A 40 40 0 0 1 614 450 V 574 A 66 66 0 0 0 680 640 H 804 A 40 40 0 0 1 844 680 V 764 A 80 80 0 0 1 764 844 H 450 A 40 40 0 0 1 410 804 V 450 A 40 40 0 0 1 450 410 Z"/>
+    <path id="pathD" d="M 220 640 H 344 A 40 40 0 0 1 384 680 V 804 A 40 40 0 0 1 344 844 H 260 A 80 80 0 0 1 180 764 V 680 A 40 40 0 0 1 220 640 Z"/>
+
+    <clipPath id="clipFrame">
+      <rect x="64" y="64" width="896" height="896" rx="196"/>
+    </clipPath>
+    <clipPath id="clipRecess">
+      <rect x="140" y="140" width="744" height="744" rx="120"/>
+    </clipPath>
+    <clipPath id="clipA"><use href="#pathA"/></clipPath>
+    <clipPath id="clipB"><use href="#pathB"/></clipPath>
+    <clipPath id="clipC"><use href="#pathC"/></clipPath>
+    <clipPath id="clipD"><use href="#pathD"/></clipPath>
+
+    <filter id="plaqueShadow" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1A0D06" flood-opacity="0.34"/>
+    </filter>
+    <filter id="pieceShadow" x="120" y="120" width="784" height="784" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#120804" flood-opacity="0.56"/>
+    </filter>
+  </defs>
+
+  <!-- Outer carved dark-walnut rounded square plaque -->
+  <g filter="url(#plaqueShadow)">
+    <rect x="64" y="64" width="896" height="896" rx="196" fill="url(#frameWood)"/>
+  </g>
+
+  <!-- Outer frame wood grain & carved bevel -->
+  <g clip-path="url(#clipFrame)">
+    <path d="M 48 168 C 230 112, 412 142, 628 96 C 756 68, 868 88, 976 132" stroke="#F4C184" stroke-opacity="0.22" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 44 338 C 254 282, 468 334, 696 266 C 818 230, 902 252, 984 282" stroke="#2E1A12" stroke-opacity="0.24" stroke-width="8" stroke-linecap="round"/>
+    <path d="M 40 726 C 240 676, 456 728, 690 660 C 812 624, 904 652, 984 624" stroke="#F4C184" stroke-opacity="0.18" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 52 868 C 280 806, 514 872, 768 804 C 858 780, 922 794, 980 822" stroke="#2E1A12" stroke-opacity="0.26" stroke-width="9" stroke-linecap="round"/>
+    <path d="M 118 936 C 350 886, 610 936, 908 874" stroke="#F4C184" stroke-opacity="0.15" stroke-width="7" stroke-linecap="round"/>
+    <rect x="70" y="70" width="884" height="884" rx="190" stroke="url(#frameBevel)" stroke-width="12"/>
+  </g>
+
+  <!-- Recessed dark-walnut puzzle tray -->
+  <rect x="140" y="140" width="744" height="744" rx="120" fill="url(#recessBg)"/>
+  <g clip-path="url(#clipRecess)">
+    <path d="M 130 290 C 310 258, 520 304, 710 264 C 790 248, 848 258, 896 278" stroke="#F4C184" stroke-opacity="0.08" stroke-width="7" stroke-linecap="round"/>
+    <path d="M 130 536 C 340 502, 540 548, 740 508 C 812 494, 860 504, 896 518" stroke="#120804" stroke-opacity="0.34" stroke-width="6" stroke-linecap="round"/>
+    <path d="M 130 744 C 330 712, 550 756, 764 714 C 824 702, 862 712, 896 726" stroke="#F4C184" stroke-opacity="0.07" stroke-width="7" stroke-linecap="round"/>
+    <rect x="146" y="146" width="732" height="732" rx="114" stroke="url(#recessBevel)" stroke-width="12"/>
+  </g>
+
+  <!-- Four interlocking hand-carved wooden puzzle blocks -->
+  <g filter="url(#pieceShadow)">
+    <!-- Piece A: Top-left 3-cell L-tromino (Honey Gold) -->
+    <use href="#pathA" fill="url(#honeyWood)"/>
+    <g clip-path="url(#clipA)">
+      <path d="M 164 244 C 282 224, 412 256, 520 232 C 566 222, 602 228, 632 238" stroke="#FFF4CE" stroke-opacity="0.32" stroke-width="9" stroke-linecap="round"/>
+      <path d="M 164 316 C 296 294, 424 332, 630 304" stroke="#7A4C0E" stroke-opacity="0.22" stroke-width="7" stroke-linecap="round"/>
+      <path d="M 164 394 C 242 376, 326 402, 412 384" stroke="#FFF4CE" stroke-opacity="0.26" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 164 468 C 236 450, 314 476, 404 456" stroke="#7A4C0E" stroke-opacity="0.20" stroke-width="7" stroke-linecap="round"/>
+      <path d="M 164 544 C 244 526, 318 552, 404 532" stroke="#FFF4CE" stroke-opacity="0.24" stroke-width="8" stroke-linecap="round"/>
+      <ellipse cx="484" cy="276" rx="16" ry="9" fill="#8A5710" fill-opacity="0.20"/>
+      <use href="#pathA" stroke="url(#pieceBevelA)" stroke-width="18"/>
+    </g>
+
+    <!-- Piece B: Top-right 2-cell vertical bar (Warm Forest Sage) -->
+    <use href="#pathB" fill="url(#sageWood)"/>
+    <g clip-path="url(#clipB)">
+      <path d="M 702 164 C 686 286, 718 424, 696 628" stroke="#E2F7D4" stroke-opacity="0.26" stroke-width="9" stroke-linecap="round"/>
+      <path d="M 768 164 C 786 294, 752 436, 774 628" stroke="#224219" stroke-opacity="0.24" stroke-width="7" stroke-linecap="round"/>
+      <ellipse cx="742" cy="396" rx="9" ry="16" fill="#224219" fill-opacity="0.22"/>
+      <use href="#pathB" stroke="url(#pieceBevelB)" stroke-width="18"/>
+    </g>
+
+    <!-- Piece C: Center + bottom-right 3-cell L-tromino (Terracotta Cedar) -->
+    <use href="#pathC" fill="url(#terracottaWood)"/>
+    <g clip-path="url(#clipC)">
+      <path d="M 396 488 C 472 470, 546 498, 632 478" stroke="#FFD3BE" stroke-opacity="0.24" stroke-width="9" stroke-linecap="round"/>
+      <path d="M 396 562 C 480 544, 558 570, 632 550" stroke="#5A1B10" stroke-opacity="0.24" stroke-width="7" stroke-linecap="round"/>
+      <path d="M 396 636 C 486 618, 578 646, 668 626" stroke="#FFD3BE" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round"/>
+      <path d="M 396 710 C 524 686, 672 728, 860 698" stroke="#5A1B10" stroke-opacity="0.22" stroke-width="7" stroke-linecap="round"/>
+      <path d="M 396 782 C 538 758, 684 798, 860 768" stroke="#FFD3BE" stroke-opacity="0.22" stroke-width="8" stroke-linecap="round"/>
+      <ellipse cx="526" cy="744" rx="16" ry="9" fill="#5A1B10" fill-opacity="0.22"/>
+      <use href="#pathC" stroke="url(#pieceBevelC)" stroke-width="18"/>
+    </g>
+
+    <!-- Piece D: Bottom-left 1x1 square keystone (Warm Maple Ivory) -->
+    <use href="#pathD" fill="url(#mapleWood)"/>
+    <g clip-path="url(#clipD)">
+      <path d="M 164 694 C 234 682, 314 724, 404 742" stroke="#FFFBF0" stroke-opacity="0.38" stroke-width="9" stroke-linecap="round"/>
+      <path d="M 164 756 C 242 746, 318 788, 404 806" stroke="#6E4E27" stroke-opacity="0.20" stroke-width="7" stroke-linecap="round"/>
+      <use href="#pathD" stroke="url(#pieceBevelD)" stroke-width="18"/>
+    </g>
+  </g>
+</svg>
