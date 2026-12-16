@@ -11,33 +11,41 @@
 
 ### 2.1 目录分层
 
-```
+```text
 src/
-├── main.rs              # 入口：字体加载、game-picker、meta 接线
+├── main.rs              # 入口：--smoke、CJK 字体加载、插件注册、启动签到
 ├── core/                # 游戏无关类型（跨游戏共享）
+│   ├── mod.rs           #   模块根 + re-export
 │   ├── kinds.rs         #   GameKind 枚举
 │   ├── traits.rs        #   Game + GamePlugin trait
 │   ├── hint.rs          #   HintProvider trait + HintResult
 │   ├── difficulty.rs    #   DifficultyScorer trait + DifficultyScore
 │   ├── progression.rs   #   Tier / HintLevel / CompletionReport / ProgressionSink
 │   └── language.rs      #   Language enum
-├── games/               # 每款游戏一个子模块 + 跨游戏测试
+├── games/               # 每款游戏一个子模块 + 跨游戏测试（零 crate::ui 反向依赖）
 │   ├── mod.rs           #   模块根
 │   ├── victory_integration_tests.rs # 跨游戏胜利条件集成测试
-│   ├── tiling/          #   铺块拼图（block/board/solver/state/hint/input/i18n/persistence/creative/animation/difficulty）
-│   ├── memory/          #   记忆翻牌（state）
-│   └── sokoban/         #   推箱子（state/input/level/i18n/persistence）
-├── meta/                # 跨游戏 Meta 层
-│   ├── state.rs         #   MetaState（金币/星星/经验/等级/签到/地图/最佳记录）
+│   ├── tiling/          #   铺块拼图（animation/block/board/creative/difficulty/hint/i18n/input/mod/persistence/solver/state）
+│   ├── memory/          #   记忆翻牌（difficulty/hint/input/mod/state）
+│   └── sokoban/         #   推箱子（difficulty/hint/i18n/input/level/mod/persistence/state）
+├── meta/                # 跨游戏 Meta 层与用户偏好持久化
+│   ├── mod.rs           #   模块根 + 回归套件
+│   ├── state.rs         #   MetaState（金币/星星/经验/等级/签到/地图/设置 setter/最佳记录）
 │   ├── profile.rs       #   原子持久化档案 + 损坏隔离
+│   ├── settings.rs      #   原子持久化用户设置（language/sound_enabled/tier + .corrupt 隔离）
 │   ├── registry.rs      #   GamePlugin 注册表（game-picker 数据源）
 │   ├── map.rs           #   区域渐进解锁世界地图
 │   ├── regression.rs    #   经济回归测试
 │   └── region_unlock_regression.rs # 区域解锁集成测试
-├── sound.rs             # 音效（rodio 合成）
-└── ui/
-    ├── mod.rs           # iced app 框架、视图布局、工具栏、game-picker
-    └── draw.rs          # Canvas 渲染（木质视觉系统、分层提示）
+├── sound.rs             # 音效（常驻线程 rodio 合成）
+└── ui/                  # 按界面拆分的 Elm UI 壳层与程序化木质绘制
+    ├── mod.rs           #   PuzzleApp 根状态、56 变体 Message、分发、订阅、canvas::Program、字体/样式
+    ├── home.rs          #   合集首页（按语言本地化标题、插件列表、继续存档、顶层导航）
+    ├── meta_hud.rs      #   首页 Meta HUD、档位切换器、启动签到、持久化设置处理
+    ├── tiling.rs        #   铺块视图（教程/模式/阶梯 Lv1–Lv5 选关/创意/游玩与弹窗）、拖拽与求解器生命周期、TilingInput 映射
+    ├── memory.rs        #   记忆翻牌视图、MemoryHintProvider + 经济处理、真实 dt 计时、MemoryInput 映射
+    ├── sokoban.rs       #   推箱子视图（单行紧凑工具栏、死锁/提示条）、移动/撤销/重做、SokoHint/SokoAutoStep、SokobanMessage 映射
+    └── draw.rs          #   Canvas 渲染（木质视觉系统、自适应记忆翻牌、推箱子冻结死锁/悬停/提示高亮）
 ```
 
 ### 2.2 依赖方向
@@ -47,7 +55,7 @@ ui → games → core ← meta
               meta 实现 ProgressionSink（core 定义 trait，meta 实现）
 ```
 - `core` 不依赖 `games` / `meta` / `ui`（无循环）。
-- `games` 依赖 `core`（用 trait），不依赖 `meta`（通过 `ProgressionSink` 抽象接入）。
+- `games` 依赖 `core`（用 trait），不依赖 `meta`（通过 `ProgressionSink` 抽象接入），且**严格禁止任何 `crate::ui` 反向导入**（各游戏发出自有输入类型 `TilingInput` / `MemoryInput` / `SokobanMessage`，由 `src/ui/` 翻译为 `Message`）。
 - `meta` 依赖 `core`（实现 `ProgressionSink`）。
 - `ui` 依赖 `games` + `meta` + `core`。
 
@@ -98,6 +106,15 @@ pub enum GameKind { Tiling, Memory, Sudoku, Sokoban }
 - `Sudoku` 为前向声明（未实现），UI 标注"规划中"。
 - 用于 Registry 查找 + Meta 层 LevelKey 命名空间。
 
+### 2.6 跨游戏核心 Trait 对齐矩阵（全部 3 款可玩游戏已完成）
+
+| 游戏 | `core::GamePlugin` | `core::Game`（自有输入类型） | `core::HintProvider`（L1–L4） | `core::DifficultyScorer` | `src/games/` 零 `crate::ui` 导入 |
+|------|--------------------|------------------------------|-------------------------------|--------------------------|----------------------------------|
+| 铺块拼图 (`tiling`) | `TilingPlugin` | `TilingState` (`TilingInput`) | `TilingHintProvider`（约束分析 L1–L2 + 异步 DFS L3–L4） | `TilingDifficultyScorer` | 已达标 |
+| 记忆翻牌 (`memory`) | `MemoryPlugin` | `MemoryState` (`MemoryInput`) | `MemoryHintProvider`（配对闪烁 L1 / 牌面偷看 L2 / 配对 L3 / 全解 L4） | `MemoryDifficultyScorer` | 已达标 |
+| 推箱子 (`sokoban`) | `SokobanPlugin` | `SokobanState` (`SokobanMessage`) | `SokobanHintProvider`（有界 BFS + 冻结死锁剪枝 L1–L4） | `SokobanDifficultyScorer` | 已达标 |
+| 数独 (`sudoku`) | 规划中 | 规划中 | 规划中 | 规划中 | — |
+
 ## §3 Meta 层设计
 → 完整 spec 见 `docs/meta-layer-spec.md`。本节列架构要点。
 
@@ -125,9 +142,9 @@ pub trait ProgressionSink {
 - 避免迁移，不破坏现有 `best_times.json`。
 - 未来可统一为 `"game:mode:level"` 格式（新 map，无需迁移）。
 
-### 3.4 档案持久化
-- `profile.json` 独立保存（不随 SaveData 删除）。
-- `version: u32`，所有字段 `#[serde(default)]`，无迁移框架。
+### 3.4 档案与偏好持久化
+- `profile.json` 独立保存（不随 SaveData 删除），`version: u32`，所有字段 `#[serde(default)]`，原子写入并在损坏/未来版本时隔离为 `profile.json.corrupt`。
+- `settings.json`（`src/meta/settings.rs`）独立持久化用户偏好（`language` / `sound_enabled` / `tier`，`SETTINGS_VERSION = 1`），同样采用原子写入与 `settings.json.corrupt` 隔离；加载时若无系统 CJK 字体，仅在内存中回退为英文而不改写磁盘文件。
 - 字段 add-only；语义变更 bump version + 新字段。
 
 ### 3.5 区域解锁
@@ -154,9 +171,10 @@ pub trait ProgressionSink {
 - 观察 / 记忆 / 空间 / 逻辑 / 动觉 → 颜色 + 形状双编码。
 - 颜色复用积木色族，保证调色板自洽。
 
-### 4.4 字体尺度
+### 4.4 字体尺度与零豆腐块字形约束
 - Display 38 / H1 28 / H2 22 / Body-large 18（萌新档最小）/ Body 15 / Caption 13 / Micro 12。
 - WCAG AA 对比度全达标。CJK + Latin 双栈，运行时按平台选。
+- **零豆腐块（No-Tofu）字形规则**：运行时 UI 文本与 i18n 字符串禁止使用 emoji 或易缺字 Unicode 符号，仅使用纯本地化文字及已验证清晰字形（`★`、`·`、`←`），由单测（`all_ui_and_i18n_strings_avoid_tofu_glyphs`、`format_stars_uses_only_verified_crisp_glyphs`）强制守护。
 
 ### 4.5 三阶段胜利动画
 - 0-200ms：暖色 overlay 淡入。
@@ -212,8 +230,7 @@ complete_level 时 star_from_hint_max(hint_max) → 星级
 
 ### 5.4 测试覆盖（已落地）
 - `core/progression.rs`：36 组合矩阵（3 档位 × 4 提示级 × 3 余额态），覆盖扣费 / 降级 / 禁用 / 反匮乏。
-- `meta/regression.rs`：经济回归（首通 / 升星 / 重玩 / L4 / 旧存档 / 时钟回拨 / 原子写入与损坏隔离）。
-- `meta/region_unlock_regression.rs`：区域解锁集成测试。
-- `games/victory_integration_tests.rs`：跨游戏胜利条件集成测试（铺块 / 记忆翻牌 / 推箱子）。
-- `ui/mod.rs` & `ui/draw.rs`：UI 集成测试（记忆翻牌 16ms 计时与响应式命中、档位提示经济、创意完成、启动签到、暗木主题、推箱子通关与死锁绘制）。
-- 总测试数 **315**（`cargo test`，0 失败、0 警告）+ release 求解性能预算测试 `perf_under_100ms_release`。
+- `meta/settings.rs` & `meta/regression.rs` & `meta/region_unlock_regression.rs`：用户设置持久化（原子写入 / `.corrupt` 隔离 / CJK 回退）、经济回归（首通 / 升星 / 重玩 / L4 / 旧存档 / 时钟回拨 / 原子写入与损坏隔离）与区域解锁集成测试。
+- `games/tiling/*`、`games/memory/*`、`games/sokoban/*`：三款游戏完整 `Game` / `HintProvider` / `DifficultyScorer` 单元测试、属性测试、铺块输入解耦测试、推箱子双箱 / 2×2 冻结死锁与有界 BFS 提示测试，以及 `games/victory_integration_tests.rs` 跨游戏胜利集成测试。
+- `ui/{mod,home,meta_hud,tiling,memory,sokoban,draw}.rs`：UI 集成测试（铺块阶梯 Lv1–Lv5 选关、记忆翻牌 16ms 计时与布局一致命中、推箱子 L1–L4 提示与高亮绘制、持久化设置联动、合集首页纯本地化标题、推箱子单行紧凑工具栏、零豆腐块字形守护、启动签到与暗木主题）。
+- 总测试数 **378**（`cargo test`，0 失败、0 clippy 警告）+ release 求解性能预算测试 `perf_under_100ms_release`（实测 `0.02s–0.03s`，远低于 `100ms` 预算）。
