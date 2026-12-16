@@ -8,6 +8,7 @@
 pub mod map;
 pub mod profile;
 pub mod registry;
+pub mod settings;
 pub mod state;
 
 pub use state::MetaState;

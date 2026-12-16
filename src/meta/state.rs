@@ -21,6 +21,7 @@ use crate::core::{hint_cost, resolve_hint, CompletionReport, HintLevel, Language
 use super::map::WorldMap;
 use super::profile::{write_atomic, Profile};
 use super::registry::Registry;
+use super::settings::{Settings, SETTINGS_VERSION};
 
 /// Game-agnostic state shared across all games.
 #[derive(Debug)]
@@ -51,26 +52,48 @@ pub struct MetaState {
 }
 
 impl MetaState {
-    /// Create a new MetaState with defaults (Chinese, sound on), persisting to
-    /// the platform data directory.
+    /// Create a new MetaState using the platform data directory (`cjk_available = false`).
+    /// Startup callers that detect CJK font availability should prefer
+    /// [`MetaState::new_with_cjk`].
     pub fn new() -> Self {
         Self::with_data_dir(Self::data_dir())
     }
 
-    /// Build a MetaState pinned to an explicit data directory. `None` makes the
-    /// state fully in-memory — used by tests so they never touch the developer's
-    /// real `best_times.json` / `profile.json`.
+    /// Create a new MetaState using the platform data directory and the detected
+    /// CJK font availability. Loads `settings.json` and falls back from Chinese
+    /// to English when `!cjk_available`.
+    pub fn new_with_cjk(cjk_available: bool) -> Self {
+        Self::with_data_dir_and_cjk(Self::data_dir(), cjk_available)
+    }
+
+    /// Build a MetaState pinned to an explicit data directory (`cjk_available = false`).
+    /// `None` makes the state fully in-memory — used by tests so they never touch
+    /// the developer's real `best_times.json` / `profile.json` / `settings.json`.
     pub(crate) fn with_data_dir(dir: Option<std::path::PathBuf>) -> Self {
+        Self::with_data_dir_and_cjk(dir, false)
+    }
+
+    /// Build a MetaState pinned to an explicit data directory and CJK font
+    /// availability. Loads `settings.json` (falling back from Chinese to English
+    /// when `!cjk_available`), `profile.json`, `best_times.json`, and
+    /// `best_steps.json`. `None` disables all disk I/O.
+    pub(crate) fn with_data_dir_and_cjk(dir: Option<std::path::PathBuf>, cjk_available: bool) -> Self {
+        let settings = Settings::load(dir.as_deref());
+        let language = if !cjk_available && settings.language == Language::Chinese {
+            Language::English
+        } else {
+            settings.language
+        };
         MetaState {
-            language: Language::Chinese,
-            cjk_available: false,
-            sound_enabled: true,
+            language,
+            cjk_available,
+            sound_enabled: settings.sound_enabled,
             best_times: Self::load_best_times(dir.as_deref()),
             best_steps: Self::load_best_steps(dir.as_deref()),
             show_help: false,
             break_reminder_at: None,
             show_break_reminder: false,
-            tier: Tier::default(),
+            tier: settings.tier,
             profile: Profile::load(dir.as_deref()),
             map: WorldMap::default_phase_a(),
             registry: Registry::new(),
@@ -78,12 +101,47 @@ impl MetaState {
         }
     }
 
-    /// Toggle between Chinese and English.
+    fn save_settings(&self) {
+        let settings = Settings {
+            version: SETTINGS_VERSION,
+            language: self.language,
+            sound_enabled: self.sound_enabled,
+            tier: self.tier,
+        };
+        settings.save(self.data_dir.as_deref());
+    }
+
+    /// Set the active UI language and persist settings to `settings.json`.
+    /// Refuses to switch to `Language::Chinese` when `!self.cjk_available`
+    /// (no-op: neither updates memory nor writes to disk).
+    pub fn set_language(&mut self, lang: Language) {
+        if lang == Language::Chinese && !self.cjk_available {
+            return;
+        }
+        self.language = lang;
+        self.save_settings();
+    }
+
+    /// Enable or mute sound effects and persist settings to `settings.json`.
+    pub fn set_sound_enabled(&mut self, on: bool) {
+        self.sound_enabled = on;
+        self.save_settings();
+    }
+
+    /// Set the active difficulty tier and persist settings to `settings.json`.
+    pub fn set_tier(&mut self, tier: Tier) {
+        self.tier = tier;
+        self.save_settings();
+    }
+
+    /// Toggle between Chinese and English and persist settings to `settings.json`.
+    /// Switching to Chinese is a no-op when `!self.cjk_available`.
     pub fn toggle_language(&mut self) {
-        self.language = match self.language {
+        let next = match self.language {
             Language::Chinese => Language::English,
             Language::English => Language::Chinese,
         };
+        self.set_language(next);
     }
 
     // --- best_times persistence (moved from game/persistence.rs) ---
@@ -274,7 +332,7 @@ mod tests {
 
     #[test]
     fn toggle_language() {
-        let mut meta = MetaState::with_data_dir(None);
+        let mut meta = MetaState::with_data_dir_and_cjk(None, true);
         assert_eq!(meta.language, Language::Chinese);
         meta.toggle_language();
         assert_eq!(meta.language, Language::English);
@@ -501,5 +559,166 @@ mod tests {
         assert!(leftover_tmps.is_empty(), "atomic writes must not leave .tmp files");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("lwp-meta-{label}-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn settings_roundtrip_all_three_fields() {
+        let dir = TempDir::new("settings-rt");
+        let mut meta = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(meta.language, Language::Chinese);
+        assert!(meta.sound_enabled);
+        assert_eq!(meta.tier, Tier::Sprout);
+
+        meta.set_language(Language::English);
+        meta.set_sound_enabled(false);
+        meta.set_tier(Tier::Master);
+
+        let reloaded = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(reloaded.language, Language::English);
+        assert!(!reloaded.sound_enabled);
+        assert_eq!(reloaded.tier, Tier::Master);
+
+        // Switch all three settings again (including back to Chinese) and reload.
+        let mut meta2 = reloaded;
+        meta2.set_language(Language::Chinese);
+        meta2.set_sound_enabled(true);
+        meta2.set_tier(Tier::Artisan);
+
+        let reloaded2 = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(reloaded2.language, Language::Chinese);
+        assert!(reloaded2.sound_enabled);
+        assert_eq!(reloaded2.tier, Tier::Artisan);
+
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "atomic writes must not leave .tmp files");
+    }
+
+    #[test]
+    fn settings_cjk_fallback_on_load_and_set_language_guard() {
+        let dir = TempDir::new("settings-cjk");
+        let mut writer = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        writer.set_language(Language::Chinese);
+        writer.set_sound_enabled(false);
+        writer.set_tier(Tier::Master);
+
+        // Loading with !cjk_available falls back to English while preserving other settings.
+        let no_cjk = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), false);
+        assert_eq!(no_cjk.language, Language::English);
+        assert!(!no_cjk.sound_enabled);
+        assert_eq!(no_cjk.tier, Tier::Master);
+
+        // Default with_data_dir(Some(dir)) has cjk_available = false -> also falls back.
+        let default_dir = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(default_dir.language, Language::English);
+        assert!(!default_dir.sound_enabled);
+        assert_eq!(default_dir.tier, Tier::Master);
+
+        // Fallback on load does not overwrite settings.json on disk.
+        let with_cjk = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(with_cjk.language, Language::Chinese);
+
+        // set_language refuses Chinese when !cjk_available and does not write to disk.
+        let guard_dir = TempDir::new("settings-cjk-guard");
+        let mut guarded = MetaState::with_data_dir_and_cjk(Some(guard_dir.0.clone()), false);
+        assert_eq!(guarded.language, Language::English);
+        guarded.set_language(Language::Chinese);
+        assert_eq!(guarded.language, Language::English);
+        assert!(
+            !guard_dir.0.join("settings.json").exists(),
+            "refused set_language(Chinese) must be a no-op with no disk write"
+        );
+        guarded.toggle_language();
+        assert_eq!(guarded.language, Language::English);
+        assert!(!guard_dir.0.join("settings.json").exists());
+    }
+
+    #[test]
+    fn settings_corrupt_file_quarantines_on_load() {
+        let dir = TempDir::new("settings-corrupt");
+        let raw = "{ corrupt settings";
+        std::fs::write(dir.0.join("settings.json"), raw).unwrap();
+
+        let meta = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(meta.language, Language::Chinese);
+        assert!(meta.sound_enabled);
+        assert_eq!(meta.tier, Tier::Sprout);
+        assert!(!dir.0.join("settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("settings.json.corrupt")).unwrap(),
+            raw
+        );
+
+        // When !cjk_available, quarantined corrupt file still yields English fallback.
+        let dir2 = TempDir::new("settings-corrupt-nocjk");
+        std::fs::write(dir2.0.join("settings.json"), raw).unwrap();
+        let meta2 = MetaState::with_data_dir(Some(dir2.0.clone()));
+        assert_eq!(meta2.language, Language::English);
+        assert!(meta2.sound_enabled);
+        assert_eq!(meta2.tier, Tier::Sprout);
+        assert!(!dir2.0.join("settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir2.0.join("settings.json.corrupt")).unwrap(),
+            raw
+        );
+    }
+
+    #[test]
+    fn settings_none_data_dir_writes_are_noops() {
+        let mut meta = MetaState::with_data_dir_and_cjk(None, true);
+        meta.set_language(Language::English);
+        meta.set_sound_enabled(false);
+        meta.set_tier(Tier::Master);
+        assert_eq!(meta.language, Language::English);
+        assert!(!meta.sound_enabled);
+        assert_eq!(meta.tier, Tier::Master);
+
+        let mut no_cjk = MetaState::with_data_dir(None);
+        assert_eq!(no_cjk.language, Language::English);
+        no_cjk.set_language(Language::Chinese);
+        assert_eq!(no_cjk.language, Language::English);
+        no_cjk.set_sound_enabled(false);
+        no_cjk.set_tier(Tier::Artisan);
+        assert!(!no_cjk.sound_enabled);
+        assert_eq!(no_cjk.tier, Tier::Artisan);
+    }
+
+    #[test]
+    fn settings_missing_fields_use_defaults_on_load() {
+        let dir = TempDir::new("settings-partial");
+        std::fs::write(dir.0.join("settings.json"), r#"{"version": 1, "tier": "Artisan"}"#).unwrap();
+
+        let with_cjk = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
+        assert_eq!(with_cjk.language, Language::Chinese);
+        assert!(with_cjk.sound_enabled);
+        assert_eq!(with_cjk.tier, Tier::Artisan);
+
+        let without_cjk = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(without_cjk.language, Language::English);
+        assert!(without_cjk.sound_enabled);
+        assert_eq!(without_cjk.tier, Tier::Artisan);
     }
 }
