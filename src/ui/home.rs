@@ -24,7 +24,7 @@ impl PuzzleApp {
 
         let levels_label = I18n::t(lang, I18nKey::Levels);
         for plugin in self.meta.registry.all() {
-            let name = plugin.display_name();
+            let name = localized_game_title(lang, plugin.id());
             let n = plugin.level_list().len();
             let detail = format!("{n} {levels_label}");
             let btn = button(
@@ -38,10 +38,7 @@ impl PuzzleApp {
         }
 
         // Sudoku is forward-declared in GameKind; display as planned/disabled instead of falling through.
-        let sudoku_label = match lang {
-            Language::Chinese => "数独 · 敬请期待",
-            Language::English => "Sudoku · Coming Soon",
-        };
+        let sudoku_label = localized_game_title(lang, GameKind::Sudoku);
         content = content.push(button(text(sudoku_label).size(14).color(TEXT_MUTED)).padding([8, 28]));
 
         if self.has_save_file() {
@@ -108,6 +105,20 @@ impl PuzzleApp {
             self.ladder_select = false;
             self.on_home = false;
         }
+    }
+}
+
+/// Localized game title matching the active UI language (avoids mixed-language Home buttons).
+pub(super) fn localized_game_title(lang: &Language, kind: GameKind) -> &'static str {
+    match (lang, kind) {
+        (Language::Chinese, GameKind::Tiling) => "木块拼图",
+        (Language::English, GameKind::Tiling) => "Tiling Puzzle",
+        (Language::Chinese, GameKind::Memory) => "记忆翻牌",
+        (Language::English, GameKind::Memory) => "Memory Match",
+        (Language::Chinese, GameKind::Sokoban) => "推箱仓库",
+        (Language::English, GameKind::Sokoban) => "Sokoban",
+        (Language::Chinese, GameKind::Sudoku) => "数独 (敬请期待)",
+        (Language::English, GameKind::Sudoku) => "Sudoku (Coming Soon)",
     }
 }
 
@@ -222,5 +233,53 @@ mod tests {
         assert!(!app.pattern_select, "pattern_select must clear on BackToHome");
         assert!(!app.ladder_select, "ladder_select must clear on BackToHome");
         assert!(!app.show_settings, "show_settings must clear on BackToHome");
+    }
+
+    #[test]
+    fn home_game_titles_are_localized_without_mixing_languages() {
+        assert_eq!(localized_game_title(&Language::Chinese, GameKind::Tiling), "木块拼图");
+        assert_eq!(localized_game_title(&Language::Chinese, GameKind::Memory), "记忆翻牌");
+        assert_eq!(localized_game_title(&Language::Chinese, GameKind::Sokoban), "推箱仓库");
+        assert_eq!(
+            localized_game_title(&Language::Chinese, GameKind::Sudoku),
+            "数独 (敬请期待)"
+        );
+
+        assert_eq!(
+            localized_game_title(&Language::English, GameKind::Tiling),
+            "Tiling Puzzle"
+        );
+        assert_eq!(
+            localized_game_title(&Language::English, GameKind::Memory),
+            "Memory Match"
+        );
+        assert_eq!(localized_game_title(&Language::English, GameKind::Sokoban), "Sokoban");
+        assert_eq!(
+            localized_game_title(&Language::English, GameKind::Sudoku),
+            "Sudoku (Coming Soon)"
+        );
+
+        for kind in [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku] {
+            let zh = localized_game_title(&Language::Chinese, kind);
+            assert!(
+                !zh.chars().any(|c| c.is_ascii_alphabetic()),
+                "Chinese Home title must not mix English letters: {zh}"
+            );
+            let en = localized_game_title(&Language::English, kind);
+            assert!(en.is_ascii(), "English Home title must be pure ASCII: {en}");
+        }
+
+        // Smoke-render Collection Home in both languages with all plugins registered.
+        let mut app = fresh_app();
+        app.meta.registry.register(Box::new(crate::games::tiling::TilingPlugin));
+        app.meta.registry.register(Box::new(crate::games::memory::MemoryPlugin));
+        app.meta
+            .registry
+            .register(Box::new(crate::games::sokoban::SokobanPlugin));
+        app.on_home = true;
+        app.meta.language = Language::Chinese;
+        drop(app.view());
+        app.meta.language = Language::English;
+        drop(app.view());
     }
 }

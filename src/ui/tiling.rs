@@ -706,12 +706,7 @@ impl PuzzleApp {
         let lang = &self.meta.language;
         let has_save = self.has_save_file();
 
-        let game_label = self
-            .meta
-            .registry
-            .get(GameKind::Tiling)
-            .map(|plugin| plugin.display_name().to_string())
-            .unwrap_or_default();
+        let game_label = super::home::localized_game_title(lang, GameKind::Tiling);
 
         let btn_full = button(text(I18n::t(lang, I18nKey::FullBoard)).size(16))
             .padding([10, 24])
@@ -889,10 +884,7 @@ impl PuzzleApp {
         if let Some(best) = best_str {
             header = header.push(text(best).size(12).color(TEXT_CREAM));
         }
-        let undo_label = format!("\u{21A9} {}", I18n::t(lang, I18nKey::Undo));
-        let redo_label = format!("\u{21AA} {}", I18n::t(lang, I18nKey::Redo));
-        let hint_label = format!("\u{2728} {}", I18n::t(lang, I18nKey::Hint));
-        let settings_label = "\u{2699}";
+        let (undo_label, redo_label, hint_label, settings_label) = tiling_toolbar_labels(lang);
         header = header
             .push(
                 button(text(undo_label).size(13))
@@ -944,9 +936,7 @@ impl PuzzleApp {
             .align_y(iced::Alignment::Center);
 
         let settings_row: Element<'_, Message> = if self.show_settings {
-            let reset_label = format!("\u{1F504} {}", I18n::t(lang, I18nKey::Reset));
-            let new_game_label = format!("\u{1F195} {}", I18n::t(lang, I18nKey::NewGame));
-            let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
+            let (reset_label, new_game_label, solve_label) = tiling_settings_labels(lang);
             row![
                 button(text(reset_label).size(12))
                     .padding([4, 10])
@@ -1044,13 +1034,11 @@ impl PuzzleApp {
 
             iced::widget::stack![base_page, reminder_panel].into()
         } else if self.tiling.show_deadlock_nudge {
-            let nudge_text = nudge_key(self.meta.tier)
-                .map(|k| I18n::t(lang, k).to_string())
-                .unwrap_or_default();
+            let nudge_text = format_deadlock_nudge_label(lang, self.meta.tier);
             let nudge_panel = container(
                 container(
                     column![
-                        text(format!("\u{1F4A1} {nudge_text}")).size(15).color(TEXT_CREAM),
+                        text(nudge_text).size(15).color(TEXT_CREAM),
                         button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(13))
                             .padding([6, 16])
                             .on_press(Message::DismissDeadlockNudge),
@@ -1144,19 +1132,9 @@ impl PuzzleApp {
             2 => "..",
             _ => "...",
         };
-        let kind_label = match task.kind {
-            SolverKind::Hint => I18n::t(lang, I18nKey::Hint),
-            SolverKind::Solve => I18n::t(lang, I18nKey::Solution),
-        };
         let elapsed_ms = task.started_at.elapsed().as_millis();
-        let label = format!(
-            "\u{23F3} {} ({}){}  {}ms",
-            I18n::t(lang, I18nKey::Solving),
-            kind_label,
-            dots,
-            elapsed_ms
-        );
-        let cancel_label = format!("\u{2715} {}", I18n::t(lang, I18nKey::Cancel));
+        let label = format_solver_status_label(lang, task.kind, dots, elapsed_ms);
+        let cancel_label = format_solver_cancel_label(lang);
         row![
             text(label).size(13).color(ACCENT_GOLD),
             button(text(cancel_label).size(12))
@@ -1177,6 +1155,52 @@ impl PuzzleApp {
         let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
         (BOARD_OFFSET_Y + board_h + 24.0).max(500.0)
     }
+}
+
+/// Localized Tiling toolbar button labels `(undo, redo, hint, settings)` with no tofu icons.
+pub(super) fn tiling_toolbar_labels(lang: &Language) -> (&'static str, &'static str, &'static str, &'static str) {
+    (
+        I18n::t(lang, I18nKey::Undo),
+        I18n::t(lang, I18nKey::Redo),
+        I18n::t(lang, I18nKey::Hint),
+        I18n::t(lang, I18nKey::Settings),
+    )
+}
+
+/// Localized Tiling settings-row labels `(reset, new_game, solve)` with no tofu icons.
+pub(super) fn tiling_settings_labels(lang: &Language) -> (&'static str, &'static str, &'static str) {
+    (
+        I18n::t(lang, I18nKey::Reset),
+        I18n::t(lang, I18nKey::NewGame),
+        I18n::t(lang, I18nKey::Solution),
+    )
+}
+
+/// Localized idle deadlock-nudge prompt text (plain localized text, no emoji tofu).
+pub(super) fn format_deadlock_nudge_label(lang: &Language, tier: Tier) -> String {
+    nudge_key(tier)
+        .map(|k| I18n::t(lang, k).to_string())
+        .unwrap_or_default()
+}
+
+/// Localized background solver status indicator (plain text + ASCII spinner dots, no hourglass tofu).
+pub(super) fn format_solver_status_label(lang: &Language, kind: SolverKind, dots: &str, elapsed_ms: u128) -> String {
+    let kind_label = match kind {
+        SolverKind::Hint => I18n::t(lang, I18nKey::Hint),
+        SolverKind::Solve => I18n::t(lang, I18nKey::Solution),
+    };
+    format!(
+        "{} ({}){}  {}ms",
+        I18n::t(lang, I18nKey::Solving),
+        kind_label,
+        dots,
+        elapsed_ms
+    )
+}
+
+/// Localized background solver cancel button label (plain text, no `\u{2715}` tofu).
+pub(super) fn format_solver_cancel_label(lang: &Language) -> &'static str {
+    I18n::t(lang, I18nKey::Cancel)
 }
 
 /// Format an optional best completion time for a ladder level button (returns `None` when absent or invalid).

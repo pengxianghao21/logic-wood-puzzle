@@ -20,24 +20,14 @@ impl PuzzleApp {
     pub(super) fn view_meta_hud(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let total_stars: u32 = self.meta.profile.stars.values().map(|&s| u32::from(s)).sum();
-        let meta_stats = match lang {
-            Language::Chinese => format!(
-                "木币: {}   总星数: {}★   等级: Lv.{} ({} EXP)   连签: {}天",
-                self.meta.profile.coins,
-                total_stars,
-                self.meta.profile.level,
-                self.meta.profile.exp,
-                self.meta.profile.checkin_streak,
-            ),
-            Language::English => format!(
-                "Coins: {}   Stars: {}★   Lv.{} ({} EXP)   Streak: {}d",
-                self.meta.profile.coins,
-                total_stars,
-                self.meta.profile.level,
-                self.meta.profile.exp,
-                self.meta.profile.checkin_streak,
-            ),
-        };
+        let meta_stats = format_meta_stats(
+            lang,
+            self.meta.profile.coins,
+            total_stars,
+            self.meta.profile.level,
+            self.meta.profile.exp,
+            self.meta.profile.checkin_streak,
+        );
         let tier_title = match lang {
             Language::Chinese => "难度档位:",
             Language::English => "Tier:",
@@ -46,12 +36,7 @@ impl PuzzleApp {
             .spacing(8)
             .align_y(iced::Alignment::Center);
         for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
-            let name = tier_label(lang, tier);
-            let label = if self.meta.tier == tier {
-                format!("\u{2713} {name}")
-            } else {
-                name.to_string()
-            };
+            let label = format_tier_button_label(lang, tier, self.meta.tier == tier);
             tier_row = tier_row.push(
                 button(text(label).size(12))
                     .padding([4, 12])
@@ -63,10 +48,7 @@ impl PuzzleApp {
             .spacing(8)
             .align_x(iced::Alignment::Center);
         if self.checkin_bonus > 0 {
-            let bonus_text = match lang {
-                Language::Chinese => format!("\u{1F381} 今日签到奖励: +{} 木币", self.checkin_bonus),
-                Language::English => format!("\u{1F381} Daily Check-in: +{} Coins", self.checkin_bonus),
-            };
+            let bonus_text = format_checkin_banner(lang, self.checkin_bonus);
             meta_col = meta_col.push(text(bonus_text).size(13).color(ACCENT_GOLD));
         }
 
@@ -98,6 +80,43 @@ impl PuzzleApp {
 
     pub(super) fn handle_dismiss_break_reminder(&mut self) {
         self.meta.show_break_reminder = false;
+    }
+}
+
+/// Format the Meta HUD top summary line using verified crisp glyphs (`★`).
+pub(super) fn format_meta_stats(
+    lang: &Language,
+    coins: u32,
+    total_stars: u32,
+    level: u32,
+    exp: u32,
+    streak: u32,
+) -> String {
+    match lang {
+        Language::Chinese => {
+            format!("木币: {coins}   总星数: {total_stars}★   等级: Lv.{level} ({exp} EXP)   连签: {streak}天")
+        }
+        Language::English => {
+            format!("Coins: {coins}   Stars: {total_stars}★   Lv.{level} ({exp} EXP)   Streak: {streak}d")
+        }
+    }
+}
+
+/// Format a tier switcher button label using verified crisp `★` for the active tier.
+pub(super) fn format_tier_button_label(lang: &Language, tier: Tier, active: bool) -> String {
+    let name = tier_label(lang, tier);
+    if active {
+        format!("\u{2605} {name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Format the daily check-in reward banner using verified crisp `★` (no emoji tofu).
+pub(super) fn format_checkin_banner(lang: &Language, bonus: u32) -> String {
+    match lang {
+        Language::Chinese => format!("\u{2605} 今日签到奖励: +{bonus} 木币"),
+        Language::English => format!("\u{2605} Daily Check-in: +{bonus} Coins"),
     }
 }
 

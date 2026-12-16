@@ -308,22 +308,17 @@ impl PuzzleApp {
         let best_part = self
             .meta
             .best_steps(self.sokoban.level_key())
-            .map(|b| format!("   {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+            .map(|b| format!("  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
             .unwrap_or_default();
         let stats = format!(
-            "{}: {}   {}: {}{}",
+            "{}: {}  {}: {}{}",
             SokoI18n::t(lang, SokoI18nKey::Steps),
             self.sokoban.steps,
             SokoI18n::t(lang, SokoI18nKey::Par),
             self.sokoban.par().unwrap_or(0),
             best_part,
         );
-        let undo_label = format!("\u{21A9} {}", SokoI18n::t(lang, SokoI18nKey::Undo));
-        let redo_label = format!("\u{21AA} {}", SokoI18n::t(lang, SokoI18nKey::Redo));
-        let reset_label = format!("\u{1F504} {}", SokoI18n::t(lang, SokoI18nKey::Reset));
-        let hint_label = format!("\u{2728} {}", SokoI18n::t(lang, SokoI18nKey::Hint));
-        let solve_label = format!("\u{1F511} {}", SokoI18n::t(lang, SokoI18nKey::SolveStep));
-        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
+        let (hint_label, solve_label, undo_label, redo_label, reset_label, back_label) = soko_toolbar_labels(lang);
         let can_hint = self.sokoban.phase == SokobanPhase::Playing;
         let can_solve =
             self.sokoban.phase == SokobanPhase::Playing && hint_cost(HintLevel::L4, self.meta.tier).is_some();
@@ -332,26 +327,26 @@ impl PuzzleApp {
             text(SokoI18n::t(lang, SokoI18nKey::Title)).size(18).color(TEXT_CREAM),
             text(stats).size(14).color(TEXT_CREAM),
             button(text(hint_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press_maybe(if can_hint { Some(Message::SokoHint) } else { None }),
             button(text(solve_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press_maybe(if can_solve { Some(Message::SokoAutoStep) } else { None }),
             button(text(undo_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press(Message::SokoUndo),
             button(text(redo_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press(Message::SokoRedo),
             button(text(reset_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press(Message::SokoReset),
             button(text(back_label).size(13))
-                .padding([6, 12])
+                .padding([6, 10])
                 .on_press(Message::BackToHome),
             btn_lang_button(lang, self.meta.cjk_available),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(iced::Alignment::Center);
 
         let cw = self.sokoban_canvas_width();
@@ -365,7 +360,7 @@ impl PuzzleApp {
             .color(TEXT_MUTED);
 
         let status_banner: Element<'_, Message> = if !self.sokoban.deadlocked_boxes().is_empty() {
-            text(format!("\u{26A0} {}", SokoI18n::t(lang, SokoI18nKey::DeadlockWarn)))
+            text(format_soko_deadlock_banner(lang))
                 .size(14)
                 .color(TEXT_ERROR)
                 .into()
@@ -382,7 +377,7 @@ impl PuzzleApp {
 
         let content = column![header, controls, status_banner, game_canvas]
             .spacing(8)
-            .padding(20);
+            .padding(16);
 
         container(content)
             .width(Length::Fill)
@@ -448,6 +443,38 @@ impl PuzzleApp {
     fn sokoban_canvas_height(&self) -> f32 {
         sokoban::SOKO_BOARD_OFFSET_Y * 2.0 + self.sokoban.level.height as f32 * sokoban::SOKO_CELL_SIZE
     }
+}
+
+/// Compact, single-line Sokoban playing toolbar labels
+/// `(hint, solve, undo, redo, reset, back)` with no tofu icons or redundant shortcut suffixes
+/// (the full shortcut legend renders directly below in `Controls`).
+pub(super) fn soko_toolbar_labels(
+    lang: &Language,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    let back = match lang {
+        Language::Chinese => "\u{2190} 返回",
+        Language::English => "\u{2190} Home",
+    };
+    (
+        SokoI18n::t(lang, SokoI18nKey::Hint),
+        SokoI18n::t(lang, SokoI18nKey::SolveStep),
+        I18n::t(lang, I18nKey::Undo),
+        I18n::t(lang, I18nKey::Redo),
+        I18n::t(lang, I18nKey::Reset),
+        back,
+    )
+}
+
+/// Localized Sokoban deadlock warning text (plain error-colored text, no `\u{26A0}` tofu).
+pub(super) fn format_soko_deadlock_banner(lang: &Language) -> &'static str {
+    SokoI18n::t(lang, SokoI18nKey::DeadlockWarn)
 }
 
 pub(super) fn sokoban_message_to_ui(msg: sokoban::SokobanMessage) -> Message {
@@ -722,5 +749,46 @@ mod tests {
             app.sokoban.status_message.as_deref(),
             Some(SokoI18n::t(&app.meta.language, SokoI18nKey::HintDeadEnd))
         );
+    }
+
+    #[test]
+    fn soko_playing_toolbar_labels_are_compact_for_single_line_layout() {
+        let (hint_en, solve_en, undo_en, redo_en, reset_en, back_en) = soko_toolbar_labels(&Language::English);
+        assert_eq!(hint_en, "Hint");
+        assert_eq!(solve_en, "Solve Step");
+        assert_eq!(undo_en, "Undo");
+        assert_eq!(redo_en, "Redo");
+        assert_eq!(reset_en, "Reset");
+        assert_eq!(back_en, "\u{2190} Home");
+        assert!(
+            !back_en.contains("Collection"),
+            "Back label must stay short so the English toolbar fits one line at 900x600"
+        );
+        let en_total_chars: usize = [hint_en, solve_en, undo_en, redo_en, reset_en, back_en]
+            .iter()
+            .map(|s| s.chars().count())
+            .sum();
+        assert!(
+            en_total_chars <= 40,
+            "English Sokoban toolbar button text ({en_total_chars} chars) should stay compact for 900px min width"
+        );
+
+        let (hint_zh, solve_zh, undo_zh, redo_zh, reset_zh, back_zh) = soko_toolbar_labels(&Language::Chinese);
+        assert_eq!(hint_zh, "提示");
+        assert_eq!(solve_zh, "单步解法");
+        assert_eq!(undo_zh, "撤销");
+        assert_eq!(redo_zh, "重做");
+        assert_eq!(reset_zh, "重置");
+        assert_eq!(back_zh, "\u{2190} 返回");
+
+        // Smoke-render Sokoban playing view in both languages with Best steps populated.
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        app.meta.record_steps(app.sokoban.level_key(), 14);
+        app.meta.language = Language::English;
+        drop(app.view());
+        app.meta.language = Language::Chinese;
+        drop(app.view());
     }
 }

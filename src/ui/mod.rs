@@ -166,11 +166,14 @@ fn dark_wood_panel_style(border_color: Color) -> impl Fn(&Theme) -> container::S
     }
 }
 
-/// Format a 0..=3 star rating as filled/empty star glyphs (e.g. `★★☆`).
+/// Format a 0..=3 star rating using verified crisp glyphs (no tofu-prone `\u{2606}`).
 fn format_stars(stars: u8) -> String {
     let filled = usize::from(stars.min(3));
+    if filled == 0 {
+        return "0/3 \u{2605}".to_string();
+    }
     let empty = 3 - filled;
-    format!("{}{}", "\u{2605}".repeat(filled), "\u{2606}".repeat(empty))
+    format!("{}{}", "\u{2605}".repeat(filled), "\u{00B7}".repeat(empty))
 }
 
 /// Shared language-toggle button disabled when no CJK font is available.
@@ -734,6 +737,329 @@ mod tests {
     impl Drop for TempTestDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Returns true iff `ch` is verified to render crisply without tofu boxes
+    /// under macOS PingFang SC + iced (ASCII, arrows, filled star, middle dot,
+    /// multiplication sign, em-dash, and CJK characters/punctuation).
+    fn is_verified_crisp_glyph(ch: char) -> bool {
+        if ch.is_ascii() {
+            return true;
+        }
+        if matches!(
+            ch,
+            '\u{2190}' // ←
+            | '\u{2192}' // →
+            | '\u{2191}' // ↑
+            | '\u{2193}' // ↓
+            | '\u{2605}' // ★
+            | '\u{00B7}' // ·
+            | '\u{00D7}' // ×
+            | '\u{2014}' // —
+        ) {
+            return true;
+        }
+        matches!(
+            ch as u32,
+            0x3000..=0x303F // CJK Symbols and Punctuation
+            | 0x4E00..=0x9FFF // CJK Unified Ideographs
+            | 0xFF00..=0xFFEF // Halfwidth and Fullwidth Forms (e.g. ！ ？ ， 。)
+        )
+    }
+
+    fn assert_no_tofu_glyphs(context: &str, s: &str) {
+        for ch in s.chars() {
+            assert!(
+                (ch as u32) < 0x1F000,
+                "{context}: found emoji codepoint U+{:04X} ({ch}) in {s:?}",
+                ch as u32
+            );
+            assert!(
+                !matches!(
+                    ch,
+                    '\u{21A9}'
+                        | '\u{21AA}'
+                        | '\u{2699}'
+                        | '\u{2713}'
+                        | '\u{2715}'
+                        | '\u{2728}'
+                        | '\u{26A0}'
+                        | '\u{2705}'
+                        | '\u{274C}'
+                        | '\u{23F0}'
+                        | '\u{23F3}'
+                        | '\u{2606}'
+                ),
+                "{context}: found tofu-prone symbol U+{:04X} ({ch}) in {s:?}",
+                ch as u32
+            );
+            assert!(
+                is_verified_crisp_glyph(ch),
+                "{context}: unverified non-ASCII glyph U+{:04X} ({ch}) in {s:?}",
+                ch as u32
+            );
+        }
+    }
+
+    #[test]
+    fn format_stars_uses_only_verified_crisp_glyphs() {
+        assert_eq!(format_stars(0), "0/3 \u{2605}");
+        assert_eq!(format_stars(1), "\u{2605}\u{00B7}\u{00B7}");
+        assert_eq!(format_stars(2), "\u{2605}\u{2605}\u{00B7}");
+        assert_eq!(format_stars(3), "\u{2605}\u{2605}\u{2605}");
+        assert_eq!(format_stars(5), "\u{2605}\u{2605}\u{2605}");
+        for s in 0..=5 {
+            assert_no_tofu_glyphs(&format!("format_stars({s})"), &format_stars(s));
+        }
+    }
+
+    #[test]
+    fn all_ui_and_i18n_strings_avoid_tofu_glyphs() {
+        use crate::games::memory::{MemoryI18n, MemoryI18nKey};
+        use crate::games::sokoban::i18n::{I18n as SokoI18n, I18nKey as SokoI18nKey};
+        use crate::games::tiling::LadderLevel;
+
+        // Sanity-check that known tofu glyphs are rejected by our predicate.
+        for bad in [
+            '\u{21A9}',
+            '\u{21AA}',
+            '\u{2699}',
+            '\u{2713}',
+            '\u{2715}',
+            '\u{2728}',
+            '\u{26A0}',
+            '\u{23F3}',
+            '\u{2606}',
+            '\u{1F381}',
+            '\u{1F4A1}',
+            '\u{1F504}',
+            '\u{1F511}',
+            '\u{1F195}',
+        ] {
+            assert!(
+                !is_verified_crisp_glyph(bad),
+                "predicate must reject tofu-prone glyph U+{:04X}",
+                bad as u32
+            );
+        }
+
+        let app = fresh_app();
+        assert_no_tofu_glyphs("window title", &app.title());
+
+        let langs = [Language::Chinese, Language::English];
+
+        let tiling_keys = [
+            I18nKey::Title,
+            I18nKey::SelectMode,
+            I18nKey::FullBoard,
+            I18nKey::Ladder,
+            I18nKey::FreePlay,
+            I18nKey::Reset,
+            I18nKey::NewGame,
+            I18nKey::Hint,
+            I18nKey::Solution,
+            I18nKey::Undo,
+            I18nKey::Redo,
+            I18nKey::NextLevel,
+            I18nKey::Congrats,
+            I18nKey::Tray,
+            I18nKey::NoSolution,
+            I18nKey::BoardFull,
+            I18nKey::Controls,
+            I18nKey::FullChallenge,
+            I18nKey::Free,
+            I18nKey::BestTime,
+            I18nKey::LangToggle,
+            I18nKey::Continue,
+            I18nKey::SoundOn,
+            I18nKey::SoundOff,
+            I18nKey::PlacedCount,
+            I18nKey::Remaining,
+            I18nKey::Attempts,
+            I18nKey::HintsUsed,
+            I18nKey::HelpTitle,
+            I18nKey::HelpContent,
+            I18nKey::Creative,
+            I18nKey::SelectPattern,
+            I18nKey::CreativeComplete,
+            I18nKey::Back,
+            I18nKey::BreakReminder,
+            I18nKey::BreakContinue,
+            I18nKey::TutorialWelcome,
+            I18nKey::TutorialRotate,
+            I18nKey::TutorialRemove,
+            I18nKey::TutorialHint,
+            I18nKey::TutorialReady,
+            I18nKey::TutorialNext,
+            I18nKey::TutorialSkip,
+            I18nKey::SaveCorrupted,
+            I18nKey::SaveVersionUnsupported,
+            I18nKey::Solving,
+            I18nKey::Cancel,
+            I18nKey::SolveCancelled,
+            I18nKey::DeadEndSprout,
+            I18nKey::DeadEndArtisan,
+            I18nKey::DeadEndMaster,
+            I18nKey::NudgeSprout,
+            I18nKey::NudgeArtisan,
+            I18nKey::HintL1,
+            I18nKey::HintL2,
+            I18nKey::HintDisabled,
+            I18nKey::HintDowngraded,
+            I18nKey::NudgeDismiss,
+            I18nKey::SelectGame,
+            I18nKey::Levels,
+            I18nKey::BackToHome,
+            I18nKey::Settings,
+        ];
+
+        let memory_keys = [
+            MemoryI18nKey::Title,
+            MemoryI18nKey::SelectDifficulty,
+            MemoryI18nKey::Beginner,
+            MemoryI18nKey::Easy,
+            MemoryI18nKey::Medium,
+            MemoryI18nKey::Hard,
+            MemoryI18nKey::HintsUsed,
+            MemoryI18nKey::Time,
+            MemoryI18nKey::Pairs,
+            MemoryI18nKey::Congrats,
+            MemoryI18nKey::Hint,
+            MemoryI18nKey::Reset,
+            MemoryI18nKey::Back,
+        ];
+
+        let soko_keys = [
+            SokoI18nKey::Title,
+            SokoI18nKey::SelectLevel,
+            SokoI18nKey::Reset,
+            SokoI18nKey::Undo,
+            SokoI18nKey::Redo,
+            SokoI18nKey::Steps,
+            SokoI18nKey::Par,
+            SokoI18nKey::Best,
+            SokoI18nKey::Won,
+            SokoI18nKey::DeadlockWarn,
+            SokoI18nKey::Controls,
+            SokoI18nKey::Back,
+            SokoI18nKey::LevelLabel,
+            SokoI18nKey::Intro,
+            SokoI18nKey::Beginner,
+            SokoI18nKey::Hint,
+            SokoI18nKey::SolveStep,
+            SokoI18nKey::HintL1,
+            SokoI18nKey::HintL2,
+            SokoI18nKey::HintL3,
+            SokoI18nKey::HintDeadEnd,
+            SokoI18nKey::DirUp,
+            SokoI18nKey::DirDown,
+            SokoI18nKey::DirLeft,
+            SokoI18nKey::DirRight,
+        ];
+
+        let ladder_levels = [
+            LadderLevel::Level1,
+            LadderLevel::Level2,
+            LadderLevel::Level3,
+            LadderLevel::Level4,
+            LadderLevel::Level5,
+        ];
+
+        for lang in &langs {
+            for key in tiling_keys {
+                assert_no_tofu_glyphs(&format!("I18n({lang:?}, {key:?})"), I18n::t(lang, key));
+            }
+            for lvl in &ladder_levels {
+                assert_no_tofu_glyphs(&format!("level_name({lang:?}, {lvl:?})"), I18n::level_name(lang, lvl));
+            }
+            for pattern in CreativePattern::all() {
+                assert_no_tofu_glyphs(&format!("pattern({lang:?}, {pattern:?})"), pattern.name(lang));
+            }
+            for key in memory_keys {
+                assert_no_tofu_glyphs(&format!("MemoryI18n({lang:?}, {key:?})"), MemoryI18n::t(lang, key));
+            }
+            for key in soko_keys {
+                assert_no_tofu_glyphs(&format!("SokoI18n({lang:?}, {key:?})"), SokoI18n::t(lang, key));
+            }
+
+            // Home game titles
+            for kind in [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku] {
+                assert_no_tofu_glyphs(
+                    &format!("home::localized_game_title({lang:?}, {kind:?})"),
+                    home::localized_game_title(lang, kind),
+                );
+            }
+
+            // Meta HUD strings
+            assert_no_tofu_glyphs(
+                &format!("meta_hud::stats({lang:?})"),
+                &meta_hud::format_meta_stats(lang, 15, 6, 2, 120, 3),
+            );
+            assert_no_tofu_glyphs(
+                &format!("meta_hud::checkin({lang:?})"),
+                &meta_hud::format_checkin_banner(lang, 5),
+            );
+            for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
+                for active in [false, true] {
+                    assert_no_tofu_glyphs(
+                        &format!("meta_hud::tier({lang:?}, {tier:?}, {active})"),
+                        &meta_hud::format_tier_button_label(lang, tier, active),
+                    );
+                }
+            }
+
+            // Tiling toolbar, settings, nudge, solver indicator
+            let (u, r, h, s) = tiling::tiling_toolbar_labels(lang);
+            for (name, val) in [("undo", u), ("redo", r), ("hint", h), ("settings", s)] {
+                assert_no_tofu_glyphs(&format!("tiling::toolbar::{name}({lang:?})"), val);
+            }
+            let (rst, ng, slv) = tiling::tiling_settings_labels(lang);
+            for (name, val) in [("reset", rst), ("new_game", ng), ("solve", slv)] {
+                assert_no_tofu_glyphs(&format!("tiling::settings::{name}({lang:?})"), val);
+            }
+            for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
+                assert_no_tofu_glyphs(
+                    &format!("tiling::nudge({lang:?}, {tier:?})"),
+                    &tiling::format_deadlock_nudge_label(lang, tier),
+                );
+            }
+            for kind in [SolverKind::Hint, SolverKind::Solve] {
+                assert_no_tofu_glyphs(
+                    &format!("tiling::solver_status({lang:?}, {kind:?})"),
+                    &tiling::format_solver_status_label(lang, kind, "...", 42),
+                );
+            }
+            assert_no_tofu_glyphs(
+                &format!("tiling::solver_cancel({lang:?})"),
+                tiling::format_solver_cancel_label(lang),
+            );
+
+            // Memory toolbar & victory buttons
+            let (mh, ms, mr, mb) = memory::memory_toolbar_labels(lang);
+            for (name, val) in [("hint", mh), ("solve", ms), ("reset", mr), ("back", mb.as_str())] {
+                assert_no_tofu_glyphs(&format!("memory::toolbar::{name}({lang:?})"), val);
+            }
+            let (mpa, mwb) = memory::memory_won_button_labels(lang);
+            assert_no_tofu_glyphs(&format!("memory::won::play_again({lang:?})"), mpa);
+            assert_no_tofu_glyphs(&format!("memory::won::back({lang:?})"), &mwb);
+
+            // Sokoban toolbar & deadlock banner
+            let (sh, ss, su, sr, srst, sb) = sokoban::soko_toolbar_labels(lang);
+            for (name, val) in [
+                ("hint", sh),
+                ("solve", ss),
+                ("undo", su),
+                ("redo", sr),
+                ("reset", srst),
+                ("back", sb),
+            ] {
+                assert_no_tofu_glyphs(&format!("sokoban::toolbar::{name}({lang:?})"), val);
+            }
+            assert_no_tofu_glyphs(
+                &format!("sokoban::deadlock({lang:?})"),
+                sokoban::format_soko_deadlock_banner(lang),
+            );
         }
     }
 }

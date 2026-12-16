@@ -68,6 +68,7 @@ pub enum I18nKey {
     SelectGame,
     Levels,
     BackToHome,
+    Settings,
 }
 
 /// 多语言字符串表
@@ -226,6 +227,8 @@ impl I18n {
             (English, Levels) => "levels",
             (Chinese, BackToHome) => "返回合集",
             (English, BackToHome) => "Back to Collection",
+            (Chinese, Settings) => "设置",
+            (English, Settings) => "Settings",
         }
     }
 

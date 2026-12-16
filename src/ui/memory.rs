@@ -274,10 +274,7 @@ impl PuzzleApp {
             MemoryI18n::t(lang, MemoryI18nKey::Time),
             timer_str,
         );
-        let hint_label = format!("\u{2728} {}", MemoryI18n::t(lang, MemoryI18nKey::Hint));
-        let solve_label = format!("\u{1F511} {}", I18n::t(lang, I18nKey::Solution));
-        let reset_label = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
-        let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
+        let (hint_label, solve_label, reset_label, back_label) = memory_toolbar_labels(lang);
         let can_hint =
             self.memory.phase == MemoryPhase::Playing && self.memory.hint_count < self.memory.difficulty.hint_limit();
         let can_auto_solve =
@@ -340,8 +337,7 @@ impl PuzzleApp {
             MemoryI18n::t(lang, MemoryI18nKey::Time),
             self.memory.elapsed_secs
         );
-        let play_again = format!("\u{1F504} {}", MemoryI18n::t(lang, MemoryI18nKey::Reset));
-        let back_label = format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back));
+        let (play_again, back_label) = memory_won_button_labels(lang);
 
         let card = container(
             column![
@@ -384,6 +380,24 @@ impl PuzzleApp {
         let (status, input) = <MemoryState as Game>::handle_event(&self.memory, &mut canvas_state, ev, bounds, cursor);
         (status, input.map(memory_input_to_ui))
     }
+}
+
+/// Localized Memory Match playing toolbar labels `(hint, solve, reset, back)` with no tofu icons.
+pub(super) fn memory_toolbar_labels(lang: &Language) -> (&'static str, &'static str, &'static str, String) {
+    (
+        MemoryI18n::t(lang, MemoryI18nKey::Hint),
+        I18n::t(lang, I18nKey::Solution),
+        MemoryI18n::t(lang, MemoryI18nKey::Reset),
+        format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back)),
+    )
+}
+
+/// Localized Memory Match victory-card button labels `(play_again, back)` with no tofu icons.
+pub(super) fn memory_won_button_labels(lang: &Language) -> (&'static str, String) {
+    (
+        MemoryI18n::t(lang, MemoryI18nKey::Reset),
+        format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back)),
+    )
 }
 
 /// Map a game-local `MemoryInput` intent into a UI `Message`.
