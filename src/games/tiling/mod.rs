@@ -24,6 +24,7 @@ pub use board::{Board, BoardPos};
 pub use creative::CreativePattern;
 pub use hint::TilingHintProvider;
 pub use i18n::{I18n, I18nKey};
+pub use input::TilingInput;
 pub use solver::Solver;
 pub use state::{GameMode, GamePhase, LadderLevel, TilingState, TutorialStep};
 

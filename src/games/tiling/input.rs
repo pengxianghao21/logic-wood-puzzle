@@ -16,7 +16,23 @@ use super::{
     TRAY_CELL_SIZE,
 };
 
-type TilingMessage = crate::ui::Message;
+/// Game-local input intents emitted by Tiling's `Game::handle_event` and
+/// translated into shell messages by the UI layer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TilingInput {
+    StartDrag(usize, f32, f32),
+    PickUpBlock(usize, f32, f32),
+    ReturnBlockToTray(usize),
+    DragMove(f32, f32),
+    EndDrag,
+    RotateBlock,
+    FlipBlock,
+    RotateHovered(usize),
+    FlipHovered(usize),
+    Undo,
+    Redo,
+    ToggleHelp,
+}
 
 fn hit_test_tray_block(block: &Block, block_x: f32, block_y: f32, px: f32, py: f32) -> bool {
     for &(r, c) in &block.cells {
@@ -45,7 +61,7 @@ fn hit_test_board_block(game: &TilingState, px: f32, py: f32) -> Option<usize> {
 }
 
 impl Game for TilingState {
-    type Message = TilingMessage;
+    type Message = TilingInput;
     type CanvasState = TilingCanvasState;
 
     fn handle_event(
@@ -69,9 +85,9 @@ impl Game for TilingState {
                 if let keyboard::Key::Character(c) = key.as_ref() {
                     if c.eq_ignore_ascii_case("z") {
                         if modifiers.shift() {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::Redo));
+                            return (canvas::event::Status::Captured, Some(TilingInput::Redo));
                         }
-                        return (canvas::event::Status::Captured, Some(TilingMessage::Undo));
+                        return (canvas::event::Status::Captured, Some(TilingInput::Undo));
                     }
                 }
                 // Never intercept other OS command chords (e.g. Cmd+H, Cmd+R, Cmd+F, Cmd+W).
@@ -81,32 +97,32 @@ impl Game for TilingState {
                 match c.to_lowercase().as_str() {
                     "r" => {
                         if self.dragging.is_some() {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::RotateBlock));
+                            return (canvas::event::Status::Captured, Some(TilingInput::RotateBlock));
                         }
                         if let Some(pos) = cursor.position_in(bounds) {
                             if let Some(block_id) = hit_test_board_block(self, pos.x, pos.y) {
                                 return (
                                     canvas::event::Status::Captured,
-                                    Some(TilingMessage::RotateHovered(block_id)),
+                                    Some(TilingInput::RotateHovered(block_id)),
                                 );
                             }
                         }
                     }
                     "f" => {
                         if self.dragging.is_some() {
-                            return (canvas::event::Status::Captured, Some(TilingMessage::FlipBlock));
+                            return (canvas::event::Status::Captured, Some(TilingInput::FlipBlock));
                         }
                         if let Some(pos) = cursor.position_in(bounds) {
                             if let Some(block_id) = hit_test_board_block(self, pos.x, pos.y) {
                                 return (
                                     canvas::event::Status::Captured,
-                                    Some(TilingMessage::FlipHovered(block_id)),
+                                    Some(TilingInput::FlipHovered(block_id)),
                                 );
                             }
                         }
                     }
                     "h" => {
-                        return (canvas::event::Status::Captured, Some(TilingMessage::ToggleHelp));
+                        return (canvas::event::Status::Captured, Some(TilingInput::ToggleHelp));
                     }
                     _ => {}
                 }
@@ -134,7 +150,7 @@ impl Game for TilingState {
                         }
                     }
                 }
-                return (canvas::event::Status::Captured, Some(TilingMessage::EndDrag));
+                return (canvas::event::Status::Captured, Some(TilingInput::EndDrag));
             }
             return (canvas::event::Status::Ignored, None);
         }
@@ -160,7 +176,7 @@ impl Game for TilingState {
                         if hit_test_tray_block(block, *bx, *by, cursor_pos.x, cursor_pos.y) {
                             return (
                                 canvas::event::Status::Captured,
-                                Some(TilingMessage::StartDrag(*id, cursor_pos.x, cursor_pos.y)),
+                                Some(TilingInput::StartDrag(*id, cursor_pos.x, cursor_pos.y)),
                             );
                         }
                     }
@@ -168,7 +184,7 @@ impl Game for TilingState {
                 if let Some(block_id) = hit_test_board_block(self, cursor_pos.x, cursor_pos.y) {
                     return (
                         canvas::event::Status::Captured,
-                        Some(TilingMessage::PickUpBlock(block_id, cursor_pos.x, cursor_pos.y)),
+                        Some(TilingInput::PickUpBlock(block_id, cursor_pos.x, cursor_pos.y)),
                     );
                 }
                 (canvas::event::Status::Ignored, None)
@@ -177,7 +193,7 @@ impl Game for TilingState {
                 if let Some(block_id) = hit_test_board_block(self, cursor_pos.x, cursor_pos.y) {
                     return (
                         canvas::event::Status::Captured,
-                        Some(TilingMessage::ReturnBlockToTray(block_id)),
+                        Some(TilingInput::ReturnBlockToTray(block_id)),
                     );
                 }
                 (canvas::event::Status::Ignored, None)
@@ -186,7 +202,7 @@ impl Game for TilingState {
                 if self.dragging.is_some() {
                     return (
                         canvas::event::Status::Captured,
-                        Some(TilingMessage::DragMove(cursor_pos.x, cursor_pos.y)),
+                        Some(TilingInput::DragMove(cursor_pos.x, cursor_pos.y)),
                     );
                 }
                 (canvas::event::Status::Ignored, None)
@@ -247,7 +263,7 @@ mod tests {
         let ev = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
         let (status, msg) = s.handle_event(&mut cs, ev, bounds(), mouse::Cursor::Unavailable);
         assert_eq!(status, canvas::event::Status::Captured);
-        assert!(matches!(msg, Some(TilingMessage::EndDrag)));
+        assert!(matches!(msg, Some(TilingInput::EndDrag)));
         assert!(cs.hover_pos.is_none());
     }
 
@@ -263,7 +279,7 @@ mod tests {
             mouse::Cursor::Unavailable,
         );
         assert_eq!(status, canvas::event::Status::Captured);
-        assert!(matches!(msg, Some(TilingMessage::Undo)));
+        assert!(matches!(msg, Some(TilingInput::Undo)));
 
         let (status, msg) = s.handle_event(
             &mut cs,
@@ -272,7 +288,7 @@ mod tests {
             mouse::Cursor::Unavailable,
         );
         assert_eq!(status, canvas::event::Status::Captured);
-        assert!(matches!(msg, Some(TilingMessage::Redo)));
+        assert!(matches!(msg, Some(TilingInput::Redo)));
 
         let (status, msg) = s.handle_event(
             &mut cs,
@@ -281,7 +297,7 @@ mod tests {
             mouse::Cursor::Unavailable,
         );
         assert_eq!(status, canvas::event::Status::Captured);
-        assert!(matches!(msg, Some(TilingMessage::ToggleHelp)));
+        assert!(matches!(msg, Some(TilingInput::ToggleHelp)));
 
         // R and F work while dragging even if cursor left the canvas.
         let (id, block) = s.tray_blocks.remove(0);
@@ -305,8 +321,8 @@ mod tests {
             bounds(),
             mouse::Cursor::Unavailable,
         );
-        assert!(matches!(msg_r, Some(TilingMessage::RotateBlock)));
-        assert!(matches!(msg_f, Some(TilingMessage::FlipBlock)));
+        assert!(matches!(msg_r, Some(TilingInput::RotateBlock)));
+        assert!(matches!(msg_f, Some(TilingInput::FlipBlock)));
     }
 
     #[test]
@@ -322,7 +338,7 @@ mod tests {
             mouse::Cursor::Unavailable,
         );
         assert_eq!(status, canvas::event::Status::Captured);
-        assert!(matches!(msg, Some(TilingMessage::Redo)));
+        assert!(matches!(msg, Some(TilingInput::Redo)));
 
         // CapsLock uppercase H / R / F.
         let (_, msg_h) = s.handle_event(
@@ -331,7 +347,7 @@ mod tests {
             bounds(),
             mouse::Cursor::Unavailable,
         );
-        assert!(matches!(msg_h, Some(TilingMessage::ToggleHelp)));
+        assert!(matches!(msg_h, Some(TilingInput::ToggleHelp)));
 
         let (id, block) = s.tray_blocks.remove(0);
         s.dragging = Some(DragState {
@@ -354,8 +370,8 @@ mod tests {
             bounds(),
             mouse::Cursor::Unavailable,
         );
-        assert!(matches!(msg_r, Some(TilingMessage::RotateBlock)));
-        assert!(matches!(msg_f, Some(TilingMessage::FlipBlock)));
+        assert!(matches!(msg_r, Some(TilingInput::RotateBlock)));
+        assert!(matches!(msg_f, Some(TilingInput::FlipBlock)));
     }
 
     #[test]
@@ -402,7 +418,7 @@ mod tests {
         );
         assert_eq!(status, canvas::event::Status::Captured);
         match msg {
-            Some(TilingMessage::StartDrag(id, x, y)) => {
+            Some(TilingInput::StartDrag(id, x, y)) => {
                 assert_eq!(id, first_id);
                 assert!((x - click_x).abs() < 1e-4);
                 assert!((y - click_y).abs() < 1e-4);
@@ -423,7 +439,7 @@ mod tests {
         );
         assert_eq!(status, canvas::event::Status::Captured);
         match msg {
-            Some(TilingMessage::PickUpBlock(id, x, y)) => {
+            Some(TilingInput::PickUpBlock(id, x, y)) => {
                 assert_eq!(id, bid);
                 assert!((x - board_click_x).abs() < 1e-4);
                 assert!((y - board_click_y).abs() < 1e-4);

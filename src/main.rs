@@ -4,7 +4,6 @@ mod meta;
 mod sound;
 mod ui;
 
-use core::Language;
 use games::sokoban;
 use games::tiling;
 use meta::MetaState;
@@ -16,11 +15,7 @@ fn has_smoke_flag(args: &[String]) -> bool {
 
 fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     let mut tiling = tiling::TilingState::new();
-    let mut meta = MetaState::new();
-    meta.cjk_available = cjk_available;
-    if !cjk_available {
-        meta.language = Language::English;
-    }
+    let mut meta = MetaState::new_with_cjk(cjk_available);
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
     meta.registry.register(Box::new(sokoban::SokobanPlugin));
@@ -41,6 +36,7 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         meta,
         checkin_bonus: 0,
         pattern_select: false,
+        ladder_select: false,
         show_settings: false,
         solver_task: None,
         solver_token_seq: 0,
