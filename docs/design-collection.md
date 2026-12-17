@@ -2,7 +2,7 @@
 
 > 本文档为合辑级架构设计，覆盖 core/games/meta/ui 分层、GamePlugin、输入抽象、Meta 层、视觉系统、提示/难度系统。
 > 铺块拼图单品架构见 `docs/design.md`（作为 §1，不变）。
-> Meta 层详细设计见 `docs/meta-layer-spec.md`，视觉系统见 `docs/visual-system.md`——本文档不重复其内容，仅列架构要点并引用。
+> Meta 层详细设计见 `docs/MASTER-SPEC.md`，视觉系统见 `docs/MASTER-SPEC.md`——本文档不重复其内容，仅列架构要点并引用。
 
 ## §1 铺块拼图架构
 → 见 `docs/design.md`（单品架构，不在此重复）。
@@ -13,7 +13,7 @@
 
 ```text
 src/
-├── main.rs              # 入口：--smoke、CJK 字体加载、插件注册、启动签到
+├── main.rs              # 入口：--smoke、CJK 字体加载、插件注册
 ├── core/                # 游戏无关类型（跨游戏共享）
 │   ├── mod.rs           #   模块根 + re-export
 │   ├── kinds.rs         #   GameKind 枚举
@@ -30,7 +30,7 @@ src/
 │   └── sokoban/         #   推箱子（difficulty/hint/i18n/input/level/mod/persistence/state）
 ├── meta/                # 跨游戏 Meta 层与用户偏好持久化
 │   ├── mod.rs           #   模块根 + 回归套件
-│   ├── state.rs         #   MetaState（金币/星星/经验/等级/签到/地图/设置 setter/最佳记录）
+│   ├── state.rs         #   MetaState（印章/星星/材质解锁/地图/设置 setter/最佳记录）
 │   ├── profile.rs       #   原子持久化档案 + 损坏隔离
 │   ├── settings.rs      #   原子持久化用户设置（language/sound_enabled/tier + .corrupt 隔离）
 │   ├── registry.rs      #   GamePlugin 注册表（game-picker 数据源）
@@ -41,7 +41,7 @@ src/
 └── ui/                  # 按界面拆分的 Elm UI 壳层与程序化木质绘制
     ├── mod.rs           #   PuzzleApp 根状态、56 变体 Message、分发、订阅、canvas::Program、字体/样式
     ├── home.rs          #   合集首页（按语言本地化标题、插件列表、继续存档、顶层导航）
-    ├── meta_hud.rs      #   首页 Meta HUD、档位切换器、启动签到、持久化设置处理
+    ├── meta_hud.rs      #   首页 Meta HUD、档位切换器、持久化设置处理
     ├── tiling.rs        #   铺块视图（教程/模式/阶梯 Lv1–Lv5 选关/创意/游玩与弹窗）、拖拽与求解器生命周期、TilingInput 映射
     ├── memory.rs        #   记忆翻牌视图、MemoryHintProvider + 经济处理、真实 dt 计时、MemoryInput 映射
     ├── sokoban.rs       #   推箱子视图（单行紧凑工具栏、死锁/提示条）、移动/撤销/重做、SokoHint/SokoAutoStep、SokobanMessage 映射
@@ -116,7 +116,7 @@ pub enum GameKind { Tiling, Memory, Sudoku, Sokoban }
 | 数独 (`sudoku`) | 规划中 | 规划中 | 规划中 | 规划中 | — |
 
 ## §3 Meta 层设计
-→ 完整 spec 见 `docs/meta-layer-spec.md`。本节列架构要点。
+→ 完整 spec 见 `docs/MASTER-SPEC.md`。本节列架构要点。
 
 ### 3.1 ProgressionSink 单一入口
 ```rust
@@ -154,7 +154,7 @@ pub trait ProgressionSink {
 - 当前版本仅区域 1 填充关卡，2/3 占位。
 
 ## §4 视觉系统设计
-→ 完整 spec 见 `docs/visual-system.md`。本节列架构要点。
+→ 完整 spec 见 `docs/MASTER-SPEC.md`。本节列架构要点。
 
 ### 4.1 木质材质系统
 - 单一光源（左上 315°），凸起左上高光 / 右下阴影，凹陷相反。
@@ -219,7 +219,6 @@ pub trait DifficultyScorer {
     ↓
 resolve_hint(requested, tier, coins) → 实际触发的 HintLevel（降级后）
     ↓
-charge_hint 扣金币
     ↓
 HintProvider::xxx_hint(state) → HintResult
     ↓
@@ -232,5 +231,5 @@ complete_level 时 star_from_hint_max(hint_max) → 星级
 - `core/progression.rs`：36 组合矩阵（3 档位 × 4 提示级 × 3 余额态），覆盖扣费 / 降级 / 禁用 / 反匮乏。
 - `meta/settings.rs` & `meta/regression.rs` & `meta/region_unlock_regression.rs`：用户设置持久化（原子写入 / `.corrupt` 隔离 / CJK 回退）、经济回归（首通 / 升星 / 重玩 / L4 / 旧存档 / 时钟回拨 / 原子写入与损坏隔离）与区域解锁集成测试。
 - `games/tiling/*`、`games/memory/*`、`games/sokoban/*`：三款游戏完整 `Game` / `HintProvider` / `DifficultyScorer` 单元测试、属性测试、铺块输入解耦测试、推箱子双箱 / 2×2 冻结死锁与有界 BFS 提示测试，以及 `games/victory_integration_tests.rs` 跨游戏胜利集成测试。
-- `ui/{mod,home,meta_hud,tiling,memory,sokoban,draw}.rs`：UI 集成测试（铺块阶梯 Lv1–Lv5 选关、记忆翻牌 16ms 计时与布局一致命中、推箱子 L1–L4 提示与高亮绘制、持久化设置联动、合集首页纯本地化标题、推箱子单行紧凑工具栏、零豆腐块字形守护、启动签到与暗木主题）。
+- `ui/{mod,home,meta_hud,tiling,memory,sokoban,draw}.rs`：UI 集成测试（铺块阶梯 Lv1–Lv5 选关、记忆翻牌 16ms 计时与布局一致命中、推箱子 L1–L4 提示与高亮绘制、持久化设置联动、合集首页纯本地化标题、推箱子单行紧凑工具栏、零豆腐块字形守护与暗木主题）。
 - 总测试数 **378**（`cargo test`，0 失败、0 clippy 警告）+ release 求解性能预算测试 `perf_under_100ms_release`（实测 `0.02s–0.03s`，远低于 `100ms` 预算）。

@@ -4,9 +4,9 @@
 
 ## 系统概览
 
-基于 Rust + [iced](https://github.com/iced-rs/iced) 0.13 构建的桌面拼图游戏**合集**。三款可玩游戏 —— 铺块拼图、记忆翻牌、推箱子 —— 共享同一套手绘木质视觉系统、统一的跨游戏 Meta 进度层（`ProgressionSink`：金币 / 星星 / 经验与等级 / 每日签到 / 难度档位经济）以及分档位提示支持。可在合集主菜单直接切换游戏与难度档位。
+基于 Rust + [iced](https://github.com/iced-rs/iced) 0.13 构建的桌面拼图游戏**合集**。三款可玩游戏 —— 木块拼图、记忆翻牌、推箱子 —— 共享同一套手绘木质视觉系统、统一的跨游戏 Meta 进度层（`ProgressionSink`：免费三步渐进提示 / 工坊印章册 / 桌面材质解锁 / 真实通关仪式）以及分档位提示支持。可在合集主菜单直接切换游戏与难度档位。
 
-运行时，crate 入口（`src/main.rs`）探测并加载系统 CJK 字体（将识别到的字体族同步至 `src/ui`）、启用 `iced::Theme::Dark`、构建 `MetaState`（加载持久化档案、记录与 `settings.json`，无 CJK 字体时自动回退英文）、将三款游戏插件注册到注册表、在 GUI 启动时执行每日签到，并以 Elm 架构（`update` / `view` / `subscription`）启动 `PuzzleApp`（`src/ui`）。三款可玩游戏（铺块拼图、记忆翻牌、推箱子）已全部实现**跨游戏 `crate::core` Trait 完全对齐**（`GamePlugin`、`Game`、`HintProvider`、`DifficultyScorer`），且 `src/games/` 下**零 `crate::ui` 反向依赖**。`PuzzleApp` 将各游戏自有输入（`TilingInput`、`MemoryInput`、`SokobanMessage`）翻译为壳层消息，将跨游戏进度与原子 JSON 持久化委托给 `src/meta`，将铺块回溯求解卸载到 Tokio 阻塞线程池（带可取消令牌），并通过单个懒启动常驻音频线程合成 `rodio` 音效（`src/sound.rs`）。
+运行时，crate 入口（`src/main.rs`）探测并加载系统 CJK 字体（将识别到的字体族同步至 `src/ui`）、启用 `iced::Theme::Dark`、构建 `MetaState`（加载持久化档案、记录与 `settings.json`，无 CJK 字体时自动回退英文）、将三款游戏插件注册到注册表、在 GUI 启动时执行每日签到，并以 Elm 架构（`update` / `view` / `subscription`）启动 `PuzzleApp`（`src/ui`）。三款可玩游戏（木块拼图、记忆翻牌、推箱子）已全部实现**跨游戏 `crate::core` Trait 完全对齐**（`GamePlugin`、`Game`、`HintProvider`、`DifficultyScorer`），且 `src/games/` 下**零 `crate::ui` 反向依赖**。`PuzzleApp` 将各游戏自有输入（`TilingInput`、`MemoryInput`、`SokobanMessage`）翻译为壳层消息，将跨游戏进度与原子 JSON 持久化委托给 `src/meta`，将铺块回溯求解卸载到 Tokio 阻塞线程池（带可取消令牌），并通过单个懒启动常驻音频线程解码 7 份木质 Foley WAV (`assets/audio/`)（`src/sound.rs`）。
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
 - **应用源码（`src`）**：[`./src/README.md`](./src/README.md) — 二进制入口（`--smoke` 无头校验、CJK 字体探测、暗木主题、插件注册、启动签到）与懒启动常驻 `rodio` 音频线程（`sound.rs`）。
   - **核心抽象（`src/core`）**：[`./src/core/README.md`](./src/core/README.md) — 跨游戏 trait（`GamePlugin`、`Game`、`HintProvider`、`DifficultyScorer`、`ProgressionSink`）、核心枚举（`GameKind`、`Language`、`HintLevel`、`Tier`）及纯经济/星级/提示代价计算。
   - **游戏插件（`src/games`）**：[`./src/games/README.md`](./src/games/README.md) — 三款可玩游戏子模块（全量 `GamePlugin` / `Game` / `HintProvider` / `DifficultyScorer` 对齐、零 `crate::ui` 反向依赖）与跨游戏胜利集成测试：
-    - **铺块拼图（`src/games/tiling`）**：[`./src/games/tiling/README.md`](./src/games/tiling/README.md) — 11 种类型 / 19 块积木、`6×12` 底层网格（`active_cols` 钳制至 `1..=12`，可玩模式 `<= 11`）、带对称剪枝的可取消位图 DFS 求解器、约束分析 L1–L2 + 求解器 L3–L4 提示（`TilingHintProvider`）、`TilingDifficultyScorer`、解耦输入 `TilingInput`、i18n 与原子版本化存档。
+    - **木块拼图（`src/games/tiling`）**：[`./src/games/tiling/README.md`](./src/games/tiling/README.md) — 11 种类型 / 19 块积木、`6×12` 底层网格（`active_cols` 钳制至 `1..=12`，可玩模式 `<= 11`）、带对称剪枝的可取消位图 DFS 求解器、约束分析 L1–L2 + 求解器 L3–L4 提示（`TilingHintProvider`）、`TilingDifficultyScorer`、解耦输入 `TilingInput`、i18n 与原子版本化存档。
     - **记忆翻牌（`src/games/memory`）**：[`./src/games/memory/README.md`](./src/games/memory/README.md) — 4 难度翻牌状态机、高位 LCG 洗牌、预览/失配计时器、`core::Game` 自适应布局与点击命中（`MemoryInput`）、`MemoryHintProvider`（L1–L4）、`MemoryDifficultyScorer`，以及供统一星级使用的 `max_hint_used()`。
     - **推箱子（`src/games/sokoban`）**：[`./src/games/sokoban/README.md`](./src/games/sokoban/README.md) — XSB 解析器（校验箱子数 == 目标数）、12 个可解内置关卡与懒计算 BFS 最优步数、推箱/撤销/重做、循环安全的双箱 / 2×2 冻结死锁检测、有界 BFS `SokobanHintProvider`（L1–L4）、`SokobanDifficultyScorer`、键盘/点击 `SokobanMessage`、i18n 与最佳步数辅助。
   - **Meta 层（`src/meta`）**：[`./src/meta/README.md`](./src/meta/README.md) — `MetaState`（`ProgressionSink`）、原子持久化的玩家档案（含 `.corrupt` 隔离）、持久化用户设置 `Settings`（`settings.json`：`language`、`sound_enabled`、`tier`，原子写入 + `.corrupt` 隔离）、防时钟回拨每日签到、`WorldMap` 区域解锁推导与 `Registry`。
@@ -37,21 +37,21 @@ flowchart LR
 
 ## 验证命令
 
-- 单元测试与集成测试：`cargo test`（共 **`378`** 个测试，`0` 失败、`0` 忽略）
+- 单元测试与集成测试：`cargo test`（共 **`399`** 个测试，`0` 失败、`0` 忽略）
 - Release 求解性能预算：`cargo test --release -- perf_under_100ms_release`（实测 `0.02s–0.03s`，远低于 `< 100ms` 预算）
 - 代码检查与格式：`cargo clippy --all-targets -- -D warnings`（`0` 警告，三平台 CI 矩阵）与 `cargo fmt -- --check`
 
 ## 截图
 
-| 合集首页（Collection Home） | 铺块拼图（Tiling Puzzle） |
-|:-:|:-:|
-| ![合集首页](assets/screenshots/home.png) | ![铺块拼图](assets/screenshots/tiling.png) |
+| 合集首页 (日光工坊) | 合集首页 (深胡桃夜间) | 木块拼图 |
+|:-:|:-:|:-:|
+| ![合集首页](assets/screenshots/home.png) | ![合集首页 (Walnut)](assets/screenshots/home_walnut.png) | ![木块拼图](assets/screenshots/tiling.png) |
 | **记忆翻牌（Memory Match）** | **推箱仓库（Sokoban）** |
 | ![记忆翻牌](assets/screenshots/memory.png) | ![推箱仓库](assets/screenshots/sokoban.png) |
 
 ## 游戏
 
-### 铺块拼图（Tiling Puzzle）
+### 木块拼图（Tiling Puzzle）
 旗舰游戏。将 19 块、11 种类型（10 种形状 + 1 块单格补位）的木质积木拖拽、旋转、翻转后填满 6×11 底盘。
 - 三种模式：全盘挑战 (6×11)、**阶梯闯关 Lv1–Lv5 选关器**（5 关：`6×4` → `6×6` → `6×9` → `6×10` → `6×11`，直接展示每关已获星级与个人最佳用时）、自由拼图
 - 创意拼图模式：5 种预设图案（机器人、小花、火箭、爱心、小屋），完成后触发庆祝动画（不计入 Meta 奖励）
@@ -78,13 +78,13 @@ flowchart LR
 已在 `GameKind` 枚举（`src/core/kinds.rs`）中声明，并在合集首页显示为置灰的本地化 **「数独 (敬请期待)」 / 「Sudoku (Coming Soon)」** 占位条目，**尚未实现**，预留给未来版本。
 
 ## Meta 层（Phase A 已完成，Phase B 首页 HUD 与设置持久化已上线）
-跨游戏 Meta 进度层（木金币、统一 0–3 星、经验与等级、每日连续签到、萌新/匠人/大师档位经济与用户偏好持久化）已通过 `ProgressionSink::complete_level` 接入铺块拼图、记忆翻牌与推箱子。
+跨游戏 Meta 进度层（木金币、统一 0–3 星、经验与等级、每日连续签到、萌新/匠人/大师档位经济与用户偏好持久化）已通过 `ProgressionSink::complete_level` 接入木块拼图、记忆翻牌与推箱子。
 - **合集首页 Meta HUD 与持久化设置**：实时显示当前木金币、总星数、等级/经验、连续签到天数与今日奖励、纯本地化游戏标题，并提供交互式**档位切换器**（萌新 Sprout / 匠人 Artisan / 大师 Master）；用户偏好（`language`、`sound_enabled`、`tier`）原子持久化至 `settings.json`（含 `.corrupt` 隔离）。
-- **Phase B/C 规划项**：交互式世界地图 UI、2/3 区域关卡内容、金币消耗（商店/外观）与成就引擎。详见 `docs/meta-layer-spec.md`。
+- **Phase B/C 规划项**：交互式世界地图 UI、2/3 区域关卡内容、金币消耗（商店/外观）与成就引擎。详见 `docs/MASTER-SPEC.md`。
 
 ## 提示系统与跨游戏 Trait 全对齐（LOG-8）
 全部三款可玩游戏均已实现 `crate::core::Game`、`crate::core::HintProvider`（L1–L4）与 `crate::core::DifficultyScorer`，且 `src/games/` 零 `crate::ui` 反向依赖。提示统一经由 `resolve_hint` / `meta.charge_hint` 计费，通关统一按 `star_from_hint_max` 结算星级：
-- **铺块拼图**（`TilingHintProvider`）：
+- **木块拼图**（`TilingHintProvider`）：
   - **L1 nudge（轻推）**—— 高亮最受约束的区域（廉价启发式，不调用求解器）
   - **L2 direction（方向）**—— 在托盘中高亮下一步应关注的积木类型，不给出底盘位置
   - **L3 exact（精确）**—— 揭示下一个精确落子（从**当前**状态异步重新求解）
@@ -97,14 +97,14 @@ flowchart LR
 铺块与推箱子提示均从玩家当前局面实时重新求解，死局会被检测并上报且不扣金币。
 
 ## 视觉系统
-手绘**木质美学**（LOG-6/LOG-36，spec：`docs/visual-system.md`），采用暗核桃木应用主题（`iced::Theme::Dark` + `#1F1812` 页面底色与 `#3A2318` 弹窗面板），并配备专属 `1024×1024` 方形木牌应用图标（`assets/icon.svg` → 标准 10 尺寸 `assets/logo.icns`），取代了早期的 Liquid Glass 皮肤。
+手绘**木质美学**（LOG-6/LOG-36，spec：`docs/MASTER-SPEC.md`），采用暗核桃木应用主题（`iced::Theme::Dark` + `#1F1812` 页面底色与 `#3A2318` 弹窗面板），并配备专属 `1024×1024` 方形木牌应用图标（`assets/icon.svg` → 标准 10 尺寸 `assets/logo.icns`），取代了早期的 Liquid Glass 皮肤。
 - 单一光源（左上方，315°）：斜面木质积木，高光/阴影方向一致
 - 木纹渐变与纹理线（暖纹 + 暗纹）、节疤、投影 —— 全部 canvas 程序化绘制，无外部位图贴图
 - **色盲安全纹理签名**（`TextureSig`）：11 种铺块积木各有成对不同的「`GrainDirection` + 节疤数（`0..=2`）+ `NotchPos`」组合；记忆翻牌 15 种牌面具备独立木染色 + 雕刻几何纹样 + 编号；推箱子死锁箱子叠加 `×` 标记
 - **零豆腐块字形与本地化规范**：运行时 UI 与 i18n 字符串杜绝 emoji 和易缺字 Unicode 符号（由单元测试强制守护），合集首页严格按当前语言展示游戏标题
 - **三阶段胜利动画**（LOG-35）
 
-## 操作说明（铺块拼图与全局）
+## 操作说明（木块拼图与全局）
 
 | 操作 | 方式 |
 |------|------|
@@ -120,7 +120,7 @@ flowchart LR
 
 其余功能：计时器与每模式最佳成绩记录（原子持久化）、用户设置持久化（`settings.json`：语言、音效开关、难度档位，原子写入 + `.corrupt` 隔离）、音效反馈（常驻线程 rodio 程序合成，可开关）、积木计数器（已放置/剩余 + 面积）、难度统计（尝试次数、提示使用次数）、可折叠设置面板、中英文切换（无 CJK 字体时自动锁定英文）、跨局 30 分钟休息提醒、铺块状态持久化（点击「新游戏」离开未胜利局时自动原子保存 `save.json`，可在合集首页或选模式页继续；读档后单次消费并删除）。
 
-## 积木配置（铺块拼图）
+## 积木配置（木块拼图）
 
 19 块积木，11 种类型（10 种形状 + 1 块单格补位），总面积 66 格 = 6×11：
 
@@ -181,7 +181,7 @@ cargo test
 cargo test --release -- perf_under_100ms_release
 ```
 
-**378 个测试**全过（`0` 失败、`0` 忽略、三平台 CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s–0.03s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨游戏 Trait 全对齐测试、推箱子冻结死锁与有界 BFS 提示测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层经济与区域解锁回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
+**399 个测试**全过（`0` 失败、`0` 忽略、三平台 CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s–0.03s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨游戏 Trait 全对齐测试、推箱子冻结死锁与有界 BFS 提示测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层经济与区域解锁回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
 
 ## 项目结构
 
@@ -192,10 +192,11 @@ assets/
 ├── logo.icns                        # 标准 10 尺寸 macOS 应用图标包
 ├── logic-wood-puzzle.desktop        # Linux 桌面入口文件
 └── screenshots/                     # 已验证的 release 构建实机截图
-    ├── home.png                     #   合集首页（Meta HUD、档位切换、本地化标题）
-    ├── tiling.png                   #   铺块拼图（6×11 木底盘与 19 块积木托盘）
-    ├── memory.png                   #   记忆翻牌（自适应木质牌面与几何纹样）
-    └── sokoban.png                  #   推箱仓库（木质仓库与紧凑单行工具栏）
+    ├── home.png                     #   合集首页 (Sunlit)
+    ├── home_walnut.png              #   合集首页 (Walnut)
+    ├── tiling.png                   #   木块拼图 (Rotate/Flip buttons & 19-block tray)
+    ├── memory.png                   #   记忆翻牌 (15 carved wooden nature totems)
+    └── sokoban.png                  #   推箱仓库 (carved wooden puppet & single-line toolbar)
 scripts/
 ├── build-macos-app.sh               # 未签名 macOS .app 打包脚本（icon.svg -> 10 尺寸 .icns，注入版本号）
 └── Info.plist.template              # macOS bundle 属性清单模板
@@ -213,7 +214,7 @@ src/
 ├── games/                           # 每款游戏一个子模块 + 跨游戏测试（零 crate::ui 反向依赖）
 │   ├── mod.rs                       #   模块根
 │   ├── victory_integration_tests.rs #   跨游戏胜利条件集成测试
-│   ├── tiling/                      #   铺块拼图（animation/block/board/creative/difficulty/hint/i18n/input/mod/persistence/solver/state）
+│   ├── tiling/                      #   木块拼图（animation/block/board/creative/difficulty/hint/i18n/input/mod/persistence/solver/state）
 │   ├── memory/                      #   记忆翻牌（difficulty/hint/input/mod/state）
 │   └── sokoban/                     #   推箱子（difficulty/hint/i18n/input/level/mod/persistence/state）
 ├── meta/                            # 跨游戏 meta 层与用户设置持久化（LOG-9）
@@ -235,14 +236,14 @@ src/
     └── draw.rs                      #   Canvas 绘制（木质视觉系统、自适应记忆翻牌、推箱子冻结死锁/悬停/提示高亮）
 docs/
 ├── product-spec.md                  # 实体硬件产品说明书（V1.1）
-├── requirements.md                  # 铺块拼图单品需求（历史 §1）
+├── requirements.md                  # 木块拼图单品需求（历史 §1）
 ├── requirements-collection.md       # 合辑增量需求文档
-├── design.md                        # 铺块拼图单品架构（历史 §1）
+├── design.md                        # 木块拼图单品架构（历史 §1）
 ├── design-collection.md             # 合辑增量架构设计
 ├── meta-layer-spec.md               # meta 进度层 spec（LOG-9）
 ├── user-guide.md                    # 玩家指南
 ├── visual-system.md                 # 木质视觉系统主 spec（LOG-6）
-└── visual-tiling-reskin.md          # 铺块拼图重皮 spec（LOG-6）
+└── visual-tiling-reskin.md          # 木块拼图重皮 spec（LOG-6）
 ```
 
 ## 技术栈

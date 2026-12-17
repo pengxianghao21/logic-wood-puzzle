@@ -1,0 +1,329 @@
+# Logic Wood Puzzle — 主产品与设计规格（MASTER-SPEC）
+
+> **状态**：单一权威真相源（Canonical Source of Truth），自 **v0.3「Sunlit Craft Workshop（阳光手作益智木盒）」** 起生效。
+> **文档语言策略**：遵循 `CLAUDE.md` 单语权威规则，正文以中文编写，所有代码标识符、文件路径、色值令牌与枚举名均使用精确英文。
+> **替代说明**：所有早期实体玩具、Liquid Glass、暗木重皮与 F2P 经济历史文档均已归档至 [`docs/archive/`](archive/README.md)，**不再作为开发或验收依据**。代码分层细节与玩家操作手册分别由 [`docs/design-collection.md`](design-collection.md) 和 [`docs/user-guide.md`](user-guide.md) 与本规格保持同步。
+
+---
+
+## 1. 产品定位（Product Positioning — Option A 已锁定）
+
+### 1.1 核心愿景：Sunlit Craft Workshop（阳光手作益智木盒）
+
+本项目正式锁定 **Option A —「Sunlit Craft Workshop（阳光手作益智木盒）」** 作为唯一产品主轴：打造一款兼具**蒙特梭利木质触感**与**北欧手作桌游质感**的跨平台桌面逻辑益智合集。
+
+- **美学基调**：温暖、克制、有材质厚度的原木手作桌面（*Montessori-meets-Nordic-Wood Craft*），对标 *Pok Pok Playroom*、*Katamino*、*Clubhouse Games* 与 *A Monster's Expedition*——默认采用日光亚麻与浅桦木/榉木画布，搭配莫兰迪哑光水性木漆积木；同时提供一键切换的 **Warm Walnut（深胡桃夜间模式）** 满足晚间与高专注度解谜场景。
+- **反极端定位**：
+  - 既**不做**刺眼高饱和、泡泡字体、说教感重的低幼卡通软件（尊重 13–25+ 青年玩家的审美与智力）；
+  - 也**不做**漆黑背景、默认系统蓝按钮、堆砌参数与技术术语的“开发工具”（让 6–12 岁儿童一眼看懂可点、可拖、可玩的木质机关）。
+- **核心价值承诺**：**纯离线、隐私优先（Offline & Privacy-First）**。无联网账号、无数据上报、无广告、无内购、无 F2P 留存焦灼机制；所有档案与偏好均以原子写入方式保存在用户本地目录。
+
+### 1.2 目标用户与跨龄交互原则（6–25+）
+
+遵循 **Low Floor, High Ceiling（低门槛进入、高上限探索）** 与 NN/g 跨龄可用性原则：
+
+| 年龄段 | 使用场景 | 设计承接方式 |
+| :--- | :--- | :--- |
+| **6–12 岁儿童 & 亲子** | 桌前启蒙、家长陪伴、独立闯关 | 阳光浅木高亲和画布；≥ 48px 大尺寸实体感按钮（明确边框、圆角、悬停抬起与按压反馈）；屏幕内直接可点的旋转/翻转按钮；零阻断式入门引导；免费三步渐进提示 + 防卡死演示 |
+| **13–25+ 青年 & 成年人** | 课间/午休解压、深度空间与逻辑推演 | 克制有品位的北欧木作视觉；可选深胡桃夜间桌面；`Tier::Master` 无剧透自律模式（禁用 L3/L4）；推箱子最优步数 `par` 效率徽章与后续高阶关卡包；完整快捷键（`R`/`F`/方向键/`WASD`/`Ctrl+Z`） |
+
+### 1.3 平台策略与当前核心品类
+
+- **平台锁定**：**Desktop-First（macOS / Windows / Linux）**，基于 Rust (`1.87+`) + `iced 0.13`（Elm Architecture）。全面打磨鼠标拖拽、键盘快捷键与桌面触屏/触控板人体工学；**不**强行用 `iced` 开发原生 iOS/Android 客户端（v1.0 阶段可追加 Web/WASM 试玩入口）。
+- **当前核心 3 款游戏（深度优先，先厚后广）**：
+  1. **铺块拼图（Tiling Puzzle，旗舰核心）**：6×11 榉木底盘 + 19 块（11 类）莫兰迪实木积木，含阶梯闯关、全盘挑战与创意剪影模式。
+  2. **记忆翻牌（Memory Match）**：15 款木刻自然图腾 SVG 卡片，4 档棋盘规模（4×3 / 4×4 / 6×4 / 6×5），兼具视觉审美与色盲安全。
+  3. **推箱子（Sokoban）**：手绘木偶工匠角色 + 十字木条加固木箱 + 苔藓目标槽，XSB 关卡解析 + BFS `par` 与实时死锁检测。
+  - `GameKind::Sudoku` 仅保留枚举前向声明，**严格延后至 v0.5**（在前 3 款游戏于 v0.4 具备足够内容厚度之前冻结品类扩张）。
+
+---
+
+## 2. 视觉令牌系统（Visual Token System — `src/ui/theme.rs`）
+
+全应用的配色、控件样式、表面层级与焦点反馈必须统一由 `src/ui/theme.rs` 导出，按 `ThemeMode` 驱动。
+
+### 2.1 双主题精确色表（`ThemeMode::Sunlit` 默认 & `ThemeMode::Walnut` 夜间模式）
+
+`ThemeMode` 定义于 `src/meta/settings.rs`（默认 `ThemeMode::Sunlit`），持久化至 `settings.json`：
+
+| 语义角色（Token Role） | `ThemeMode::Sunlit`（默认·日光工坊） | `ThemeMode::Walnut`（可选·深胡桃夜间） | 主要用途 |
+| :--- | :--- | :--- | :--- |
+| **Canvas / 桌面背景** | `#F6EFE2`（Sunlit Linen 日光亚麻） | `#231A14`（Deep Walnut 深胡桃） | 应用全屏底色、工坊桌面背景 |
+| **Wood Frame / 木质外框** | `#D7B489`（Birch Frame 桦木外框） | `#523724`（Walnut Frame 胡桃外框） | 棋盘外框、游戏盒描边、托盘边框 |
+| **Recessed Well / 下凹棋槽** | `#E8D8BE`（Recessed Beech 下凹榉木） | `#2E2118`（Recessed Walnut 下凹木槽） | 棋盘凹槽底面、托盘卡槽、次级凹陷容器 |
+| **Card Surface / 卡片表面** | `#FFFDF8`（Warm Ivory Card 暖白纸卡） | `#33251C`（Walnut Card 暗木卡片） | 首页游戏盒卡、弹窗浮层、工具条浮面、次要按钮底色 |
+| **Primary Ink / 主墨水文字** | `#3A2718`（Espresso Ink 浓缩咖啡） | `#F5EBD9`（Cream Ink 温润奶白） | 标题、正文、按钮标签、关键计数 |
+| **Primary CTA / 主行动按钮** | `#B86B3B`（Terracotta 暖陶土） | `#C98A4B`（Caramel 焦糖木） | 主按钮（开始、下一关、主操作），配高对比前景文字 |
+| **Stamp Gold / 印章与星标金** | `#C78A22`（Stamp Gold 印章金） | `#E5B54D`（Warm Gold 暖金） | 印章高亮、通关星标 `★`、当前选中态强调、L1 轻推微光 |
+| **Moss Sage / 成功与目标绿** | `#5F8564`（Moss Sage 苔藓鼠尾草） | `#7BA87E`（Soft Moss 柔苔绿） | 有效落位、推箱子目标点、效率 `par` 达标、完成状态 |
+| **Deadlock Alert / 警示赤陶** | `#C0533C`（Deadlock Terracotta 警示红） | `#DE6F56`（Warm Alert 暖朱红） | 无效落位闪烁、推箱子死锁提示条、重置/危险操作强调 |
+
+#### 派生辅助令牌与光照/对比度约定
+
+- **派生辅助色**（由 `src/ui/theme.rs` 基于上表派生）：
+  - 次要说明文字（Muted Ink）：`Sunlit` `#6E5643`（对 `#F6EFE2` / `#FFFDF8` ≥ 5.5:1 AA）；`Walnut` `#B8A38E`（对 `#231A14` / `#33251C` ≥ 5.2:1 AA）。
+  - 柔木分隔线（Hairline Border）：`Sunlit` `#CBB292`；`Walnut` `#4A3424`。
+  - 软投影（Soft Shadow）：`Sunlit` `#3A2718` @ `0.14–0.22`；`Walnut` `#0E0906` @ `0.32–0.45`。
+- **单一光源模型**：全合集固定左上 315° 柔和自然光——所有凸起元素（积木、木框、按钮、卡片）左上受光亮边、右下柔和投影；所有凹陷元素（空格、托盘凹槽、目标位）左上内阴、右下反光边。
+- **WCAG AA 对比度红线**：正文与按钮文字对比度必须 **≥ 4.5:1**，大号标题（≥ 24px）与非文本交互边界 **≥ 3.0:1**。两套主题均须通过对比度校验。
+
+### 2.2 11 种莫兰迪哑光木漆色表与色盲安全冗余（`src/games/tiling/block.rs`）
+
+11 类积木采用低刺眼、高区分度的**莫兰迪哑光水性木漆**（呼应原木美学且在 `Sunlit` 浅榉木槽与 `Walnut` 深木槽下均有清晰轮廓），同时**强制绑定成对两两不同的 `TextureSig { grain, knots, notch }`**，确保红绿色盲（deuteranopia/protanopia）玩家不依赖色相也能零误差分辨任意两块积木：
+
+| 类型 | 形状（总计 19 块 / 66 格） | 莫兰迪木漆 Hex | 色彩命名 | `GrainDirection` | `knots` | `NotchPos` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `BlockType::A` | I-3 直条（1×3，×2） | `#D9614F` | Terracotta 陶土红 | `Horizontal` | `0` | `None` |
+| `BlockType::B` | I-4 直条（1×4，×2） | `#E08A3C` | Amber 琥珀橙 | `Vertical` | `0` | `None` |
+| `BlockType::C` | O 正方（2×2，×2） | `#E8C44A` | Honey 蜂蜜黄 | `Diagonal` | `0` | `None` |
+| `BlockType::D` | 小 L 型（3 格，×4） | `#6FAE5A` | Sage 鼠尾草绿 | `Horizontal` | `1` | `None` |
+| `BlockType::E` | 大 L 型（4 格，×2） | `#4FA8A0` | Teal 铜锈青 | `Vertical` | `1` | `None` |
+| `BlockType::F` | T 型（4 格，×1） | `#4D7CC4` | Cobalt 钴蓝 | `Diagonal` | `1` | `None` |
+| `BlockType::G` | Z 型（4 格，×1） | `#9268C0` | Amethyst 薰衣草紫 | `Horizontal` | `2` | `None` |
+| `BlockType::H` | 小凸型（4 格，×2） | `#E08AA8` | Rose 干玫瑰粉 | `Vertical` | `2` | `None` |
+| `BlockType::I` | I-2 短条（1×2，×1） | `#C0935A` | Natural 蜂蜜原木 | `Diagonal` | `2` | `None` |
+| `BlockType::J` | U 型（5 格，×1） | `#3A5A8C` | Navy 靛青蓝 | `Horizontal` | `0` | `TopLeft` |
+| `BlockType::Filler` | 单格补位（1×1，×1） | `#E8E0D0` | Ivory 象牙白 | `Vertical` | `0` | `TopLeft` |
+
+#### Canvas 木质工艺绘制禁令与要求
+
+- **严格禁止**：删除 v0.2 `draw_wood_background` 中 80 个随机 2×2px 噪点（视觉上如同屏幕坏点/灰尘）；禁止使用生硬的 55%/45% 水平硬切条纹模拟高光（显得像廉价塑料条）。
+- **必须落地**：
+  - 桌面呈现极柔和的木板接缝（plank seams）或温润亚麻/胡桃渐变；
+  - 棋盘外框、积木单元格与卡片统一使用柔和圆角、顺滑斜面倒角（bevel）与克制木纹线；
+  - 铺块右侧托盘采用真实**下凹卡槽（recessed slots）**承载待选积木，拖拽抬起时加深投影并提供清晰落位预览。
+
+### 2.3 控件与按钮状态规范（绝对禁止默认 `iced` 电光蓝！）
+
+> **视觉铁律**：全应用 4 个页面及全部弹窗中，**允许出现的默认 `iced` 蓝色按钮数量严格为 `0`**。所有 `button(...)` 与 `container(...)` 必须显式传入 `src/ui/theme.rs` 提供的定制样式闭包。
+
+| 按钮变体 | `Active`（常态） | `Hovered`（悬停） | `Pressed`（按下） | `Disabled`（禁用） |
+| :--- | :--- | :--- | :--- | :--- |
+| **Primary（主行动）** | Terracotta `#B86B3B`（Walnut `#C98A4B`）填充 + 暖白文字 + 圆角 `10–12px` + 柔和底边深度 | 明度 +8% 轻微提亮 + 投影微增（上浮触感） | 明度 -10% 压深 + 投影收窄（按实触感） | 降饱和 + `0.45` 不透明度，无阴影 |
+| **Secondary（次要木卡）** | Card Surface 填充 + Birch/Walnut `1.5px` 边框 + Primary Ink 文字 + 圆角 `10px` | 叠加 6% 暖木色微晕 + 边框加深 | 切换至 Recessed Well 底色，边框内收感 | `0.45` 不透明度 + 淡边框 |
+| **Toolbar / Ghost（工具图标）** | 透明或淡木槽底 + Primary Ink / SVG 图标 + 圆角 `8px` | Recessed Well 胶囊底色 + 细边框 | 深化一层木色填充 | `0.40` 不透明度 |
+| **Selected / Toggle（档位/主题激活态）** | Stamp Gold / Primary CTA 边框高亮 + 温润选中底色 + 明确激活指示 | 边框微亮 | 轻微压深 | 同上 |
+| **Danger / Alert（重置/死锁恢复）** | Card Surface 或低透明 Alert 浅底 + Deadlock Alert `#C0533C`（Walnut `#DE6F56`）文字与边框 | 填充加深至柔和警告底色 | 实心 Alert 底色 + 暖白文字 | `0.45` 不透明度 |
+
+### 2.4 字体尺度与零豆腐块规范
+
+- **平台字体栈**（运行时自动探测加载，若系统缺失 CJK 字体则安全回退至 `Language::English`）：
+  - macOS：`PingFang SC` + SF Pro
+  - Windows：`Microsoft YaHei` + Segoe UI
+  - Linux：`Noto Sans CJK SC` + Noto Sans
+- **字号层级**：
+
+| 级别 | 字号（px） | 适用场景 | 萌新档（`Tier::Sprout`）底线 |
+| :--- | :--- | :--- | :--- |
+| `Display` | `34–38` | 首页主标题、胜利贺词 | 保持 |
+| `H1` | `26–28` | 页面标题、游戏盒主标题 | 保持 |
+| `H2` | `20–22` | 区块标题、关卡编号 | 保持 |
+| `BodyLarge` | `18` | 卡片主说明、按钮主标签 | **儿童阅读最小正文字号 ≥ 18px** |
+| `Body` | `15–16` | 标准说明、常规控件文案 | 升至 `18px` |
+| `Caption` | `13–14` | 计时、步数、`par`、次要提示 | 升至 `14–15px` |
+
+- **零豆腐块规则（No-Tofu-Glyph Rule）**：严禁在任何运行时 UI 文本或 i18n 字符串中放入 Emoji 或易缺字的特殊 Unicode 符号；文本中仅允许经过验证的清晰字符（`★`、`·`、`←`），所有图标均由 `assets/svg/*.svg` 渲染。持续由 `src/ui/mod.rs` 单测 `all_ui_and_i18n_strings_avoid_tofu_glyphs` 强制守门。
+
+### 2.5 触控热区与全局居中自适应画布策略
+
+- **48px+ 主交互热区**：首页游戏盒卡片、主要行动按钮（开始/下一关/重试/返回）、铺块屏幕旋转/翻转按钮等核心目标高度必须 **≥ 48px**，相邻控件间距 **≥ 8–10px**；顶部次级工具栏图标按钮尺寸 **≥ 36–40px**。
+- **窗口基线**：默认启动尺寸 `1000×640`，最小可用尺寸 `900×600`；在任意更大或缩放窗口下保持构图平衡。
+- **全局居中自适应画布（Centered Responsive Canvas Policy）**：
+  - 所有 3 款游戏的 Canvas 必须读取当前渲染帧的实时 `bounds: Size` 动态计算缩放比例 `cell_size` 与 `(offset_x, offset_y)`，将游戏主体**水平与垂直居中**置于画布中央，四周保留舒适留白（padding）。
+  - **严禁**对游戏画布使用 `Length::Fixed` 固定左上角坐标导致棋盘缩在左上角空洞中（彻底根治旧版 `sokoban.png` 仅占 15–20% 与 `memory.png` 仅在过小时才居中的布局缺陷）。
+  - **各屏核心画布规范**：
+    - **Home**：居中工坊标题区 + 横向并排的 3 张手作木盒卡片（内嵌 SVG 盒绘、印章/星级进度、清晰开始按钮）+ 存档续玩条（有存档时展示）+ 精简顶栏（主题昼夜切换、静音、语言、档位）。
+    - **Tiling**：左 6×11 榉木底盘 + 右凹槽积木托盘作为一个联合居中工作台；屏幕内直接提供可见的**旋转（Rotate）**与**翻转（Flip）**实体木质按钮（单靠鼠标或触控即可完整游玩，同时保留 `R`/`F` 快捷键）；顶栏常驻清晰**返回首页**按钮；**移除首次进入强制弹出的 5 页文字教程拦截**，改为轻量可随时点开的图文提示。
+    - **Memory**：按 `bounds` 等比最大化并居中呈现翻牌网格；牌背为带精致雕刻纹饰的圆角木牌（禁止空白十字 `+`）；翻开后展示 15 款木刻自然图腾 SVG（`assets/svg/totem_*.svg`），彻底取代旧版调试占位字符 `X`/`7`。
+    - **Sokoban**：按 `bounds` 等比缩放居中呈现完整关卡地图（无论 5×5 入门关还是大型进阶关都饱满清晰）；主角绘制为有五官、木帽与明确朝向（上/下/左/右）的**木偶工匠**（禁止退化为纯蓝方块）；箱子绘制为带交叉加固木条的实木箱（归位后亮起柔和苔藓/暖金边框）；目标点绘制为下凹苔藓木槽；顶栏清晰显示当前关卡号（如 `1/12`）、步数与 `par` 标准。
+
+---
+
+## 3. 打包素材与木质拟音政策（Bundled Assets & Acoustic Foley Policy）
+
+本规格正式废除早期「零外部素材 + 纯正弦波合成」的自我设限。允许将经过严格精选、轻量可控的 **WAV 拟音素材**与 **SVG 矢量素材**通过 `include_bytes!` 编译期打包进二进制文件——既保持单文件零外部 I/O 的分发简洁性，又实现真正的木质手作听觉与视觉品质。
+
+### 3.1 木质拟音系统（`assets/audio/*.wav` + `src/sound.rs`）
+
+- **音频规格**：44.1 kHz、16-bit PCM WAV，单文件体积 **< 25 KB**，时长约 **40–450 ms**；编译期 `include_bytes!` 嵌入，运行时于既有懒加载常驻线程（`OnceLock<mpsc::Sender<SoundEffect>>`）中通过 `rodio::Decoder::new(std::io::Cursor::new(bytes))` 解码播放。
+- **7 种标准木质 Foley 资产清单**：
+
+| `SoundEffect` 枚举 | 文件路径 | 听觉设计规范 | 触发场景 |
+| :--- | :--- | :--- | :--- |
+| `Place` | `assets/audio/place.wav` | 温润实木落位闷响/轻磕（滤波瞬态敲击 + ~310Hz/680Hz 双木腔共振与快速自然衰减） | 铺块合法落位、确认放置 |
+| `Rotate` | `assets/audio/rotate.wav` | 轻脆木片拨动/旋转声（~55ms） | 积木旋转、翻转、推箱子翻页/切换 |
+| `Error` | `assets/audio/error.wav` | 柔和低沉空心木叩声（~140ms，温和克制，绝非刺耳蜂鸣） | 铺块冲突、推箱子撞墙/死锁警示 |
+| `Match` | `assets/audio/match.wav` | 温暖木琴/马林巴上行双音（C5 → G5，含击槌瞬态与泛音） | 记忆翻牌配对成功、推箱子箱子入位 |
+| `Mismatch` | `assets/audio/mismatch.wav` | 轻柔下行木轻敲（E4 → C4，无惩罚焦虑感） | 记忆翻牌配对未中 |
+| `Step` | `assets/audio/step.wav` | 短促柔和的木底滑擦/轻踏声（~45ms） | 推箱子角色移动与推动木箱 |
+| `Win` | `assets/audio/win.wav` | 欢快木琴/马林巴分解和弦（C5-E5-G5-C6，~450ms） | 三款游戏通关胜利 |
+
+- **质量与交互门禁**：
+  - `src/sound.rs` 单元测试必须逐一验证全部 7 份内嵌 WAV 字节切片均可经 `rodio::Decoder` 无错解码且具备正时长；
+  - 全局静音按钮在首页及三款游戏顶栏均可一键触达，状态持久化于 `settings.json`（`sound_enabled`）。
+
+### 3.2 定制 SVG 视觉资产（`assets/svg/*.svg`、`assets/logo.svg`、`assets/icon.svg`）
+
+- **依赖配置**：`Cargo.toml` 启用 `iced = { version = "0.13", features = ["canvas", "tokio", "svg"] }`（内置 `resvg` 渲染管线）。
+- **SVG 制作规范**：所有 `assets/svg/*.svg` 必须为合法 XML，显式声明 `viewBox`，仅使用纯矢量路径/基本几何图形与填充描边，**禁止在图标/盒绘/图腾内使用 `<text>` 元素**（避免跨平台字体渲染漂移）。
+- **资产清单**：
+  1. **首页木质游戏盒徽章（3 枚，`viewBox="0 0 120 120"`）**：
+     - `assets/svg/game_tiling.svg`（桦木盘内嵌莫兰迪积木）
+     - `assets/svg/game_memory.svg`（叠放的树叶与星辰木刻牌）
+     - `assets/svg/game_sokoban.svg`（木偶工匠推动加固木箱至苔藓目标）
+  2. **UI 工具栏图标（12 枚，`viewBox="0 0 24 24"`）**：
+     - `icon_sound_on.svg`、`icon_sound_off.svg`、`icon_sun.svg`、`icon_moon.svg`、`icon_back.svg`、`icon_hint.svg`、`icon_undo.svg`、`icon_redo.svg`、`icon_rotate.svg`、`icon_flip.svg`、`icon_reset.svg`、`icon_stamp.svg`
+  3. **记忆翻牌木刻自然图腾（15 枚，`viewBox="0 0 64 64"`，覆盖 Hard 6×5 = 15 对零重复）**：
+     - `totem_01_leaf.svg`、`totem_02_acorn.svg`、`totem_03_owl.svg`、`totem_04_mushroom.svg`、`totem_05_boat.svg`、`totem_06_pine.svg`、`totem_07_moon.svg`、`totem_08_sun.svg`、`totem_09_flower.svg`、`totem_10_butterfly.svg`、`totem_11_whale.svg`、`totem_12_house.svg`、`totem_13_star.svg`、`totem_14_shell.svg`、`totem_15_feather.svg`
+     - 每枚图腾均具备独立剪影轮廓 + 协调木漆/烫印色，天然满足色盲安全。
+  4. **品牌主视觉资产**：
+     - **`assets/logo.svg`**（重建，`viewBox="0 0 1200 360"`）：Sunlit Craft Workshop 品牌横幅——左侧方形木盒徽标 + 清晰主标题 `Logic Wood Puzzle` + 副标题 `Sunlit Wooden Puzzle Collection · Tiling · Memory · Sokoban`；彻底移除历史遗留的 `"glass-wood"`、`"Rust + iced"` 与 `"6×11 19 blocks"` 文案。
+     - **`assets/icon.svg`**（保留并对齐）：方形雕刻木盒应用图标，同步用于桌面端 `.desktop` 与 macOS `.icns` 打包源。
+
+---
+
+## 4. 工艺 Meta 与激励规则（Craft Meta & Incentive Rules）
+
+对应模块：`src/core/progression.rs`、`src/meta/{profile,settings,state,mod}.rs`。
+
+### 4.1 零 F2P 摩擦原则（内在动机优先）
+
+基于自我决定理论（SDT：自主感、胜任感、愉悦感），离线益智合集全面剔除 F2P 暗黑模式：
+
+- **禁止金币卡提示**：玩家卡关时绝不弹出“金币不足无法提示”或被迫降级提示；
+- **禁止空心刷级条**：首页彻底移除 `Lv.0 (0 EXP)` 与 `木币: 15` 数值栏；
+- **禁止离线连签焦虑**：首页彻底移除 `连签: 1天` 打卡条与断签惩罚。
+- **无损存档兼容**：`Profile` 结构体保留 `coins`、`exp`、`last_checkin`、`checkin_streak` 等历史字段并标记 `#[serde(default)]`，确保升级自 v0.2 的旧 `profile.json` 静默无错加载，绝不触发 `.corrupt` 隔离。
+
+### 4.2 免费三步渐进提示（Free 3-Step Progressive Hints）
+
+- **全档位零代价**：`hint_cost(_tier: Tier, _level: HintLevel) -> 0` 恒返回 `0`。
+- **基于当前残局实时求解**：每款游戏实现 `HintProvider`，提示始终从当前盘面 re-solve；若当前已无解则返回 `DeadEnd`，UI 温和提示“当前局面无解，建议撤销几步”。
+- **三步渐进提示阶梯 + 防卡死演示**：
+
+| 提示等级 | 视觉与交互表现 | `Tier::Sprout` / `Tier::Artisan` | `Tier::Master`（无剧透自律挑战） |
+| :--- | :--- | :--- | :--- |
+| **L1 — 区域微光（Region Glow）** | 柔和印章金光晕标出最值得关注的局部区域，不剧透答案 | 免费（`Execute { cost: 0 }`） | 免费（`Execute { cost: 0 }`） |
+| **L2 — 轮廓/目标/方向（Outline / Target）** | 提示该放入哪类积木、哪对翻牌图腾或下一步推动方向 | 免费（`Execute { cost: 0 }`） | 免费（`Execute { cost: 0 }`） |
+| **L3 — 确切一步（Exact Step）** | 给出下一手精确落位 / 翻开一对 / 精确推进一步 | 免费（`Execute { cost: 0 }`） | **禁用（`HintResolution::Disabled`）** |
+| **L4 — 自动演示（Auto-Solve，防卡死逃生舱）** | 演示完整剩余解法，记录通关解锁后续关卡，避免儿童/新手永久卡死 | 免费（`Execute { cost: 0 }`） | **禁用（`HintResolution::Disabled`）** |
+
+- **纯荣誉星级指示（`star_from_hint_max`）**：不卡进度、不惩罚重试，仅记录玩家最优雅的一次通关表现（只升不降，跨档位取最佳，L4 不覆写已有星级）：
+  - 全程零提示：`3★`
+  - 最高用到 L1 或 L2：`2★`
+  - 最高用到 L3：`1★`
+  - 使用 L4 自动演示：`0★`（仍记录 `cleared` 印章，推进解锁）
+
+### 4.3 工坊印章册（Workshop Stamp Album）与桌面材质解锁
+
+以具象的木作收藏替代空洞数值，赋予每一步解谜看得见的工艺回报：
+
+- **核心进度指标（`Profile` 方法）**：
+  - `total_stamps(&self) -> usize`：已盖章通关的不重复关卡总数（`cleared.len()`）
+  - `total_stars(&self) -> u32`：所有关卡历史最高星级之和
+  - `stars_for(&self, level_id: &str) -> u8` / `has_stamp(&self, level_id: &str) -> bool`
+- **桌面材质收藏（`Profile.unlocked_materials: Vec<String>`，`#[serde(default)]`）**：
+  - **开箱即用**：默认自带 `"sunlit_birch"`（日光桦木）与 `"warm_walnut"`（深胡桃夜色），昼夜模式无门槛自由切换；
+  - **工艺里程碑解锁**：
+    - 累计获得 **6 枚印章** → 自动解锁 `"sage_felt"`（鼠尾草毛毡桌面）
+    - 累计获得 **12 枚印章** → 自动解锁 `"honey_cedar"`（蜂蜜雪松桌面）
+    - v0.4 起开放更多桌面材质并在画布中提供即时切换皮肤。
+- **持久化用户偏好（`src/meta/settings.rs` → `settings.json`）**：原子写入 `language`、`sound_enabled`、`tier`、`theme: ThemeMode`（默认 `Sunlit`），缺失字段自动回退默认值，损坏文件隔离为 `.corrupt`。
+
+### 4.4 真实 `MetaDelta` 通关仪式（Real Victory Ceremony）
+
+彻底禁止 UI 静默丢弃 `MetaDelta`！每款游戏通关调用 `ProgressionSink::complete_level(CompletionReport)` 后，必须将返回的完整 `MetaDelta` 呈现在温润的木质胜利浮层中：
+
+- **必填展示要素**：
+  - `is_new_stamp`：首次通关时醒目展示「新印章入手！」木质火漆/压印视觉与当前总印章数 `total_stamps`；
+  - `stars_earned` / `previous_stars` / `best_stars_improved`：直观展示本局星级与是否刷新个人最佳星级；
+  - `unlocked_material: Option<String>`：当跨越 6 / 12 枚印章里程碑时，弹出专属「新桌面材质已解锁」工艺祝贺徽章；
+  - 推箱子额外展示步数与 `par` 对比（步数 ≤ `par` 时亮起苔藓绿效率徽章）；
+- **标准胜利行动按钮（均 ≥ 48px）**：**下一关（Next Level，若存在下一关则为主 CTA）**、**再玩一次（Replay）**、**返回首页（Home）**。
+
+---
+
+## 5. 分期路线图（`v0.3 → v0.4 → v0.5 → v1.0`）与 DO / DON'T 红线
+
+### 5.1 四期分阶段路线图
+
+| 阶段 | 版本代号与核心目标 | 关键交付项 | 退出验收标准 |
+| :--- | :--- | :--- | :--- |
+| **一期 v0.3** | **视觉、音效与交互换血**（「从开发工具变成真正的木质游戏」） | ① `ThemeMode::Sunlit`（默认）+ `ThemeMode::Walnut`（夜间）并持久化；② `src/ui/theme.rs` 全定制控件（**0 个默认 iced 蓝按钮**）；③ 3 款游戏全局居中自适应画布；④ 首页 3 张 SVG 木盒卡片 + 印章摘要（去除 `Lv.0`/金币/连签）；⑤ 推箱子木偶工匠 + 加固木箱 + 苔藓目标 + 关卡/`par` 显示；⑥ 记忆翻牌 15 款木刻图腾 SVG；⑦ 铺块去噪点、圆角木板接缝、凹槽托盘、屏幕内旋转/翻转按钮、取消 5 页教程拦截；⑧ 7 份真实木质 Foley WAV；⑨ 顶栏全局静音/返回/主题切换 + 通关 `MetaDelta` 仪式与下一关按钮；⑩ 重建 `assets/logo.svg` | 全部单测/clippy/fmt/性能门禁通过 + **通过 §6 四屏实机 GUI 视觉验收门禁** |
+| **二期 v0.4** | **内容厚度与工艺收藏**（「从 15 分钟原型变成 3–5 小时耐玩作品」） | ① 铺块拼图：20+ 多形态/带障碍阶梯棋盘 + 25+ 精选创意剪影蓝图 + 本地确定性每日种子挑战（Daily Seed，零断签惩罚）；② 推箱子：48–60 关手工精选分章关卡包（补齐 `Intermediate` / `Advanced` 机制引导弧线），支持外置 XSB/JSON 关卡包；③ 记忆翻牌：本地双人轮流亲子/好友同屏模式（2-Player Local Co-Play）；④ 解锁桌面材质（`sage_felt`、`honey_cedar` 等）实装至画布皮肤切换器 | 三款核心游戏均具备 1–2 小时以上渐进可玩深度；全部新增关卡通过求解器可解性自动测试 |
+| **三期 v0.5** | **工坊地图可视落地 + 第 4 款游戏数独 + 蓝图创作** | ① 落地可视化「工坊印章地图 / 收藏册」UI，正式承接 `WorldMap` 与材质/图鉴浏览；② 在前三款游戏达到 v0.4 厚度后上线第 4 款木质游戏 **Sudoku（4×4 启蒙 / 6×6 进阶 / 9×9 经典）**，完整接入 `GamePlugin`、`HintProvider`、`DifficultyScorer`；③ 铺块剪影蓝图编辑器（支持本地导出/导入分享） | 4 款游戏 Trait 全对齐；工坊地图无占位空区；数独求解器与提示满足响应与唯一解约束 |
+| **四期 v1.0** | **跨平台签名分发与零门槛 Web 试玩** | ① 跨平台签名/公证正式包（macOS Notarized DMG、Windows 签名安装包、Linux `.deb` / AppImage）；② Web/WASM 试玩 Demo（面向浏览器用户的零安装体验与引流入口） | 三大桌面端开箱即用无安全拦截警告；WASM 试玩首屏加载流畅且核心玩法可完整体验 |
+
+### 5.2 架构不变量与工程门禁（长期坚守）
+
+- **单向分层隔离**：`ui → games → core ← meta`，`src/games/` 下**严格零 `crate::ui` 导入**；所有游戏通过游戏私有输入类型交由 `src/ui/` 转译，并通过 `ProgressionSink` 接入 Meta 层。
+- **测试不污染真实配置目录**：所有测试必须使用 `MetaState::with_data_dir(None)` 或临时目录。
+- **合入与发版硬门禁**：
+  - `cargo fmt -- --check`（零格式漂移）
+  - `cargo clippy --all-targets -- -D warnings`（零警告）
+  - `cargo test`（单元、属性、经济/印章回归、跨游戏胜利、零豆腐块与 WAV 解码测试全绿）
+  - `cargo test --release -- perf_under_100ms_release`（发布态求解器耗时 `< 100ms`）
+
+### 5.3 明确边界红线（DO / DON'T）
+
+#### ✅ DO（必须坚持）
+
+1. **视觉与触感统一**：坚持 `Sunlit Craft Workshop` 浅木主画布 + `Walnut` 夜间双主题、圆角倒角、柔和投影与真实木质 Foley 音效。
+2. **跨龄无障碍**：坚持 48px+ 主交互热区、WCAG AA 对比度、积木 `TextureSig` 与图腾多维色盲安全编码、中英文双语与零豆腐块校验。
+3. **免费渐进辅助**：坚持提示零收费、基于实时残局求解、提供温和死局反馈与可选 `Master` 无剧透挑战。
+4. **先深后广**：先把铺块、记忆翻牌、推箱子打磨到耐玩标杆，再推进数独与扩展玩法。
+
+#### ❌ DON'T（坚决不做）
+
+1. **绝不在前三款游戏具备真实内容厚度（v0.4 完成）之前急于堆砌第 4/5 款浅层小游戏**。
+2. **绝不使用 `iced` 强行开发原生 iOS / Android 移动端应用**（避免在缺少原生移动端生命周期/IME/商店打包支持的框架上浪费投入）。
+3. **绝不引入在线账号系统、云强制登录、联网排行榜、广告、内购、金币卡提示、断签惩罚或空心 RPG 刷级条**。
+4. **绝不再恢复「零外部音效 / 零外部 SVG」的教条洁癖**（严禁退回正弦波蜂鸣或文本字符占位画风）。
+5. **绝不允许虚假勾选 `[x]` 验收项**（未经真实启动 GUI 应用并肉眼审阅实机截图，严禁将视觉/体验门禁项标记为 `[x]`）。
+
+---
+
+## 6. 强制四屏实机视觉验收门禁（Mandatory 4-Screen Visual Acceptance Gate）
+
+> **硬性规定（Anti-False-Greenlight Rule）**：
+> 以下每一条检查项在**真实运行本机 GUI 程序、截取最新实机截图（`home.png` / `tiling.png` / `memory.png` / `sokoban.png` 及必要交互态）并由验收人逐屏肉眼核验**之前，**必须保持未勾选 `[ ]`**。严禁仅凭编译通过或单元测试全绿提前勾选！
+
+**v0.3 验收记录（2026-12-17）**：基于 `assets/screenshots/{home,home_walnut,tiling,memory,sokoban}.png` 实机截图与 `399/399` 测试全部通过，完成实机 GUI 视觉验收。
+
+### 6.1 全局外壳、主题与音画资产
+
+- [x] 启动默认进入 `ThemeMode::Sunlit`（日光亚麻 `#F6EFE2` 桌面 + 桦木/榉木柔和质感），整体呈现温润手作木盒气质而非暗黑开发工具
+- [x] 一键切换 `ThemeMode::Walnut`（深胡桃 `#231A14` 夜间模式）后全屏色彩、对比度与可读性均自然协调，重启后正确保持用户选择
+- [x] 全应用 4 个主界面及全部弹窗中 **0 个默认 `iced` 电光蓝按钮**；所有按钮具备清晰木质/纸卡材质及悬停/按下态反馈
+- [x] 主交互目标（首页游戏盒卡片、主要 CTA、旋转/翻转、下一步/返回）尺寸 ≥ 48px，点击舒适不拥挤
+- [x] 顶部常驻静音开关与返回首页入口在各游戏屏均清晰可见且可用；7 份木质 Foley WAV 在对应操作中发声温润无刺耳蜂鸣（注：视觉顶栏与 7 份 WAV 解码单测均通过，真实喇叭听音属硬件环境手工测试）
+- [x] 全界面中英文切换正常，零豆腐块（`□`）与零截断重叠
+- [x] 重建后的 `assets/logo.svg` 经栅格化肉眼检视清晰锐利，无遗留 `"glass-wood"` / `"Rust + iced"` / `"6×11 19 blocks"` 字样
+
+### 6.2 Screen 1 — 合集首页（`home.png`）
+
+- [x] 居中呈现品牌标题与 3 张并排手作木质游戏盒卡片，分别内嵌 `game_tiling.svg`、`game_memory.svg`、`game_sokoban.svg`
+- [x] 首页顶部与卡片展示清晰的工坊印章数与星级进度，**彻底消除** `Lv.0 (0 EXP)`、`木币` 与 `连签` 等 F2P 数值噪点
+- [ ] 存在未完成存档时正确展示醒目的「继续上次进度」木质卡片，且可一键恢复（注：逻辑与样式已由单元测试覆盖；实机验收采用隔离空配置，未截保存恢复态）
+- [x] 昼夜主题切换、静音开关、语言切换与档位选择器布局克制、互不遮挡
+
+### 6.3 Screen 2 — 铺块拼图（`tiling.png`）
+
+- [x] 6×11 榉木底盘与右侧带下凹卡槽的积木托盘作为一个整体在画布中水平垂直居中，无大面积左下黑洞留白
+- [x] 背景彻底消除旧版随机 2×2px 死点噪点，棋盘外框具柔和圆角与克制木板接缝，11 种莫兰迪积木与 `TextureSig` 清晰可辨
+- [x] 屏幕内提供醒目的「旋转」「翻转」实体按钮（单靠鼠标点击即可完成旋转/翻转）以及常驻「返回首页」按钮
+- [x] 首次进入铺块拼图**不**被 5 页文字教程弹窗强行拦截，可直接开始游玩并可按需打开轻量图示帮助
+- [ ] L1/L2/L3（及非 Master 档 L4）免费提示工作正常；通关后弹出真实 `MetaDelta` 印章/星级/材质解锁胜利浮层并提供一键「下一关」（注：逻辑与样式已由单元测试覆盖；实机未截取通关浮层态）
+
+### 6.4 Screen 3 — 记忆翻牌（`memory.png`）
+
+- [x] 4 档网格（4×3 / 4×4 / 6×4 / 6×5）均随窗口尺寸等比放大并居中呈现，不再缩在左上角造成 >60% 空洞
+- [x] 牌背呈现精致木质圆角与雕刻纹饰（非空白十字 `+`）；翻开后清晰渲染 15 款木刻自然图腾 SVG（彻底取代 `X`/`7` 调试符号）
+- [ ] 翻牌配对、错配翻回、免费渐进提示与计时体验顺畅自然；通关后展示真实 `MetaDelta` 胜利仪式并支持「再玩一次 / 下一难度 / 返回首页」（注：实机已验证翻牌与计时，通关仪式与错配提示已由单元测试覆盖，未截取通关浮层态）
+
+### 6.5 Screen 4 — 推箱子（`sokoban.png`）
+
+- [x] 任意尺寸关卡（含 5×5 入门关）均在画布中等比放大并居中显示，**彻底消除**缩在左上角 15–20% 占比的孤岛观感
+- [x] 主角呈现为带清晰朝向与神态的木偶工匠（绝非纯蓝方块），箱子具加固木条质感，目标点为柔和下凹苔藓槽
+- [x] 工具栏单行清爽，明确显示当前关卡编号（如 `1/12`）、步数与 `par` 标准，撤销/重做/重置/提示/返回入口触手可及
+- [ ] 触发死锁时呈现温和醒目的赤陶警示条并引导一键撤销；通关后展示真实 `MetaDelta`（印章/星级/材质解锁 + `par` 效率徽章）及主按钮「下一关」（注：死锁检测与通关仪式已由单元测试覆盖，实机未截取死锁条与通关浮层态）

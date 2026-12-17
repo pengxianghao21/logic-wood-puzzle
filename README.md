@@ -25,7 +25,7 @@ flowchart LR
 
 ## Subdirectories & System Boundaries
 
-- **Application Source (`src`)**: [`./src/README.md`](./src/README.md) — Binary crate entry point (`main.rs` CLI `--smoke` flag, CJK font discovery & family propagation, `Theme::Dark`, plugin registration, GUI startup check-in) and procedural `rodio` audio synthesis on a lazy persistent worker thread (`sound.rs`).
+- **Application Source (`src`)**: [`./src/README.md`](./src/README.md) — Binary crate entry point (`main.rs` CLI `--smoke` flag, CJK font discovery & family propagation, `Theme::Dark`, plugin registration, GUI startup check-in) and 7 embedded wooden Foley WAVs (`assets/audio/`) via `rodio` on a lazy persistent worker thread (`sound.rs`).
   - **Core Abstractions (`src/core`)**: [`./src/core/README.md`](./src/core/README.md) — Shared game-agnostic traits (`GamePlugin`, `Game`, `HintProvider`, `DifficultyScorer`, `ProgressionSink`), enums (`GameKind`, `Language`, `HintLevel`, `Tier`), and pure tier/star/hint-cost/deadlock math.
   - **Game Plugins (`src/games`)**: [`./src/games/README.md`](./src/games/README.md) — Module namespace hosting all three playable game plugins (full `GamePlugin` / `Game` / `HintProvider` / `DifficultyScorer` parity, zero `crate::ui` imports) and cross-game victory integration tests:
     - **Tiling Puzzle (`src/games/tiling`)**: [`./src/games/tiling/README.md`](./src/games/tiling/README.md) — 11-type / 19-block polyominoes, `6x12` backing board (`active_cols` clamped to `1..=12`, playable modes `<= 11`), bitmask cancellable DFS solver with symmetry pruning, constrainedness L1–L2 + solver L3–L4 hints (`TilingHintProvider`), `TilingDifficultyScorer`, decoupled `TilingInput`, i18n, and atomic versioned save persistence.
@@ -52,15 +52,15 @@ flowchart LR
 
 ## System Verification
 
-- Tests: `cargo test` (**`378`** passing tests, `0` failed, `0` ignored)
+- Tests: `cargo test` (**`399`** passing tests, `0` failed, `0` ignored)
 - Release solver perf budget: `cargo test --release -- perf_under_100ms_release` (`0.02s–0.03s`, well under `< 100ms`)
 - Lint & format: `cargo clippy --all-targets -- -D warnings` (`0` warnings, 3-OS CI matrix) and `cargo fmt -- --check`
 
 ## Screenshots
 
-| Collection Home | Tiling Puzzle |
-|:-:|:-:|
-| ![Collection Home](assets/screenshots/home.png) | ![Tiling Puzzle](assets/screenshots/tiling.png) |
+| Collection Home (Sunlit) | Collection Home (Walnut) | Tiling Puzzle |
+|:-:|:-:|:-:|
+| ![Collection Home](assets/screenshots/home.png) | ![Home Walnut](assets/screenshots/home_walnut.png) | ![Tiling Puzzle](assets/screenshots/tiling.png) |
 | **Memory Match** | **Sokoban** |
 | ![Memory Match](assets/screenshots/memory.png) | ![Sokoban](assets/screenshots/sokoban.png) |
 
@@ -95,7 +95,7 @@ Declared in the `GameKind` enum (`src/core/kinds.rs`) and shown as a disabled lo
 ## Meta Layer (Phase A Complete, Phase B HUD & Settings Persistence Live)
 A cross-game meta-progression layer (wood coins, unified 0–3 stars, EXP/level, daily check-in streaks, `Sprout` / `Artisan` / `Master` difficulty tiers, and persisted user settings) is wired across Tiling, Memory Match, and Sokoban via `ProgressionSink::complete_level`.
 - **Collection Home Meta HUD & Persisted Settings**: Displays current wood coins, total stars, level/EXP, daily check-in streak (+ today's startup bonus), localized game titles, and an interactive **Tier Switcher** (`Sprout` / `Artisan` / `Master`). User preferences (`language`, `sound_enabled`, `tier`) persist atomically to `settings.json` with `.corrupt` quarantine.
-- **Planned for Phase B/C**: Interactive `WorldMap` UI, Regions 2–3 level content, coin sinks (shop/cosmetics), and `AchievementEngine`. See `docs/meta-layer-spec.md`.
+- **Planned for Phase B/C**: Interactive `WorldMap` UI, Regions 2–3 level content, coin sinks (shop/cosmetics), and `AchievementEngine`. See `docs/MASTER-SPEC.md`.
 
 ## Hint System & Full Cross-Game Trait Parity (LOG-8)
 All three playable games implement `crate::core::Game`, `crate::core::HintProvider` (L1–L4), and `crate::core::DifficultyScorer` with zero `crate::ui` reverse dependencies under `src/games/`. Every game routes hints through the shared tier-aware economy (`resolve_hint` / `meta.charge_hint`) and unified star scoring (`star_from_hint_max`):
@@ -112,7 +112,7 @@ All three playable games implement `crate::core::Game`, `crate::core::HintProvid
 Tiling and Sokoban hints re-solve from the player's current live state and cleanly report dead ends without charging coins.
 
 ## Visual System
-Hand-drawn **wood aesthetic** (LOG-6/LOG-36, spec: `docs/visual-system.md`) on a dark walnut application theme (`iced::Theme::Dark` + `#1F1812` page background and `#3A2318` modal overlays), paired with a dedicated square `1024×1024` wooden plaque app icon (`assets/icon.svg` → standard 10-size `assets/logo.icns`). Replaced the earlier Liquid Glass skin.
+Hand-drawn **wood aesthetic** (LOG-6/LOG-36, spec: `docs/MASTER-SPEC.md`) on a dark walnut application theme (`iced::Theme::Dark` + `#1F1812` page background and `#3A2318` modal overlays), paired with a dedicated square `1024×1024` wooden plaque app icon (`assets/icon.svg` → standard 10-size `assets/logo.icns`). Replaced the earlier Liquid Glass skin.
 - Single light source (upper-left, 315°): beveled wood blocks with consistent highlight/shadow
 - Wood-grain gradients and grain lines (warm + dark), knots, drop shadows — all canvas-drawn, no external raster textures
 - **Colorblind-safe texture signatures** (`TextureSig`): each of the 11 Tiling block types carries a pairwise-distinct combination of `GrainDirection`, knot count (`0..=2`), and `NotchPos`; Memory Match pairs use 15 distinct wood stains + carved geometric motifs + numbers; Sokoban deadlocked crates carry a `×` mark
@@ -196,7 +196,7 @@ cargo test
 cargo test --release -- perf_under_100ms_release
 ```
 
-**378 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s–0.03s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, Sokoban freeze-deadlock & bounded BFS hint tests, canvas renderer & input tests, profile/settings persistence & audio tests, a meta-layer economic/region-unlock regression suite, and cross-game victory & UI/no-tofu-glyph integration tests.
+**399 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s–0.03s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, Sokoban freeze-deadlock & bounded BFS hint tests, canvas renderer & input tests, profile/settings persistence & audio tests, a meta-layer economic/region-unlock regression suite, and cross-game victory & UI/no-tofu-glyph integration tests.
 
 ## Project Structure
 
@@ -207,10 +207,11 @@ assets/
 ├── logo.icns                        # Standard 10-size macOS app icon bundle
 ├── logic-wood-puzzle.desktop        # Linux desktop entry
 └── screenshots/                     # Verified release-build screenshots
-    ├── home.png                     #   Collection Home (Meta HUD, Tier switcher, localized titles)
-    ├── tiling.png                   #   Tiling Puzzle (6×11 wood board & 19-block tray)
-    ├── memory.png                   #   Memory Match (responsive carved wood cards)
-    └── sokoban.png                  #   Sokoban (wooden warehouse & single-line toolbar)
+    ├── home.png                     #   Collection Home (Sunlit)
+    ├── home_walnut.png              #   Collection Home (Walnut)
+    ├── tiling.png                   #   Tiling Puzzle (Rotate/Flip buttons & 19-block tray)
+    ├── memory.png                   #   Memory Match (15 carved wooden nature totems)
+    └── sokoban.png                  #   Sokoban (carved wooden puppet & single-line toolbar)
 scripts/
 ├── build-macos-app.sh               # Unsigned macOS .app packager (icon.svg -> 10-size .icns, Cargo.toml version)
 └── Info.plist.template              # macOS bundle plist template
