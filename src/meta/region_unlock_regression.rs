@@ -78,6 +78,9 @@ fn region_2_unlocks_when_level_and_region1_stars_both_met() {
         [2],
         "level 5 + region-1 15 stars → region 2 unlocks"
     );
+    assert!(delta.is_new_stamp, "Level5 added a new Workshop stamp");
+    assert!(delta.best_stars_improved, "Level5 improved from 0★ to 3★");
+    assert_eq!(delta.total_stamps, 1, "only Level5 was recorded in cleared");
 }
 
 #[test]
@@ -173,6 +176,7 @@ fn unlock_is_monotonic_replay_does_not_relock() {
     );
 
     // Replay Level5 (already 3★ → star_gain 0, exp unchanged, level stays 5).
+    meta.profile.cleared.insert("ladder_Level5".to_string());
     let delta = meta.complete_level(clear_3star_sprout("ladder_Level5"));
 
     assert_eq!(meta.profile.level, 5, "level unchanged on no-star-gain replay");
@@ -181,4 +185,6 @@ fn unlock_is_monotonic_replay_does_not_relock() {
         [2],
         "region 2 stays unlocked — check_unlocks is monotonic (only grows)"
     );
+    assert!(!delta.is_new_stamp, "replay does not create a duplicate stamp");
+    assert!(!delta.best_stars_improved, "replay at same 3★ does not improve stars");
 }

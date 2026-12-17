@@ -23,18 +23,19 @@ pub enum HintLevel {
     L4,
 }
 
-/// Difficulty tier chosen per level (LOG-9 §5). Drives earn multiplier and hint
-/// cost/availability. Not persisted in `Profile` (stars are cross-tier best).
+/// Difficulty tier chosen per level. Drives Master no-spoiler challenge mode
+/// (L3/L4 disabled) and deadlock-nudge threshold; hints are always free under
+/// Craft Meta (v0.3). Not persisted in `Profile` (stars are cross-tier best).
 /// Also reused as the `tier_hint` of a `DifficultyScore` (LOG-7), so it
 /// serializes for offline level-data persistence.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tier {
-    /// 萌新: all hints free, ×1.0 earn. Default until tier-selection UI lands.
+    /// 萌新: all hints free, short deadlock nudge (15s). Default tier.
     #[default]
     Sprout,
-    /// 匠人: standard economy, ×1.0 earn.
+    /// 匠人: all hints free, standard deadlock nudge (30s).
     Artisan,
-    /// 大师: hardcore, L3/L4 disabled, ×1.5 earn.
+    /// 大师: optional no-spoiler challenge mode (L1/L2 free, L3/L4 disabled, no idle nudge).
     Master,
 }
 
@@ -52,16 +53,31 @@ pub struct CompletionReport {
     pub tier: Tier,
 }
 
-/// Result of `complete_level`, returned to the UI for completion feedback.
-/// Primitives + region IDs only — no meta-layer types, so the trait stays clean.
+/// Result of `complete_level`, returned to the UI for completion ceremony feedback.
+/// Primitives + IDs only — no meta-layer types, so the trait stays clean.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MetaDelta {
+    /// Legacy coin delta (kept compiling for Wave 1 compatibility).
     pub coins_earned: u32,
+    /// Legacy EXP delta (kept compiling for Wave 1 compatibility).
     pub exp_gained: u32,
+    /// Stars earned on this clear (`0..=3`, from `star_from_hint_max`).
     pub new_stars: u8,
+    /// Player's previous best stars for this level prior to this clear (`0..=3`).
     pub prev_stars: u8,
+    /// Whether legacy level incremented (kept compiling for Wave 1 compatibility).
     pub leveled_up: bool,
+    /// World map region IDs unlocked by `(level, stars)`.
     pub unlocked_region_ids: Vec<u32>,
+    /// True iff `new_stars > prev_stars` (best star record improved).
+    pub best_stars_improved: bool,
+    /// True iff this clear added a brand-new stamp to `Profile::cleared`.
+    pub is_new_stamp: bool,
+    /// Total Workshop Stamp Album count after this clear (`Profile::total_stamps()`).
+    pub total_stamps: usize,
+    /// Newly unlocked tabletop craft material ID when crossing a stamp milestone
+    /// (e.g. `"sage_felt"` at 6 stamps, `"honey_cedar"` at 12 stamps), if any.
+    pub unlocked_material: Option<String>,
 }
 
 /// Single entry point for recording a level completion (LOG-9 §9). Implemented
@@ -104,50 +120,29 @@ pub fn apply_tier_mult(base: u32, tier: Tier) -> u32 {
     ((base as f64) * tier_multiplier(tier)).round() as u32
 }
 
-/// Hint cost in wood coins for a level+tier (LOG-9 §2.2). `None` = disabled at
-/// this tier (Master L3/L4).
+/// Hint cost for a level+tier under Craft Meta (v0.3).
+///
+/// Hints are NEVER coin-gated: every enabled hint costs `Some(0)`.
+/// `None` = disabled at this tier (`Tier::Master` L3/L4 optional no-spoiler
+/// challenge mode).
 pub fn hint_cost(level: HintLevel, tier: Tier) -> Option<u32> {
     match (level, tier) {
-        (HintLevel::L1, _) => Some(0),
-        (HintLevel::L2, Tier::Sprout) => Some(0),
-        (HintLevel::L2, _) => Some(1),
-        (HintLevel::L3, Tier::Sprout) => Some(0),
-        (HintLevel::L3, Tier::Artisan) => Some(3),
-        (HintLevel::L3, Tier::Master) => None,
-        (HintLevel::L4, Tier::Sprout | Tier::Artisan) => Some(0),
-        (HintLevel::L4, Tier::Master) => None,
+        (HintLevel::L3 | HintLevel::L4, Tier::Master) => None,
+        _ => Some(0),
     }
 }
 
-/// Resolve a hint request against balance and tier (LOG-9 §2.3). Returns the
-/// level that will actually fire after downgrade, or `None` if unavailable.
+/// Resolve a hint request against difficulty tier under Craft Meta (v0.3).
 ///
-/// L4 never downgrades (free or disabled). L1/L2/L3 walk down L3→L2→L1 to the
-/// highest level the balance can afford; L1 is always free so a non-L4 request
-/// never returns `None`.
-pub fn resolve_hint(requested: HintLevel, tier: Tier, coins: u32) -> Option<HintLevel> {
-    if requested == HintLevel::L4 {
-        return match tier {
-            Tier::Master => None,
-            _ => Some(HintLevel::L4),
-        };
-    }
-    let mut level = requested;
-    loop {
-        if let Some(cost) = hint_cost(level, tier) {
-            if coins >= cost {
-                return Some(level);
-            }
-        }
-        // Disabled (None cost) or unaffordable → keep downgrading.
-        if level == HintLevel::L1 {
-            return Some(HintLevel::L1);
-        }
-        // L3 → L2 → L1. L1/L4 are unreachable here (L4 handled above, L1 returns).
-        level = match level {
-            HintLevel::L3 => HintLevel::L2,
-            _ => HintLevel::L1,
-        };
+/// Hints are always free and NEVER downgrade for coins:
+/// - `Tier::Sprout` and `Tier::Artisan`: L1, L2, L3, and L4 all resolve to
+///   `Some(requested)` at 0 cost regardless of `_coins`.
+/// - `Tier::Master`: L1 and L2 resolve to `Some(requested)` at 0 cost, while
+///   L3 and L4 return `None` (disabled no-spoiler challenge mode).
+pub fn resolve_hint(requested: HintLevel, tier: Tier, _coins: u32) -> Option<HintLevel> {
+    match (requested, tier) {
+        (HintLevel::L3 | HintLevel::L4, Tier::Master) => None,
+        _ => Some(requested),
     }
 }
 
@@ -191,23 +186,18 @@ mod tests {
     }
 
     #[test]
-    fn hint_cost_full_table() {
-        // L1 always free.
+    fn hint_cost_full_table_free_craft_meta() {
+        // Under Craft Meta, hints are never coin-gated: all enabled hints cost 0.
         for t in [Tier::Sprout, Tier::Artisan, Tier::Master] {
             assert_eq!(hint_cost(HintLevel::L1, t), Some(0));
+            assert_eq!(hint_cost(HintLevel::L2, t), Some(0));
         }
-        // L2: free on Sprout, 1 elsewhere.
-        assert_eq!(hint_cost(HintLevel::L2, Tier::Sprout), Some(0));
-        assert_eq!(hint_cost(HintLevel::L2, Tier::Artisan), Some(1));
-        assert_eq!(hint_cost(HintLevel::L2, Tier::Master), Some(1));
-        // L3: free on Sprout, 3 on Artisan, disabled on Master.
-        assert_eq!(hint_cost(HintLevel::L3, Tier::Sprout), Some(0));
-        assert_eq!(hint_cost(HintLevel::L3, Tier::Artisan), Some(3));
-        assert_eq!(hint_cost(HintLevel::L3, Tier::Master), None);
-        // L4: free on Sprout/Artisan, disabled on Master.
-        assert_eq!(hint_cost(HintLevel::L4, Tier::Sprout), Some(0));
-        assert_eq!(hint_cost(HintLevel::L4, Tier::Artisan), Some(0));
-        assert_eq!(hint_cost(HintLevel::L4, Tier::Master), None);
+        // L3/L4: free on Sprout/Artisan, disabled (None) on Master no-spoiler mode.
+        for l in [HintLevel::L3, HintLevel::L4] {
+            assert_eq!(hint_cost(l, Tier::Sprout), Some(0));
+            assert_eq!(hint_cost(l, Tier::Artisan), Some(0));
+            assert_eq!(hint_cost(l, Tier::Master), None);
+        }
     }
 
     #[test]
@@ -218,27 +208,22 @@ mod tests {
     }
 
     #[test]
-    fn resolve_l3_artisan_downgrades_when_broke() {
-        // Afford L3 (cost 3).
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Artisan, 3), Some(HintLevel::L3));
-        // 2 coins: downgrade to L2 (cost 1).
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Artisan, 2), Some(HintLevel::L2));
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Artisan, 1), Some(HintLevel::L2));
-        // 0 coins: downgrade all the way to L1 (free).
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Artisan, 0), Some(HintLevel::L1));
+    fn resolve_artisan_never_downgrades_for_coins() {
+        for coins in [0, 1, 2, 3, 100] {
+            for l in [HintLevel::L1, HintLevel::L2, HintLevel::L3, HintLevel::L4] {
+                assert_eq!(resolve_hint(l, Tier::Artisan, coins), Some(l));
+            }
+        }
     }
 
     #[test]
-    fn resolve_l3_master_disabled_downgrades_to_affordable() {
-        // Master: L3 disabled. With 1 coin → L2; with 0 → L1.
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Master, 1), Some(HintLevel::L2));
-        assert_eq!(resolve_hint(HintLevel::L3, Tier::Master, 0), Some(HintLevel::L1));
-    }
-
-    #[test]
-    fn resolve_l2_artisan_downgrades_to_l1_when_broke() {
-        assert_eq!(resolve_hint(HintLevel::L2, Tier::Artisan, 1), Some(HintLevel::L2));
-        assert_eq!(resolve_hint(HintLevel::L2, Tier::Artisan, 0), Some(HintLevel::L1));
+    fn resolve_master_disables_l3_and_l4_and_keeps_l1_l2_free() {
+        for coins in [0, 1, 100] {
+            assert_eq!(resolve_hint(HintLevel::L1, Tier::Master, coins), Some(HintLevel::L1));
+            assert_eq!(resolve_hint(HintLevel::L2, Tier::Master, coins), Some(HintLevel::L2));
+            assert_eq!(resolve_hint(HintLevel::L3, Tier::Master, coins), None);
+            assert_eq!(resolve_hint(HintLevel::L4, Tier::Master, coins), None);
+        }
     }
 
     #[test]
@@ -256,65 +241,58 @@ mod tests {
         }
     }
 
-    // LOG-33 CT-1 P1-2: the full difficulty × hint × balance combination matrix.
+    // Full difficulty × hint × balance combination matrix under Craft Meta (v0.3).
     // 3 tiers (Sprout/Artisan/Master) × 4 hint levels (L1/L2/L3/L4) × 3 balance
-    // states (sufficient/insufficient/zero) = 36 combos. Pins the resolve_hint +
-    // hint_cost contract across all four assertion categories:
-    //   - 扣费正确 (cost): resolved level's hint_cost matches the table.
-    //   - 降级正确 (downgrade): insufficient balance → highest affordable level.
-    //   - 禁用正确 (disable): Master never resolves to L3/L4.
-    //   - 反匮乏 (anti-starvation): non-L4 requests never return None; L4 on
-    //     Sprout/Artisan always available (never-lock guarantee).
-    // Change any tier/hint/cost constant in `hint_cost`/`resolve_hint` and the
-    // corresponding combo goes red.
+    // states (sufficient/low/zero) = 36 combos. Pins the Craft Meta contract:
+    //   - Free hints: every resolved hint has cost == 0 regardless of balance.
+    //   - No coin-gating: Sprout/Artisan L1..L4 and Master L1..L2 never downgrade.
+    //   - No-spoiler challenge: Master L3/L4 always return None (disabled).
     #[test]
     fn hint_matrix_covers_all_36_combos() {
-        // SUFFICIENT affords the max cost (3); INSUFFICIENT affords L2 (1) but
-        // not L3 (3); ZERO is 0 coins.
         const SUFFICIENT: u32 = 5;
-        const INSUFFICIENT: u32 = 2;
+        const LOW: u32 = 2;
         const ZERO: u32 = 0;
 
         // (tier, requested, balance) -> (expected_resolved, expected_cost)
         let cases: &[(Tier, HintLevel, u32, Option<HintLevel>, u32)] = &[
-            // --- Sprout: everything free, no downgrade ever ---
+            // --- Sprout: all hints free, never downgraded ---
             (Tier::Sprout, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Sprout, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Sprout, HintLevel::L1, LOW, Some(HintLevel::L1), 0),
             (Tier::Sprout, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
             (Tier::Sprout, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
-            (Tier::Sprout, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Sprout, HintLevel::L2, LOW, Some(HintLevel::L2), 0),
             (Tier::Sprout, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
             (Tier::Sprout, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 0),
-            (Tier::Sprout, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Sprout, HintLevel::L3, LOW, Some(HintLevel::L3), 0),
             (Tier::Sprout, HintLevel::L3, ZERO, Some(HintLevel::L3), 0),
             (Tier::Sprout, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Sprout, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Sprout, HintLevel::L4, LOW, Some(HintLevel::L4), 0),
             (Tier::Sprout, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
-            // --- Artisan: L1 free, L2 −1, L3 −3, L4 free ---
+            // --- Artisan: all hints free, never coin-gated or downgraded ---
             (Tier::Artisan, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Artisan, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Artisan, HintLevel::L1, LOW, Some(HintLevel::L1), 0),
             (Tier::Artisan, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
-            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Artisan, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade L2→L1
-            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 3),
-            (Tier::Artisan, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // downgrade L3→L2
-            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L1), 0),         // downgrade L3→L1
+            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Artisan, HintLevel::L2, LOW, Some(HintLevel::L2), 0),
+            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
+            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 0),
+            (Tier::Artisan, HintLevel::L3, LOW, Some(HintLevel::L3), 0),
+            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L3), 0),
             (Tier::Artisan, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Artisan, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
+            (Tier::Artisan, HintLevel::L4, LOW, Some(HintLevel::L4), 0),
             (Tier::Artisan, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
-            // --- Master: L1 free, L2 −1, L3/L4 disabled (never resolve to L3/L4) ---
+            // --- Master: L1/L2 free, L3/L4 disabled (no-spoiler mode) ---
             (Tier::Master, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Master, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
+            (Tier::Master, HintLevel::L1, LOW, Some(HintLevel::L1), 0),
             (Tier::Master, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
-            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Master, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade L2→L1
-            (Tier::Master, HintLevel::L3, SUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
-            (Tier::Master, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
-            (Tier::Master, HintLevel::L3, ZERO, Some(HintLevel::L1), 0), // L3 disabled, L2 unaffordable → L1
-            (Tier::Master, HintLevel::L4, SUFFICIENT, None, 0),          // L4 disabled
-            (Tier::Master, HintLevel::L4, INSUFFICIENT, None, 0),
+            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
+            (Tier::Master, HintLevel::L2, LOW, Some(HintLevel::L2), 0),
+            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
+            (Tier::Master, HintLevel::L3, SUFFICIENT, None, 0),
+            (Tier::Master, HintLevel::L3, LOW, None, 0),
+            (Tier::Master, HintLevel::L3, ZERO, None, 0),
+            (Tier::Master, HintLevel::L4, SUFFICIENT, None, 0),
+            (Tier::Master, HintLevel::L4, LOW, None, 0),
             (Tier::Master, HintLevel::L4, ZERO, None, 0),
         ];
 
@@ -326,41 +304,28 @@ mod tests {
                 resolved, expected_resolved,
                 "resolve_hint({requested:?}, {tier:?}, {balance}): resolved level mismatch"
             );
-            // Cost of the resolved level matches the table (0 when disabled/None).
             let actual_cost = resolved.and_then(|l| hint_cost(l, tier)).unwrap_or(0);
             assert_eq!(
                 actual_cost, expected_cost,
                 "hint_cost for resolved {resolved:?} at {tier:?}: cost mismatch"
             );
-            // A resolved level must always be affordable (balance never negative).
             if let Some(level) = resolved {
-                let cost = hint_cost(level, tier).expect("resolved level must have a cost");
-                assert!(
-                    balance >= cost,
-                    "resolve_hint returned {level:?} (cost {cost}) but balance {balance} can't afford it"
+                assert_eq!(
+                    hint_cost(level, tier),
+                    Some(0),
+                    "Craft Meta: resolved hint {level:?} on {tier:?} must always cost 0"
                 );
             }
-            // Disable: Master never resolves to L3 or L4.
             if tier == Tier::Master {
                 assert!(
                     !matches!(resolved, Some(HintLevel::L3) | Some(HintLevel::L4)),
                     "Master must never resolve to L3/L4 (got {resolved:?})"
                 );
-            }
-            // Anti-starvation: non-L4 requests never return None (player always
-            // gets at least the free L1 nudge).
-            if requested != HintLevel::L4 {
-                assert!(
-                    resolved.is_some(),
-                    "anti-starvation: {requested:?} request on {tier:?} at balance {balance} returned None"
-                );
-            }
-            // Never-lock: L4 on Sprout/Artisan is always available.
-            if requested == HintLevel::L4 && tier != Tier::Master {
+            } else {
                 assert_eq!(
                     resolved,
-                    Some(HintLevel::L4),
-                    "L4 must always be available on {tier:?} (never-lock guarantee)"
+                    Some(requested),
+                    "{tier:?} must never downgrade or block {requested:?} at balance {balance}"
                 );
             }
         }

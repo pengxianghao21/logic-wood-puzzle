@@ -1,6 +1,6 @@
 // Settings: persisted user preferences stored in `settings.json`.
 //
-// Stores cross-game user preferences (`language`, `sound_enabled`, `tier`)
+// Stores cross-game user preferences (`language`, `sound_enabled`, `tier`, `theme`)
 // separately from progression (`profile.json`). Mirrors `profile.rs` atomic
 // write and corrupt-file quarantine semantics (`settings.json.corrupt`).
 
@@ -36,6 +36,17 @@ fn quarantine_settings(path: &Path) {
     }
 }
 
+/// Visual tabletop theme mode persisted in `settings.json` (v0.3 Sunlit Craft Workshop).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ThemeMode {
+    /// Daytime warm linen & birch wood workshop (default).
+    #[default]
+    Sunlit,
+    /// Opt-in evening warm walnut workshop.
+    #[allow(dead_code)] // Consumed by Wave 2 UI theme switcher and tests.
+    Walnut,
+}
+
 /// Persisted user preferences stored in `settings.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -47,6 +58,8 @@ pub struct Settings {
     pub sound_enabled: bool,
     #[serde(default)]
     pub tier: Tier,
+    #[serde(default)]
+    pub theme: ThemeMode,
 }
 
 impl Default for Settings {
@@ -56,6 +69,7 @@ impl Default for Settings {
             language: Language::Chinese,
             sound_enabled: true,
             tier: Tier::default(),
+            theme: ThemeMode::default(),
         }
     }
 }
@@ -153,6 +167,7 @@ mod tests {
         assert_eq!(s.language, Language::Chinese);
         assert!(s.sound_enabled);
         assert_eq!(s.tier, Tier::Sprout);
+        assert_eq!(s.theme, ThemeMode::Sunlit);
     }
 
     #[test]
@@ -168,12 +183,23 @@ mod tests {
         assert_eq!(partial.language, Language::Chinese);
         assert!(partial.sound_enabled);
         assert_eq!(partial.tier, Tier::Master);
+        assert_eq!(partial.theme, ThemeMode::Sunlit);
 
         let sound_only: Settings = serde_json::from_str(r#"{"sound_enabled":false}"#).unwrap();
         assert_eq!(sound_only.version, SETTINGS_VERSION);
         assert_eq!(sound_only.language, Language::Chinese);
         assert!(!sound_only.sound_enabled);
         assert_eq!(sound_only.tier, Tier::Sprout);
+        assert_eq!(sound_only.theme, ThemeMode::Sunlit);
+
+        // Legacy v0.2 settings.json without `theme` migrates smoothly to ThemeMode::Sunlit.
+        let legacy: Settings =
+            serde_json::from_str(r#"{"version":1,"language":"English","sound_enabled":false,"tier":"Artisan"}"#)
+                .unwrap();
+        assert_eq!(legacy.language, Language::English);
+        assert!(!legacy.sound_enabled);
+        assert_eq!(legacy.tier, Tier::Artisan);
+        assert_eq!(legacy.theme, ThemeMode::Sunlit);
     }
 
     #[test]
@@ -184,11 +210,13 @@ mod tests {
             language: Language::English,
             sound_enabled: false,
             tier: Tier::Master,
+            theme: ThemeMode::Walnut,
         };
         saved.save(Some(&dir.0));
 
         let loaded = Settings::load(Some(&dir.0));
         assert_eq!(loaded, saved);
+        assert_eq!(loaded.theme, ThemeMode::Walnut);
 
         let entries: Vec<String> = std::fs::read_dir(&dir.0)
             .unwrap()
@@ -196,6 +224,33 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec!["settings.json"]);
+    }
+
+    #[test]
+    fn theme_mode_serde_and_disk_roundtrip() {
+        let dir = TempDir::new("theme-rt");
+        for mode in [ThemeMode::Sunlit, ThemeMode::Walnut] {
+            let saved = Settings {
+                theme: mode,
+                ..Settings::default()
+            };
+            saved.save(Some(&dir.0));
+            let loaded = Settings::load(Some(&dir.0));
+            assert_eq!(loaded.theme, mode);
+        }
+
+        // Invalid theme enum value quarantines settings.json and falls back to Sunlit.
+        let dir_bad = TempDir::new("theme-bad");
+        let bad = r#"{"version":1,"theme":"Midnight"}"#;
+        std::fs::write(dir_bad.0.join("settings.json"), bad).unwrap();
+        let loaded = Settings::load(Some(&dir_bad.0));
+        assert_eq!(loaded, Settings::default());
+        assert_eq!(loaded.theme, ThemeMode::Sunlit);
+        assert!(!dir_bad.0.join("settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir_bad.0.join("settings.json.corrupt")).unwrap(),
+            bad
+        );
     }
 
     #[test]

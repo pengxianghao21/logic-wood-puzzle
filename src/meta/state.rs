@@ -21,7 +21,7 @@ use crate::core::{hint_cost, resolve_hint, CompletionReport, HintLevel, Language
 use super::map::WorldMap;
 use super::profile::{write_atomic, Profile};
 use super::registry::Registry;
-use super::settings::{Settings, SETTINGS_VERSION};
+use super::settings::{Settings, ThemeMode, SETTINGS_VERSION};
 
 /// Game-agnostic state shared across all games.
 #[derive(Debug)]
@@ -36,11 +36,12 @@ pub struct MetaState {
     pub show_help: bool,
     pub break_reminder_at: Option<f64>,
     pub show_break_reminder: bool,
-    /// Difficulty tier chosen per level (LOG-8). Drives hint cost/availability
-    /// and the deadlock-nudge threshold. Default Sprout until tier-selection UI
-    /// lands; `charge_hint`/`resolve_hint`/`deadlock_threshold` read this.
+    /// Difficulty tier chosen per level. Drives Master no-spoiler challenge mode
+    /// (L3/L4 disabled) and the deadlock-nudge threshold.
     pub tier: Tier,
-    /// Cross-game progression (coins/stars/exp/cleared/first_clear/check-in).
+    /// Active tabletop visual theme mode (Sunlit daytime default, Walnut opt-in evening).
+    pub theme: ThemeMode,
+    /// Cross-game progression (Workshop Stamp Album, stars, unlocked materials, plus legacy fields).
     pub profile: Profile,
     /// World map skeleton (multi-region; Phase A region 1 playable).
     pub map: WorldMap,
@@ -94,6 +95,7 @@ impl MetaState {
             break_reminder_at: None,
             show_break_reminder: false,
             tier: settings.tier,
+            theme: settings.theme,
             profile: Profile::load(dir.as_deref()),
             map: WorldMap::default_phase_a(),
             registry: Registry::new(),
@@ -107,6 +109,7 @@ impl MetaState {
             language: self.language,
             sound_enabled: self.sound_enabled,
             tier: self.tier,
+            theme: self.theme,
         };
         settings.save(self.data_dir.as_deref());
     }
@@ -131,6 +134,14 @@ impl MetaState {
     /// Set the active difficulty tier and persist settings to `settings.json`.
     pub fn set_tier(&mut self, tier: Tier) {
         self.tier = tier;
+        self.save_settings();
+    }
+
+    /// Set the active tabletop theme mode and persist settings to `settings.json`.
+    /// No-op on disk when `data_dir` is `None`.
+    #[allow(dead_code)] // Consumed by Wave 2 UI theme switcher and tests.
+    pub fn set_theme(&mut self, theme: ThemeMode) {
+        self.theme = theme;
         self.save_settings();
     }
 
@@ -227,16 +238,12 @@ impl MetaState {
         self.checkin_on(Local::now().date_naive())
     }
 
-    // --- hint cost seam (LOG-9 §10) ---
-    //
-    // ponytail: tier-selection UI does not exist yet, so the live RequestHint
-    // handler still passes Sprout (free). This seam + its unit tests verify the
-    // cost/downgrade logic; it activates the moment a tier is chosen.
+    // --- hint availability seam (Craft Meta v0.3: free progressive hints) ---
 
-    /// Resolve a hint request against the current balance and tier, deduct the
-    /// resolved level's cost, and return the level that will actually fire
-    /// (after downgrade), or `None` if unavailable (e.g. Master L4). Persists
-    /// profile when a deduction occurred.
+    /// Resolve a hint request against the active difficulty tier and return the
+    /// level that will fire, or `None` if disabled (Master L3/L4). Under Craft
+    /// Meta (v0.3), hints are always free (`hint_cost == Some(0)`) and never
+    /// deduct coins or downgrade for balance.
     pub fn charge_hint(&mut self, level: HintLevel, tier: Tier) -> Option<HintLevel> {
         let resolved = resolve_hint(level, tier, self.profile.coins);
         if let Some(actual) = resolved {
@@ -381,30 +388,27 @@ mod tests {
     }
 
     #[test]
-    fn charge_hint_artisan_l3_deducts_3() {
-        let mut meta = MetaState::with_data_dir(None);
-        meta.profile.coins = 5;
-        let resolved = meta.charge_hint(HintLevel::L3, Tier::Artisan);
-        assert_eq!(resolved, Some(HintLevel::L3));
-        assert_eq!(meta.profile.coins, 2, "5 - 3 = 2");
+    fn charge_hint_artisan_is_free_never_deducts_or_downgrades() {
+        for coins in [0, 1, 5] {
+            let mut meta = MetaState::with_data_dir(None);
+            meta.profile.coins = coins;
+            for l in [HintLevel::L1, HintLevel::L2, HintLevel::L3, HintLevel::L4] {
+                let resolved = meta.charge_hint(l, Tier::Artisan);
+                assert_eq!(resolved, Some(l), "Artisan {l:?} must never downgrade at {coins} coins");
+                assert_eq!(meta.profile.coins, coins, "Craft Meta hints never deduct coins");
+            }
+        }
     }
 
     #[test]
-    fn charge_hint_downgrades_when_broke() {
+    fn charge_hint_master_disables_l3_and_l4_and_keeps_l1_l2_free() {
         let mut meta = MetaState::with_data_dir(None);
-        meta.profile.coins = 1;
-        // Request L3 (cost 3) with 1 coin → downgrade to L2 (cost 1).
-        let resolved = meta.charge_hint(HintLevel::L3, Tier::Artisan);
-        assert_eq!(resolved, Some(HintLevel::L2));
-        assert_eq!(meta.profile.coins, 0, "1 - 1 = 0");
-    }
-
-    #[test]
-    fn charge_hint_master_l4_disabled() {
-        let mut meta = MetaState::with_data_dir(None);
-        meta.profile.coins = 100;
+        meta.profile.coins = 0;
+        assert_eq!(meta.charge_hint(HintLevel::L1, Tier::Master), Some(HintLevel::L1));
+        assert_eq!(meta.charge_hint(HintLevel::L2, Tier::Master), Some(HintLevel::L2));
+        assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Master), None);
         assert_eq!(meta.charge_hint(HintLevel::L4, Tier::Master), None);
-        assert_eq!(meta.profile.coins, 100, "no deduction when disabled");
+        assert_eq!(meta.profile.coins, 0, "no deduction on Master hints");
     }
 
     #[test]
@@ -417,68 +421,62 @@ mod tests {
         assert_eq!(meta.profile.coins, 3, "Sprout: all free, no deduction");
     }
 
-    // LOG-33 CT-1 P1-2: integration matrix over the charge_hint spending path.
-    // 3 tiers × 4 hint levels × 3 balance states = 36 combos. For each combo it
-    // verifies the resolved level, the EXACT deduction, and that balance NEVER
-    // goes negative (扣费正确). The resolved-level/downgrade/disable expectations
-    // mirror `hint_matrix_covers_all_36_combos` in core::progression; this test
-    // adds the spending invariant (balance after charge == balance − cost).
+    // Integration matrix over `charge_hint` under Craft Meta (v0.3).
+    // 3 tiers × 4 hint levels × 3 balance states = 36 combos. Verifies every
+    // enabled hint resolves without coin-gating or coin deduction, and Master
+    // L3/L4 remain disabled (`None`).
     #[test]
-    fn charge_hint_matrix_36_combos_never_negative_balance() {
+    fn charge_hint_matrix_36_combos_always_free_under_craft_meta() {
         const SUFFICIENT: u32 = 5;
-        const INSUFFICIENT: u32 = 2;
+        const LOW: u32 = 2;
         const ZERO: u32 = 0;
 
-        // (tier, requested, initial_balance) -> (expected_resolved, expected_cost)
-        let cases: &[(Tier, HintLevel, u32, Option<HintLevel>, u32)] = &[
+        // (tier, requested, initial_balance) -> expected_resolved
+        let cases: &[(Tier, HintLevel, u32, Option<HintLevel>)] = &[
             // Sprout — all free, balance unchanged.
-            (Tier::Sprout, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Sprout, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Sprout, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
-            (Tier::Sprout, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 0),
-            (Tier::Sprout, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 0),
-            (Tier::Sprout, HintLevel::L2, ZERO, Some(HintLevel::L2), 0),
-            (Tier::Sprout, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 0),
-            (Tier::Sprout, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L3), 0),
-            (Tier::Sprout, HintLevel::L3, ZERO, Some(HintLevel::L3), 0),
-            (Tier::Sprout, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Sprout, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Sprout, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
-            // Artisan — L1 free, L2 −1, L3 −3, L4 free; downgrades when broke.
-            (Tier::Artisan, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Artisan, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Artisan, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
-            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Artisan, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade
-            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3), 3),
-            (Tier::Artisan, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // downgrade
-            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L1), 0),         // downgrade
-            (Tier::Artisan, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Artisan, HintLevel::L4, INSUFFICIENT, Some(HintLevel::L4), 0),
-            (Tier::Artisan, HintLevel::L4, ZERO, Some(HintLevel::L4), 0),
-            // Master — L3/L4 never fire; L2 −1.
-            (Tier::Master, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Master, HintLevel::L1, INSUFFICIENT, Some(HintLevel::L1), 0),
-            (Tier::Master, HintLevel::L1, ZERO, Some(HintLevel::L1), 0),
-            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Master, HintLevel::L2, INSUFFICIENT, Some(HintLevel::L2), 1),
-            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L1), 0), // downgrade
-            (Tier::Master, HintLevel::L3, SUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
-            (Tier::Master, HintLevel::L3, INSUFFICIENT, Some(HintLevel::L2), 1), // L3 disabled → L2
-            (Tier::Master, HintLevel::L3, ZERO, Some(HintLevel::L1), 0), // L3 disabled → L1
-            (Tier::Master, HintLevel::L4, SUFFICIENT, None, 0),          // L4 disabled, no deduction
-            (Tier::Master, HintLevel::L4, INSUFFICIENT, None, 0),
-            (Tier::Master, HintLevel::L4, ZERO, None, 0),
+            (Tier::Sprout, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1)),
+            (Tier::Sprout, HintLevel::L1, LOW, Some(HintLevel::L1)),
+            (Tier::Sprout, HintLevel::L1, ZERO, Some(HintLevel::L1)),
+            (Tier::Sprout, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2)),
+            (Tier::Sprout, HintLevel::L2, LOW, Some(HintLevel::L2)),
+            (Tier::Sprout, HintLevel::L2, ZERO, Some(HintLevel::L2)),
+            (Tier::Sprout, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3)),
+            (Tier::Sprout, HintLevel::L3, LOW, Some(HintLevel::L3)),
+            (Tier::Sprout, HintLevel::L3, ZERO, Some(HintLevel::L3)),
+            (Tier::Sprout, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4)),
+            (Tier::Sprout, HintLevel::L4, LOW, Some(HintLevel::L4)),
+            (Tier::Sprout, HintLevel::L4, ZERO, Some(HintLevel::L4)),
+            // Artisan — all free, never coin-gated or downgraded.
+            (Tier::Artisan, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1)),
+            (Tier::Artisan, HintLevel::L1, LOW, Some(HintLevel::L1)),
+            (Tier::Artisan, HintLevel::L1, ZERO, Some(HintLevel::L1)),
+            (Tier::Artisan, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2)),
+            (Tier::Artisan, HintLevel::L2, LOW, Some(HintLevel::L2)),
+            (Tier::Artisan, HintLevel::L2, ZERO, Some(HintLevel::L2)),
+            (Tier::Artisan, HintLevel::L3, SUFFICIENT, Some(HintLevel::L3)),
+            (Tier::Artisan, HintLevel::L3, LOW, Some(HintLevel::L3)),
+            (Tier::Artisan, HintLevel::L3, ZERO, Some(HintLevel::L3)),
+            (Tier::Artisan, HintLevel::L4, SUFFICIENT, Some(HintLevel::L4)),
+            (Tier::Artisan, HintLevel::L4, LOW, Some(HintLevel::L4)),
+            (Tier::Artisan, HintLevel::L4, ZERO, Some(HintLevel::L4)),
+            // Master — L1/L2 free, L3/L4 disabled (no-spoiler mode).
+            (Tier::Master, HintLevel::L1, SUFFICIENT, Some(HintLevel::L1)),
+            (Tier::Master, HintLevel::L1, LOW, Some(HintLevel::L1)),
+            (Tier::Master, HintLevel::L1, ZERO, Some(HintLevel::L1)),
+            (Tier::Master, HintLevel::L2, SUFFICIENT, Some(HintLevel::L2)),
+            (Tier::Master, HintLevel::L2, LOW, Some(HintLevel::L2)),
+            (Tier::Master, HintLevel::L2, ZERO, Some(HintLevel::L2)),
+            (Tier::Master, HintLevel::L3, SUFFICIENT, None),
+            (Tier::Master, HintLevel::L3, LOW, None),
+            (Tier::Master, HintLevel::L3, ZERO, None),
+            (Tier::Master, HintLevel::L4, SUFFICIENT, None),
+            (Tier::Master, HintLevel::L4, LOW, None),
+            (Tier::Master, HintLevel::L4, ZERO, None),
         ];
 
         assert_eq!(cases.len(), 36, "matrix must cover all 36 combos");
 
-        for &(tier, requested, initial_balance, expected_resolved, expected_cost) in cases {
-            assert!(
-                expected_cost <= initial_balance,
-                "test table bug: cost {expected_cost} > balance {initial_balance} for ({requested:?}, {tier:?})"
-            );
+        for &(tier, requested, initial_balance, expected_resolved) in cases {
             let mut meta = MetaState::with_data_dir(None);
             meta.profile.coins = initial_balance;
             let resolved = meta.charge_hint(requested, tier);
@@ -486,17 +484,9 @@ mod tests {
                 resolved, expected_resolved,
                 "charge_hint({requested:?}, {tier:?}) at balance {initial_balance} resolved wrong"
             );
-            let expected_final = initial_balance - expected_cost;
             assert_eq!(
-                meta.profile.coins, expected_final,
-                "charge_hint({requested:?}, {tier:?}) at balance {initial_balance}: deduction wrong (expected {initial_balance} − {expected_cost} = {expected_final}, got {})",
-                meta.profile.coins
-            );
-            // Balance never goes negative and never increases from a charge.
-            assert!(
-                meta.profile.coins <= initial_balance,
-                "balance increased after charge ({requested:?}, {tier:?}): {initial_balance} → {}",
-                meta.profile.coins
+                meta.profile.coins, initial_balance,
+                "Craft Meta: charge_hint({requested:?}, {tier:?}) must never deduct coins"
             );
         }
     }
@@ -582,32 +572,37 @@ mod tests {
     }
 
     #[test]
-    fn settings_roundtrip_all_three_fields() {
+    fn settings_roundtrip_all_four_fields() {
         let dir = TempDir::new("settings-rt");
         let mut meta = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
         assert_eq!(meta.language, Language::Chinese);
         assert!(meta.sound_enabled);
         assert_eq!(meta.tier, Tier::Sprout);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
 
         meta.set_language(Language::English);
         meta.set_sound_enabled(false);
         meta.set_tier(Tier::Master);
+        meta.set_theme(ThemeMode::Walnut);
 
         let reloaded = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
         assert_eq!(reloaded.language, Language::English);
         assert!(!reloaded.sound_enabled);
         assert_eq!(reloaded.tier, Tier::Master);
+        assert_eq!(reloaded.theme, ThemeMode::Walnut);
 
-        // Switch all three settings again (including back to Chinese) and reload.
+        // Switch all four settings again (including back to Chinese & Sunlit) and reload.
         let mut meta2 = reloaded;
         meta2.set_language(Language::Chinese);
         meta2.set_sound_enabled(true);
         meta2.set_tier(Tier::Artisan);
+        meta2.set_theme(ThemeMode::Sunlit);
 
         let reloaded2 = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
         assert_eq!(reloaded2.language, Language::Chinese);
         assert!(reloaded2.sound_enabled);
         assert_eq!(reloaded2.tier, Tier::Artisan);
+        assert_eq!(reloaded2.theme, ThemeMode::Sunlit);
 
         let leftover_tmps: Vec<_> = std::fs::read_dir(&dir.0)
             .unwrap()
@@ -624,22 +619,26 @@ mod tests {
         writer.set_language(Language::Chinese);
         writer.set_sound_enabled(false);
         writer.set_tier(Tier::Master);
+        writer.set_theme(ThemeMode::Walnut);
 
         // Loading with !cjk_available falls back to English while preserving other settings.
         let no_cjk = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), false);
         assert_eq!(no_cjk.language, Language::English);
         assert!(!no_cjk.sound_enabled);
         assert_eq!(no_cjk.tier, Tier::Master);
+        assert_eq!(no_cjk.theme, ThemeMode::Walnut);
 
         // Default with_data_dir(Some(dir)) has cjk_available = false -> also falls back.
         let default_dir = MetaState::with_data_dir(Some(dir.0.clone()));
         assert_eq!(default_dir.language, Language::English);
         assert!(!default_dir.sound_enabled);
         assert_eq!(default_dir.tier, Tier::Master);
+        assert_eq!(default_dir.theme, ThemeMode::Walnut);
 
         // Fallback on load does not overwrite settings.json on disk.
         let with_cjk = MetaState::with_data_dir_and_cjk(Some(dir.0.clone()), true);
         assert_eq!(with_cjk.language, Language::Chinese);
+        assert_eq!(with_cjk.theme, ThemeMode::Walnut);
 
         // set_language refuses Chinese when !cjk_available and does not write to disk.
         let guard_dir = TempDir::new("settings-cjk-guard");
@@ -666,6 +665,7 @@ mod tests {
         assert_eq!(meta.language, Language::Chinese);
         assert!(meta.sound_enabled);
         assert_eq!(meta.tier, Tier::Sprout);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
         assert!(!dir.0.join("settings.json").exists());
         assert_eq!(
             std::fs::read_to_string(dir.0.join("settings.json.corrupt")).unwrap(),
@@ -679,6 +679,7 @@ mod tests {
         assert_eq!(meta2.language, Language::English);
         assert!(meta2.sound_enabled);
         assert_eq!(meta2.tier, Tier::Sprout);
+        assert_eq!(meta2.theme, ThemeMode::Sunlit);
         assert!(!dir2.0.join("settings.json").exists());
         assert_eq!(
             std::fs::read_to_string(dir2.0.join("settings.json.corrupt")).unwrap(),
@@ -692,9 +693,11 @@ mod tests {
         meta.set_language(Language::English);
         meta.set_sound_enabled(false);
         meta.set_tier(Tier::Master);
+        meta.set_theme(ThemeMode::Walnut);
         assert_eq!(meta.language, Language::English);
         assert!(!meta.sound_enabled);
         assert_eq!(meta.tier, Tier::Master);
+        assert_eq!(meta.theme, ThemeMode::Walnut);
 
         let mut no_cjk = MetaState::with_data_dir(None);
         assert_eq!(no_cjk.language, Language::English);
@@ -702,8 +705,10 @@ mod tests {
         assert_eq!(no_cjk.language, Language::English);
         no_cjk.set_sound_enabled(false);
         no_cjk.set_tier(Tier::Artisan);
+        no_cjk.set_theme(ThemeMode::Walnut);
         assert!(!no_cjk.sound_enabled);
         assert_eq!(no_cjk.tier, Tier::Artisan);
+        assert_eq!(no_cjk.theme, ThemeMode::Walnut);
     }
 
     #[test]
@@ -715,10 +720,39 @@ mod tests {
         assert_eq!(with_cjk.language, Language::Chinese);
         assert!(with_cjk.sound_enabled);
         assert_eq!(with_cjk.tier, Tier::Artisan);
+        assert_eq!(with_cjk.theme, ThemeMode::Sunlit);
 
         let without_cjk = MetaState::with_data_dir(Some(dir.0.clone()));
         assert_eq!(without_cjk.language, Language::English);
         assert!(without_cjk.sound_enabled);
         assert_eq!(without_cjk.tier, Tier::Artisan);
+        assert_eq!(without_cjk.theme, ThemeMode::Sunlit);
+    }
+
+    #[test]
+    fn complete_level_persists_stamps_and_material_milestone_unlock() {
+        let dir = TempDir::new("craft-milestones");
+        let mut meta = MetaState::with_data_dir(Some(dir.0.clone()));
+        for i in 1..=5 {
+            let delta = meta.complete_level(report(&format!("craft_{i}"), None, Tier::Sprout));
+            assert!(delta.is_new_stamp);
+            assert!(delta.best_stars_improved);
+            assert_eq!(delta.total_stamps, i);
+            assert_eq!(delta.unlocked_material, None);
+        }
+        let d6 = meta.complete_level(report("craft_6", Some(HintLevel::L1), Tier::Artisan));
+        assert!(d6.is_new_stamp);
+        assert!(d6.best_stars_improved);
+        assert_eq!(d6.new_stars, 2);
+        assert_eq!(d6.prev_stars, 0);
+        assert_eq!(d6.total_stamps, 6);
+        assert_eq!(d6.unlocked_material.as_deref(), Some("sage_felt"));
+
+        let reloaded = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(reloaded.profile.total_stamps(), 6);
+        assert_eq!(reloaded.profile.total_stars(), 17);
+        assert!(reloaded.profile.has_stamp("craft_6"));
+        assert_eq!(reloaded.profile.stars_for("craft_6"), 2);
+        assert!(reloaded.profile.unlocked_materials.iter().any(|m| m == "sage_felt"));
     }
 }

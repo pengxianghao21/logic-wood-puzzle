@@ -1,10 +1,11 @@
-// Profile: the cross-game progression state persisted to `profile.json` (LOG-9
-// §1). Independent of per-game `SaveData` (kept after load, not deleted).
+// Profile: the cross-game progression state persisted to `profile.json`.
+// Independent of per-game `SaveData` (kept after load, not deleted).
 //
-// Holds coins / stars / exp / level / cleared / first_clear / checkin /
-// achievements. The `complete_level` core (coins/stars/exp/cleared/first_clear)
-// and `checkin` live here as pure self-mutating methods; `MetaState` orchestrates
-// them with best_times + map unlock to implement `ProgressionSink`.
+// Under v0.3 Craft Meta, progression centers on the Workshop Stamp Album
+// (`cleared` stamps, `stars`, and `unlocked_materials` craft rewards) while
+// preserving legacy fields (`coins`, `exp`, `level`, `last_checkin`,
+// `checkin_streak`) with `#[serde(default)]` so existing `profile.json` files
+// migrate smoothly without error or quarantine.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -44,7 +45,7 @@ fn quarantine_profile(path: &Path) {
     }
 }
 
-/// Initial wood-coin balance (LOG-9 §2.1): lets the player try a few L2/L3 hints.
+/// Initial wood-coin balance (legacy field kept for v0.2 save compatibility).
 pub const INITIAL_COINS: u32 = 10;
 pub const PROFILE_VERSION: u32 = 1;
 const FIRST_CLEAR_BONUS: u32 = 3;
@@ -53,6 +54,21 @@ const EXP_PER_STAR: u32 = 10;
 const EXP_PER_LEVEL: u32 = 100;
 const CHECKIN_COINS: u32 = 5;
 const CHECKIN_STREAK_BONUS: u32 = 5;
+
+/// Default starter tabletop material IDs (both daytime & evening themes available immediately).
+pub const MATERIAL_SUNLIT_BIRCH: &str = "sunlit_birch";
+pub const MATERIAL_WARM_WALNUT: &str = "warm_walnut";
+/// Craft reward tabletop materials unlocked via Workshop Stamp Album milestones.
+pub const MATERIAL_SAGE_FELT: &str = "sage_felt";
+pub const MATERIAL_HONEY_CEDAR: &str = "honey_cedar";
+
+/// Ordered `(stamp_count_threshold, material_id)` craft reward milestones.
+const MATERIAL_MILESTONES: &[(usize, &str)] = &[(6, MATERIAL_SAGE_FELT), (12, MATERIAL_HONEY_CEDAR)];
+
+/// Default starter craft materials for fresh profiles and migrated legacy `profile.json` files.
+pub fn default_unlocked_materials() -> Vec<String> {
+    vec![MATERIAL_SUNLIT_BIRCH.to_string(), MATERIAL_WARM_WALNUT.to_string()]
+}
 
 /// Cross-game progression state, persisted to `profile.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +93,9 @@ pub struct Profile {
     pub checkin_streak: u32,
     #[serde(default)]
     pub achievements: Vec<String>,
+    /// Unlocked tabletop craft materials (starter daytime/evening themes + stamp milestones).
+    #[serde(default = "default_unlocked_materials")]
+    pub unlocked_materials: Vec<String>,
 }
 
 impl Default for Profile {
@@ -92,6 +111,7 @@ impl Default for Profile {
             last_checkin: None,
             checkin_streak: 0,
             achievements: Vec::new(),
+            unlocked_materials: default_unlocked_materials(),
         }
     }
 }
@@ -151,17 +171,43 @@ impl Profile {
         }
     }
 
-    /// Core completion logic (LOG-9 §9.2): stars/coins/exp/cleared/first_clear.
-    /// `MetaState` wraps this with best_times + region unlock to form the full
-    /// `MetaDelta`. Returns a `MetaDelta` with `unlocked_region_ids` empty (filled
-    /// by the orchestrator).
+    /// Total distinct levels stamped in the Workshop Stamp Album (`self.cleared.len()`).
+    pub fn total_stamps(&self) -> usize {
+        self.cleared.len()
+    }
+
+    /// Total stars earned across all levels (`sum(self.stars.values())`).
+    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
+    pub fn total_stars(&self) -> u32 {
+        self.stars.values().map(|&s| u32::from(s)).sum()
+    }
+
+    /// Best recorded star rating for `level_id` (`0` if unplayed or only L4-cleared).
+    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
+    pub fn stars_for(&self, level_id: &str) -> u8 {
+        self.stars.get(level_id).copied().unwrap_or(0)
+    }
+
+    /// Whether `level_id` has been stamped (cleared) in the Workshop Stamp Album.
+    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
+    pub fn has_stamp(&self, level_id: &str) -> bool {
+        self.cleared.contains(level_id)
+    }
+
+    /// Core completion logic: updates Workshop Stamp Album (`cleared`, `stars`,
+    /// `unlocked_materials`) alongside legacy compatibility fields (`coins`,
+    /// `exp`, `level`, `first_clear`). `MetaState` wraps this with `best_times`
+    /// and region unlock to form the full `MetaDelta`. Returns a `MetaDelta` with
+    /// `unlocked_region_ids` empty (filled by the orchestrator).
     pub fn complete_level(&mut self, report: &CompletionReport) -> MetaDelta {
         let key = &report.level_key;
         let prev_stars = self.stars.get(key).copied().unwrap_or(0);
         let new_stars = star_from_hint_max(report.hint_max);
+        let best_stars_improved = new_stars > prev_stars;
 
-        // 1. cleared (incl. L4 — drives next-level unlock).
-        self.cleared.insert(key.clone());
+        // 1. Workshop Stamp Album / cleared (incl. L4 — drives next-level unlock).
+        let is_new_stamp = self.cleared.insert(key.clone());
+        let total_stamps = self.total_stamps();
 
         // 2. stars (never downgrades; L4 does not write).
         if new_stars > 0 {
@@ -174,13 +220,22 @@ impl Profile {
             self.first_clear.insert(key.clone());
         }
 
-        // 4. coins (anti-grind: first-clear one-time + star-upgrade diff).
+        // 4. Craft material milestones (6 stamps -> "sage_felt", 12 stamps -> "honey_cedar").
+        let mut unlocked_material = None;
+        for &(threshold, material) in MATERIAL_MILESTONES {
+            if total_stamps >= threshold && !self.unlocked_materials.iter().any(|m| m == material) {
+                self.unlocked_materials.push(material.to_string());
+                unlocked_material = Some(material.to_string());
+            }
+        }
+
+        // 5. legacy coins (anti-grind: first-clear one-time + star-upgrade diff).
         let star_gain = (new_stars as i32 - prev_stars as i32).max(0) as u32;
         let base = (if is_first_genuine { FIRST_CLEAR_BONUS } else { 0 }) + star_gain * STAR_UPGRADE_COIN;
         let coins_earned = apply_tier_mult(base, report.tier);
         self.coins = self.coins.saturating_add(coins_earned);
 
-        // 5. experience (star-upgrade portion only) + level.
+        // 6. legacy experience (star-upgrade portion only) + level.
         let exp_gained = star_gain * EXP_PER_STAR;
         let prev_level = self.level;
         self.exp = self.exp.saturating_add(exp_gained);
@@ -194,6 +249,10 @@ impl Profile {
             prev_stars,
             leveled_up,
             unlocked_region_ids: vec![],
+            best_stars_improved,
+            is_new_stamp,
+            total_stamps,
+            unlocked_material,
         }
     }
 
@@ -384,7 +443,7 @@ mod tests {
     // --- persistence compat ---
 
     #[test]
-    fn default_has_version_1_and_initial_coins() {
+    fn default_has_version_1_initial_coins_and_starter_materials() {
         let p = Profile::default();
         assert_eq!(p.version, 1);
         assert_eq!(p.coins, INITIAL_COINS);
@@ -392,11 +451,20 @@ mod tests {
         assert!(p.cleared.is_empty());
         assert!(p.first_clear.is_empty());
         assert_eq!(p.last_checkin, None);
+        assert_eq!(
+            p.unlocked_materials,
+            vec![MATERIAL_SUNLIT_BIRCH.to_string(), MATERIAL_WARM_WALNUT.to_string()]
+        );
+        assert_eq!(p.total_stamps(), 0);
+        assert_eq!(p.total_stars(), 0);
+        assert_eq!(p.stars_for("lvl1"), 0);
+        assert!(!p.has_stamp("lvl1"));
     }
 
     #[test]
     fn serde_omitting_fields_uses_defaults() {
-        // An old/minimal save missing most fields must deserialize via defaults.
+        // An old/minimal save missing most fields must deserialize via defaults
+        // and receive the default starter tabletop materials without error.
         let json = r#"{"version":1}"#;
         let p: Profile = serde_json::from_str(json).unwrap();
         assert_eq!(p.version, 1);
@@ -404,12 +472,167 @@ mod tests {
         assert!(p.stars.is_empty());
         assert!(p.cleared.is_empty());
         assert_eq!(p.last_checkin, None);
+        assert_eq!(
+            p.unlocked_materials,
+            vec![MATERIAL_SUNLIT_BIRCH.to_string(), MATERIAL_WARM_WALNUT.to_string()]
+        );
+    }
+
+    #[test]
+    fn legacy_v02_profile_json_migrates_without_quarantine() {
+        let dir = TempDir::new("legacy-v02");
+        let legacy_json = r#"{
+            "version": 1,
+            "coins": 42,
+            "exp": 90,
+            "level": 0,
+            "stars": { "ladder_Level1": 3, "ladder_Level2": 2 },
+            "cleared": ["ladder_Level1", "ladder_Level2"],
+            "first_clear": ["ladder_Level1", "ladder_Level2"],
+            "last_checkin": "2026-07-04",
+            "checkin_streak": 3,
+            "achievements": []
+        }"#;
+        std::fs::write(dir.0.join("profile.json"), legacy_json).unwrap();
+
+        let loaded = Profile::load(Some(&dir.0));
+        assert!(
+            !dir.0.join("profile.json.corrupt").exists(),
+            "legacy profile.json must migrate cleanly without quarantine"
+        );
+        assert_eq!(loaded.coins, 42);
+        assert_eq!(loaded.exp, 90);
+        assert_eq!(loaded.checkin_streak, 3);
+        assert_eq!(loaded.last_checkin, NaiveDate::from_ymd_opt(2026, 7, 4));
+        assert_eq!(loaded.total_stamps(), 2);
+        assert_eq!(loaded.total_stars(), 5);
+        assert_eq!(loaded.stars_for("ladder_Level1"), 3);
+        assert_eq!(loaded.stars_for("ladder_Level2"), 2);
+        assert_eq!(loaded.stars_for("unplayed"), 0);
+        assert!(loaded.has_stamp("ladder_Level1"));
+        assert!(!loaded.has_stamp("unplayed"));
+        assert_eq!(
+            loaded.unlocked_materials,
+            vec![MATERIAL_SUNLIT_BIRCH.to_string(), MATERIAL_WARM_WALNUT.to_string()]
+        );
+    }
+
+    #[test]
+    fn stamp_album_helpers_and_meta_delta_ceremony_fields() {
+        let mut p = Profile::default();
+
+        // First clear with L3 (1★): new stamp + best stars improved (0 -> 1).
+        let d1 = p.complete_level(&report("lvl_1", Some(HintLevel::L3), Tier::Artisan));
+        assert!(d1.is_new_stamp);
+        assert!(d1.best_stars_improved);
+        assert_eq!(d1.prev_stars, 0);
+        assert_eq!(d1.new_stars, 1);
+        assert_eq!(d1.total_stamps, 1);
+        assert_eq!(d1.unlocked_material, None);
+        assert!(p.has_stamp("lvl_1"));
+        assert_eq!(p.stars_for("lvl_1"), 1);
+        assert_eq!(p.total_stamps(), 1);
+        assert_eq!(p.total_stars(), 1);
+
+        // Replay improving to 3★: not a new stamp, but best_stars_improved = true.
+        let d2 = p.complete_level(&report("lvl_1", None, Tier::Artisan));
+        assert!(!d2.is_new_stamp);
+        assert!(d2.best_stars_improved);
+        assert_eq!(d2.prev_stars, 1);
+        assert_eq!(d2.new_stars, 3);
+        assert_eq!(d2.total_stamps, 1);
+        assert_eq!(p.stars_for("lvl_1"), 3);
+        assert_eq!(p.total_stars(), 3);
+
+        // Replay with L2 (2★ < 3★): neither new stamp nor best_stars_improved.
+        let d3 = p.complete_level(&report("lvl_1", Some(HintLevel::L2), Tier::Artisan));
+        assert!(!d3.is_new_stamp);
+        assert!(!d3.best_stars_improved);
+        assert_eq!(d3.prev_stars, 3);
+        assert_eq!(d3.new_stars, 2);
+        assert_eq!(p.stars_for("lvl_1"), 3);
+
+        // First clear via L4 auto-solve: stamps the level (0★), best_stars_improved = false.
+        let d4 = p.complete_level(&report("lvl_2", Some(HintLevel::L4), Tier::Sprout));
+        assert!(d4.is_new_stamp);
+        assert!(!d4.best_stars_improved);
+        assert_eq!(d4.prev_stars, 0);
+        assert_eq!(d4.new_stars, 0);
+        assert_eq!(d4.total_stamps, 2);
+        assert!(p.has_stamp("lvl_2"));
+        assert_eq!(p.stars_for("lvl_2"), 0);
+        assert_eq!(p.total_stamps(), 2);
+        assert_eq!(p.total_stars(), 3);
+
+        // Subsequent genuine L1 clear on lvl_2: not new stamp, best_stars_improved = true (0 -> 2).
+        let d5 = p.complete_level(&report("lvl_2", Some(HintLevel::L1), Tier::Sprout));
+        assert!(!d5.is_new_stamp);
+        assert!(d5.best_stars_improved);
+        assert_eq!(d5.prev_stars, 0);
+        assert_eq!(d5.new_stars, 2);
+        assert_eq!(p.stars_for("lvl_2"), 2);
+        assert_eq!(p.total_stars(), 5);
+    }
+
+    #[test]
+    fn stamp_milestones_unlock_sage_felt_at_6_and_honey_cedar_at_12() {
+        let mut p = Profile::default();
+        for i in 1..=5 {
+            let d = p.complete_level(&report(&format!("stamp_{i}"), None, Tier::Sprout));
+            assert!(d.is_new_stamp);
+            assert_eq!(d.total_stamps, i);
+            assert_eq!(d.unlocked_material, None);
+        }
+        assert_eq!(p.unlocked_materials.len(), 2);
+
+        // 6th distinct stamp unlocks "sage_felt".
+        let d6 = p.complete_level(&report("stamp_6", None, Tier::Sprout));
+        assert!(d6.is_new_stamp);
+        assert_eq!(d6.total_stamps, 6);
+        assert_eq!(d6.unlocked_material.as_deref(), Some(MATERIAL_SAGE_FELT));
+        assert!(p.unlocked_materials.iter().any(|m| m == MATERIAL_SAGE_FELT));
+
+        // Replaying an existing level must NOT re-trigger or duplicate "sage_felt".
+        let replay = p.complete_level(&report("stamp_1", None, Tier::Sprout));
+        assert!(!replay.is_new_stamp);
+        assert_eq!(replay.total_stamps, 6);
+        assert_eq!(replay.unlocked_material, None);
+        assert_eq!(
+            p.unlocked_materials
+                .iter()
+                .filter(|m| m.as_str() == MATERIAL_SAGE_FELT)
+                .count(),
+            1
+        );
+
+        for i in 7..=11 {
+            let d = p.complete_level(&report(&format!("stamp_{i}"), None, Tier::Sprout));
+            assert_eq!(d.total_stamps, i);
+            assert_eq!(d.unlocked_material, None);
+        }
+
+        // 12th distinct stamp unlocks "honey_cedar".
+        let d12 = p.complete_level(&report("stamp_12", None, Tier::Sprout));
+        assert!(d12.is_new_stamp);
+        assert_eq!(d12.total_stamps, 12);
+        assert_eq!(d12.unlocked_material.as_deref(), Some(MATERIAL_HONEY_CEDAR));
+        assert_eq!(
+            p.unlocked_materials,
+            vec![
+                MATERIAL_SUNLIT_BIRCH.to_string(),
+                MATERIAL_WARM_WALNUT.to_string(),
+                MATERIAL_SAGE_FELT.to_string(),
+                MATERIAL_HONEY_CEDAR.to_string(),
+            ]
+        );
     }
 
     #[test]
     fn serde_roundtrip_preserves_state() {
         let mut p = Profile::default();
-        p.complete_level(&report("lvl1", None, Tier::Master));
+        for i in 1..=6 {
+            p.complete_level(&report(&format!("lvl{i}"), None, Tier::Master));
+        }
         p.checkin(NaiveDate::from_ymd_opt(2026, 7, 4).unwrap());
         let json = serde_json::to_string(&p).unwrap();
         let q: Profile = serde_json::from_str(&json).unwrap();
@@ -418,6 +641,8 @@ mod tests {
         assert_eq!(q.first_clear, p.first_clear);
         assert_eq!(q.checkin_streak, p.checkin_streak);
         assert_eq!(q.last_checkin, p.last_checkin);
+        assert_eq!(q.unlocked_materials, p.unlocked_materials);
+        assert_eq!(q.total_stamps(), 6);
     }
 
     #[test]

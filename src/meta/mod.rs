@@ -11,6 +11,8 @@ pub mod registry;
 pub mod settings;
 pub mod state;
 
+#[allow(unused_imports)] // Re-exported for Wave 2 UI theme integration.
+pub use settings::ThemeMode;
 pub use state::MetaState;
 
 // CT-1 P0-1 meta-layer economic regression suite (LOG-30).

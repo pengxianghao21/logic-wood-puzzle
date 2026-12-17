@@ -22,7 +22,8 @@ use chrono::NaiveDate;
 use proptest::prelude::*;
 
 use crate::core::{hint_cost, CompletionReport, HintLevel, ProgressionSink, Tier};
-use crate::meta::MetaState;
+use crate::meta::profile::{MATERIAL_HONEY_CEDAR, MATERIAL_SAGE_FELT, MATERIAL_SUNLIT_BIRCH, MATERIAL_WARM_WALNUT};
+use crate::meta::{MetaState, ThemeMode};
 
 /// Unique temp dir that removes itself on drop. Avoids a `tempfile` dev-dep —
 /// stdlib `temp_dir` + process id + atomic counter is enough for isolated test
@@ -182,7 +183,7 @@ fn earning_multiple_levels_accumulate_and_cross_level_boundary() {
 }
 
 // ===========================================================================
-// Spending chain — MetaState::charge_hint full degradation matrix
+// Hint availability chain — Craft Meta (v0.3): free progressive hints
 // ===========================================================================
 
 #[test]
@@ -196,111 +197,45 @@ fn charge_matrix_l1_free_on_all_tiers() {
 }
 
 #[test]
-fn charge_matrix_l2_sprout_free() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L2, Tier::Sprout), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 5);
+fn charge_matrix_l2_free_on_all_tiers() {
+    for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
+        let mut meta = MetaState::with_data_dir(None);
+        meta.profile.coins = 0;
+        assert_eq!(meta.charge_hint(HintLevel::L2, tier), Some(HintLevel::L2));
+        assert_eq!(meta.profile.coins, 0, "L2 free on {tier:?} even at 0 coins");
+    }
 }
 
 #[test]
-fn charge_matrix_l2_artisan_minus_1() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L2, Tier::Artisan), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 4);
+fn charge_matrix_l3_and_l4_free_on_sprout_and_artisan_never_downgraded() {
+    for tier in [Tier::Sprout, Tier::Artisan] {
+        for coins in [0, 1, 5] {
+            let mut meta = MetaState::with_data_dir(None);
+            meta.profile.coins = coins;
+            assert_eq!(meta.charge_hint(HintLevel::L3, tier), Some(HintLevel::L3));
+            assert_eq!(meta.charge_hint(HintLevel::L4, tier), Some(HintLevel::L4));
+            assert_eq!(meta.profile.coins, coins, "Craft Meta hints never deduct coins");
+        }
+    }
 }
 
 #[test]
-fn charge_matrix_l2_master_minus_1() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L2, Tier::Master), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 4);
-}
-
-#[test]
-fn charge_matrix_l3_artisan_minus_3() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Artisan), Some(HintLevel::L3));
-    assert_eq!(meta.profile.coins, 2);
-}
-
-#[test]
-fn charge_matrix_l3_master_disabled_downgrades_not_l3() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Master), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 4, "L2 cost 1 deducted");
-}
-
-#[test]
-fn charge_matrix_l4_artisan_free() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L4, Tier::Artisan), Some(HintLevel::L4));
-    assert_eq!(meta.profile.coins, 5, "L4 Artisan free (0★)");
-}
-
-#[test]
-fn charge_matrix_l4_master_disabled() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 5;
-    assert_eq!(meta.charge_hint(HintLevel::L4, Tier::Master), None);
-    assert_eq!(meta.profile.coins, 5);
-}
-
-#[test]
-fn charge_downgrade_l3_artisan_to_l2_when_insufficient() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 1;
-    // Request L3 (cost 3) with 1 coin → downgrade to L2 (cost 1).
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Artisan), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 0, "1 - 1 = 0");
-}
-
-#[test]
-fn charge_downgrade_l3_artisan_to_l1_when_zero() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 0;
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Artisan), Some(HintLevel::L1));
-    assert_eq!(meta.profile.coins, 0, "L1 free");
-}
-
-#[test]
-fn charge_downgrade_l2_artisan_to_l1_when_zero() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 0;
-    assert_eq!(meta.charge_hint(HintLevel::L2, Tier::Artisan), Some(HintLevel::L1));
-    assert_eq!(meta.profile.coins, 0);
-}
-
-#[test]
-fn charge_downgrade_l3_master_disabled_to_l2_with_one_coin() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 1;
-    // Master L3 disabled → downgrade to L2 (cost 1).
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Master), Some(HintLevel::L2));
-    assert_eq!(meta.profile.coins, 0);
-}
-
-#[test]
-fn charge_downgrade_l3_master_disabled_to_l1_when_zero() {
-    let mut meta = MetaState::with_data_dir(None);
-    meta.profile.coins = 0;
-    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Master), Some(HintLevel::L1));
-    assert_eq!(meta.profile.coins, 0);
+fn charge_matrix_l3_and_l4_master_disabled_no_deduction() {
+    for coins in [0, 1, 5] {
+        let mut meta = MetaState::with_data_dir(None);
+        meta.profile.coins = coins;
+        assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Master), None);
+        assert_eq!(meta.charge_hint(HintLevel::L4, Tier::Master), None);
+        assert_eq!(meta.profile.coins, coins, "Master L3/L4 disabled with zero deduction");
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(500))]
 
-    /// Balance invariant: for ANY (hint level, tier, coin balance) combination,
-    /// charge_hint must never leave the balance higher than it started, and the
-    /// deduction must exactly match the resolved level's cost. A disabled hint
-    /// (None) must deduct nothing. Catches: wrong cost table, wrong resolve,
-    /// missing/double deduction, and underflow (saturating_sub → wrapping_sub).
+    /// Craft Meta hint invariant: for ANY (hint level, tier, coin balance),
+    /// `charge_hint` never deducts or alters coins, resolves to `None` iff
+    /// `(L3 | L4, Master)`, and otherwise resolves to `Some(hint)` with cost 0.
     #[test]
     fn charge_balance_invariant(level in 0u8..4, tier in 0u8..3, coins in 0u32..50) {
         let hint = match level {
@@ -318,15 +253,15 @@ proptest! {
         meta.profile.coins = coins;
         let resolved = meta.charge_hint(hint, t);
 
-        // Balance never increases (no accidental credit).
-        prop_assert!(meta.profile.coins <= coins);
+        // Craft Meta hints are free: balance is strictly unchanged.
+        prop_assert_eq!(meta.profile.coins, coins);
 
-        if let Some(actual) = resolved {
-            let cost = hint_cost(actual, t).expect("resolved level must have a cost");
-            prop_assert_eq!(meta.profile.coins, coins.saturating_sub(cost));
+        if matches!((hint, t), (HintLevel::L3 | HintLevel::L4, Tier::Master)) {
+            prop_assert_eq!(resolved, None);
+            prop_assert_eq!(hint_cost(hint, t), None);
         } else {
-            // Disabled: no deduction at all.
-            prop_assert_eq!(meta.profile.coins, coins);
+            prop_assert_eq!(resolved, Some(hint));
+            prop_assert_eq!(hint_cost(hint, t), Some(0));
         }
     }
 }
@@ -361,19 +296,58 @@ fn roundtrip_profile_after_complete_level_and_checkin_matches() {
     assert_eq!(reloaded.profile.checkin_streak, before.checkin_streak);
     assert_eq!(reloaded.profile.last_checkin, before.last_checkin);
     assert_eq!(reloaded.profile.version, before.version);
+    assert_eq!(reloaded.profile.unlocked_materials, before.unlocked_materials);
+    assert_eq!(reloaded.profile.total_stamps(), 2);
 }
 
 #[test]
-fn roundtrip_profile_after_charge_hint_matches() {
+fn roundtrip_stamp_album_milestones_and_theme_persistence() {
+    let dir = TestDir::new();
+    let data_dir = Some(dir.path().to_path_buf());
+
+    let mut meta = MetaState::with_data_dir(data_dir.clone());
+    assert_eq!(meta.theme, ThemeMode::Sunlit);
+    meta.set_theme(ThemeMode::Walnut);
+
+    for i in 1..=12 {
+        let delta = meta.complete_level(report(&format!("workshop_{i}"), None, Tier::Artisan));
+        assert!(delta.is_new_stamp);
+        assert!(delta.best_stars_improved);
+        assert_eq!(delta.total_stamps, i);
+        match i {
+            6 => assert_eq!(delta.unlocked_material.as_deref(), Some(MATERIAL_SAGE_FELT)),
+            12 => assert_eq!(delta.unlocked_material.as_deref(), Some(MATERIAL_HONEY_CEDAR)),
+            _ => assert_eq!(delta.unlocked_material, None),
+        }
+    }
+
+    let reloaded = MetaState::with_data_dir(data_dir);
+    assert_eq!(reloaded.theme, ThemeMode::Walnut);
+    assert_eq!(reloaded.profile.total_stamps(), 12);
+    assert_eq!(reloaded.profile.total_stars(), 36);
+    assert_eq!(
+        reloaded.profile.unlocked_materials,
+        vec![
+            MATERIAL_SUNLIT_BIRCH.to_string(),
+            MATERIAL_WARM_WALNUT.to_string(),
+            MATERIAL_SAGE_FELT.to_string(),
+            MATERIAL_HONEY_CEDAR.to_string(),
+        ]
+    );
+}
+
+#[test]
+fn charge_hint_does_not_mutate_persisted_coins() {
     let dir = TestDir::new();
     let data_dir = Some(dir.path().to_path_buf());
 
     let mut meta = MetaState::with_data_dir(data_dir.clone());
     meta.profile.coins = 10;
-    meta.charge_hint(HintLevel::L3, Tier::Artisan); // −3 → 7, persisted.
+    meta.profile.save(data_dir.as_deref());
+    assert_eq!(meta.charge_hint(HintLevel::L3, Tier::Artisan), Some(HintLevel::L3));
 
     let reloaded = MetaState::with_data_dir(data_dir);
-    assert_eq!(reloaded.profile.coins, 7, "deducted balance survives restart");
+    assert_eq!(reloaded.profile.coins, 10, "free hints never deduct persisted balance");
 }
 
 // ===========================================================================
@@ -425,4 +399,12 @@ fn old_save_preserves_present_fields_defaults_missing() {
     assert!(meta.profile.first_clear.is_empty());
     assert_eq!(meta.profile.exp, 0);
     assert_eq!(meta.profile.checkin_streak, 0);
+    assert_eq!(
+        meta.profile.unlocked_materials,
+        vec![MATERIAL_SUNLIT_BIRCH.to_string(), MATERIAL_WARM_WALNUT.to_string()],
+        "migrated profile receives default starter tabletop materials"
+    );
+    assert_eq!(meta.profile.stars_for("lvl_a"), 2);
+    assert_eq!(meta.profile.total_stars(), 2);
+    assert!(!dir.path().join("profile.json.corrupt").exists());
 }
