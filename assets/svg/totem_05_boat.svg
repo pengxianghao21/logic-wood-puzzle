@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden sailboat totem -->
+  <!-- Mast -->
+  <path d="M32 11 V42" stroke="#5A3921" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Small pennant -->
+  <path d="M32 11 L41 14 L32 17 Z" fill="#C46B49" stroke="#3A2718" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- Main sail (cream birch) -->
+  <path d="M30 16 L15 39 H30 Z" fill="#F6EBDA" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Front jib sail (warm honey ochre) -->
+  <path d="M34 20 L48 39 H34 Z" fill="#DDA13B" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Slate-blue carved wooden hull -->
+  <path d="M12 42 H52 L46 51 H18 Z" fill="#5D7E92" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M18 46 H46" stroke="#C9DEE9" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.7"/>
+  <!-- Gentle carved wave line -->
+  <path d="M13 55 Q19 52 25 55 T37 55 T49 55" stroke="#5D7E92" stroke-width="2" stroke-linecap="round"/>
+</svg>

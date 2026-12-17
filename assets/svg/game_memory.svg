@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Subtle warm circular tabletop halo -->
+  <circle cx="60" cy="63" r="48" fill="#E8D8BE" fill-opacity="0.65"/>
+
+  <!-- Back-left wooden tile (tilted -10 deg) with carved sage leaf -->
+  <g transform="rotate(-10 46 58)">
+    <rect x="16" y="23" width="58" height="72" rx="12" fill="#3A2718" fill-opacity="0.16" transform="translate(1 3)"/>
+    <rect x="16" y="22" width="58" height="72" rx="12" fill="#D7B489" stroke="#7A5230" stroke-width="2.2"/>
+    <rect x="22" y="28" width="46" height="60" rx="8" fill="#FBF5E9" stroke="#BFA07A" stroke-width="1.4"/>
+    <!-- Carved birch wood leaf motif -->
+    <path d="M45 73 C31 66, 28 48, 45 36 C62 48, 59 66, 45 73 Z" fill="#5F8564" stroke="#36543A" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M45 76 V42" stroke="#F4EFE4" stroke-width="2" stroke-linecap="round"/>
+    <path d="M45 58 L38 52 M45 52 L52 47 M45 64 L52 59" stroke="#F4EFE4" stroke-width="1.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Front-right wooden tile (tilted +8 deg) with carved honey-gold star -->
+  <g transform="rotate(8 74 62)">
+    <rect x="46" y="27" width="58" height="72" rx="12" fill="#3A2718" fill-opacity="0.18" transform="translate(2 3.5)"/>
+    <rect x="46" y="26" width="58" height="72" rx="12" fill="#C99B69" stroke="#6E4626" stroke-width="2.2"/>
+    <path d="M55 30 H95" stroke="#F5E1C2" stroke-width="2" stroke-linecap="round" stroke-opacity="0.65"/>
+    <rect x="52" y="32" width="46" height="60" rx="8" fill="#FFFDF8" stroke="#C9A87E" stroke-width="1.4"/>
+    <!-- Carved faceted honey star motif -->
+    <path d="M75 43 L80.2 53.8 L92 55.4 L83.4 63.6 L85.5 75.4 L75 69.8 L64.5 75.4 L66.6 63.6 L58 55.4 L69.8 53.8 Z" fill="#D59B38" stroke="#7E5212" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M75 43 L75 61 L69.8 53.8 Z" fill="#FFF3C8" fill-opacity="0.72"/>
+    <path d="M58 55.4 L69.8 53.8 L75 61 Z" fill="#F4CE6A" fill-opacity="0.72"/>
+    <path d="M75 43 L80.2 53.8 L75 61 Z" fill="#F2CB6B" fill-opacity="0.65"/>
+    <path d="M80.2 53.8 L92 55.4 L75 61 Z" fill="#E8B84E" fill-opacity="0.6"/>
+    <path d="M75 43 L80.2 53.8 L92 55.4 L83.4 63.6 L85.5 75.4 L75 69.8 L64.5 75.4 L66.6 63.6 L58 55.4 L69.8 53.8 Z" fill="none" stroke="#7E5212" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="75" cy="61" r="2" fill="#FFF7D8"/>
+  </g>
+
+  <!-- Tiny warm craft sparkle accents -->
+  <path d="M98 18 V24 M95 21 H101" stroke="#C78A22" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="22" cy="98" r="2.8" fill="#B86B3B" fill-opacity="0.65"/>
+</svg>

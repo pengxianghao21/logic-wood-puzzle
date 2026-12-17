@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden woodland butterfly totem -->
+  <!-- Lower apricot-ochre wings -->
+  <path d="M32 34 C25 35, 14 40, 15 48 C16 54, 26 52, 31 44 Z" fill="#D99457" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M32 34 C39 35, 50 40, 49 48 C48 54, 38 52, 33 44 Z" fill="#D99457" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Upper dusty lavender-slate wings -->
+  <path d="M31 28 C25 16, 11 13, 10 24 C9 33, 21 38, 31 34 Z" fill="#7E81A8" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M33 28 C39 16, 53 13, 54 24 C55 33, 43 38, 33 34 Z" fill="#7E81A8" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Carved cream wing dots -->
+  <circle cx="19" cy="24" r="3.2" fill="#F6EFE2" fill-opacity="0.82"/>
+  <circle cx="45" cy="24" r="3.2" fill="#F6EFE2" fill-opacity="0.82"/>
+  <circle cx="21" cy="45" r="2.1" fill="#FBF0D9" fill-opacity="0.8"/>
+  <circle cx="43" cy="45" r="2.1" fill="#FBF0D9" fill-opacity="0.8"/>
+  <!-- Carved espresso walnut body & antennae -->
+  <path d="M30 20 C27 14, 24 12, 22 13 M34 20 C37 14, 40 12, 42 13" stroke="#3A2718" stroke-width="2" stroke-linecap="round"/>
+  <rect x="29.5" y="21" width="5" height="26" rx="2.5" fill="#5A3921" stroke="#3A2718" stroke-width="1.8"/>
+  <circle cx="32" cy="21" r="3.2" fill="#5A3921" stroke="#3A2718" stroke-width="1.8"/>
+</svg>

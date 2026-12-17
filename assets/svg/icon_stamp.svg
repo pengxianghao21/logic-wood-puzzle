@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden stamp handle & base -->
+  <path d="M9.6 12.2 C9.6 10.6, 8.2 9.6, 8.2 7.2 A3.8 3.8 0 1 1 15.8 7.2 C15.8 9.6, 14.4 10.6, 14.4 12.2" fill="#3A2718" fill-opacity="0.14" stroke="#3A2718" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="4.5" y="12.2" width="15" height="5" rx="2" fill="#3A2718" fill-opacity="0.18" stroke="#3A2718" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M5.5 20.4 H18.5" stroke="#3A2718" stroke-width="2" stroke-linecap="round"/>
+</svg>

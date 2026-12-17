@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Hand-carved faceted wooden 5-point star totem -->
+  <path d="M32 9 L39 23.2 L54.6 25.4 L43.3 36.4 L46 52 L32 44.6 L18 52 L20.7 36.4 L9.4 25.4 L25 23.2 Z" fill="#D59A2F" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Sunlit faceted carving planes -->
+  <path d="M32 9 L32 33 L25 23.2 Z" fill="#F6D57A"/>
+  <path d="M32 9 L39 23.2 L32 33 Z" fill="#E8B64C"/>
+  <path d="M9.4 25.4 L25 23.2 L32 33 Z" fill="#F2CB6B"/>
+  <path d="M54.6 25.4 L32 33 L39 23.2 Z" fill="#E6B244"/>
+  <path d="M18 52 L20.7 36.4 L32 33 Z" fill="#BE821E" fill-opacity="0.45"/>
+  <path d="M46 52 L32 44.6 L32 33 Z" fill="#9C6514" fill-opacity="0.45"/>
+  <!-- Re-stroke crisp outer edge -->
+  <path d="M32 9 L39 23.2 L54.6 25.4 L43.3 36.4 L46 52 L32 44.6 L18 52 L20.7 36.4 L9.4 25.4 L25 23.2 Z" fill="none" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="33" r="2.2" fill="#FFF6D6"/>
+</svg>

@@ -1,285 +1,159 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="1200" height="360" viewBox="0 0 1200 360" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
-  <title id="title">Logic Wood Puzzle logo</title>
-  <desc id="desc">A wooden rounded-square mark containing a 6 by 11 logic board filled with translucent colorful polyomino blocks, paired with the Logic Wood Puzzle wordmark.</desc>
+  <title id="title">Logic Wood Puzzle — Sunlit Craft Workshop</title>
+  <desc id="desc">Sunlit Craft Workshop brand banner featuring a hand-carved square wooden puzzle emblem with four interlocking Morandi wood polyomino blocks beside the Logic Wood Puzzle title and subtitle.</desc>
   <defs>
-    <linearGradient id="wood" x1="40" y1="36" x2="320" y2="326" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#B9783E"/>
-      <stop offset="0.45" stop-color="#7B4B2A"/>
-      <stop offset="1" stop-color="#3A2318"/>
+    <!-- Sunlit linen workshop banner surface -->
+    <linearGradient id="bannerBg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FBF6EC"/>
+      <stop offset="0.55" stop-color="#F6EFE2"/>
+      <stop offset="1" stop-color="#EDE0CA"/>
     </linearGradient>
-    <linearGradient id="board" x1="66" y1="87" x2="306" y2="233" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/>
+
+    <!-- Warm birch emblem outer plaque -->
+    <linearGradient id="birchFrame" x1="56" y1="44" x2="320" y2="316" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E7CCA6"/>
+      <stop offset="0.52" stop-color="#D7B489"/>
+      <stop offset="1" stop-color="#B98D5E"/>
     </linearGradient>
-    <linearGradient id="text" x1="360" y1="92" x2="828" y2="204" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2D211A"/>
-      <stop offset="0.62" stop-color="#704321"/>
-      <stop offset="1" stop-color="#B9783E"/>
+
+    <!-- Outer plaque bevel rim -->
+    <linearGradient id="frameBevel" x1="60" y1="48" x2="316" y2="312" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF8EB" stop-opacity="0.78"/>
+      <stop offset="0.4" stop-color="#FFF2DA" stop-opacity="0.16"/>
+      <stop offset="0.65" stop-color="#5B3B1E" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#4A2E16" stop-opacity="0.45"/>
     </linearGradient>
-    <filter id="softShadow" x="0" y="0" width="360" height="360" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#2A160B" flood-opacity="0.24"/>
+
+    <!-- Recessed beech/walnut well -->
+    <linearGradient id="wellBg" x1="88" y1="76" x2="288" y2="284" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#523724"/>
+      <stop offset="0.55" stop-color="#6B4930"/>
+      <stop offset="1" stop-color="#7E5739"/>
+    </linearGradient>
+
+    <!-- Four Morandi matte wood block stains -->
+    <linearGradient id="blockHoney" x1="98" y1="86" x2="218" y2="206" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F0C869"/>
+      <stop offset="0.55" stop-color="#D89E38"/>
+      <stop offset="1" stop-color="#B87E21"/>
+    </linearGradient>
+    <linearGradient id="blockSage" x1="224" y1="86" x2="280" y2="206" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#84AA85"/>
+      <stop offset="0.55" stop-color="#5F8564"/>
+      <stop offset="1" stop-color="#46684B"/>
+    </linearGradient>
+    <linearGradient id="blockTerracotta" x1="162" y1="148" x2="280" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#DC8361"/>
+      <stop offset="0.55" stop-color="#C06443"/>
+      <stop offset="1" stop-color="#9A492D"/>
+    </linearGradient>
+    <linearGradient id="blockMaple" x1="98" y1="214" x2="154" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FBF3E4"/>
+      <stop offset="0.55" stop-color="#EAD8BC"/>
+      <stop offset="1" stop-color="#CCA97C"/>
+    </linearGradient>
+
+    <!-- Interlocking piece geometries (aligned to icon.svg proportions) -->
+    <path id="emblemA" d="M 120 90 H 204 A 11 11 0 0 1 215 101 V 134 A 11 11 0 0 1 204 145 H 170 A 16 16 0 0 0 154 161 V 195 A 11 11 0 0 1 143 206 H 110 A 11 11 0 0 1 99 195 V 111 A 21 21 0 0 1 120 90 Z"/>
+    <path id="emblemB" d="M 235 90 H 256 A 21 21 0 0 1 277 111 V 195 A 11 11 0 0 1 266 206 H 235 A 11 11 0 0 1 224 195 V 101 A 11 11 0 0 1 235 90 Z"/>
+    <path id="emblemC" d="M 173 153 H 204 A 11 11 0 0 1 215 164 V 197 A 16 16 0 0 0 231 213 H 266 A 11 11 0 0 1 277 224 V 247 A 21 21 0 0 1 256 268 H 173 A 11 11 0 0 1 162 257 V 164 A 11 11 0 0 1 173 153 Z"/>
+    <path id="emblemD" d="M 110 215 H 143 A 11 11 0 0 1 154 226 V 257 A 11 11 0 0 1 143 268 H 120 A 21 21 0 0 1 99 247 V 226 A 11 11 0 0 1 110 215 Z"/>
+
+    <clipPath id="clipEmblemFrame">
+      <rect x="56" y="48" width="264" height="264" rx="56"/>
+    </clipPath>
+    <clipPath id="clipA"><use href="#emblemA"/></clipPath>
+    <clipPath id="clipB"><use href="#emblemB"/></clipPath>
+    <clipPath id="clipC"><use href="#emblemC"/></clipPath>
+    <clipPath id="clipD"><use href="#emblemD"/></clipPath>
+
+    <filter id="emblemShadow" x="32" y="30" width="316" height="316" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#3A2718" flood-opacity="0.22"/>
     </filter>
-    <filter id="pieceShadow" x="50" y="80" width="270" height="170" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="3" stdDeviation="2" flood-color="#2A160B" flood-opacity="0.20"/>
+    <filter id="blockShadow" x="84" y="80" width="208" height="208" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#23140A" flood-opacity="0.38"/>
     </filter>
-    <style>
-      .grain { stroke:#F4C184; stroke-opacity:.16; stroke-width:2; stroke-linecap:round; }
-      .grain-dark { stroke:#2E1A12; stroke-opacity:.18; stroke-width:1.4; stroke-linecap:round; }
-      .grid-cell { fill:#FFFFFF; fill-opacity:.16; stroke:#FFFFFF; stroke-opacity:.20; stroke-width:1; }
-      .piece { filter:url(#pieceShadow); opacity:.92; }
-      .shine { stroke:#FFFFFF; stroke-opacity:.56; stroke-width:2; stroke-linecap:round; }
-      .shade { stroke:#000000; stroke-opacity:.12; stroke-width:1.3; stroke-linecap:round; }
-      .word { font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",sans-serif; font-weight:800; letter-spacing:-2.5px; }
-      .tag { font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif; font-weight:600; letter-spacing:.6px; }
-    </style>
   </defs>
 
-  <g filter="url(#softShadow)">
-    <rect x="40" y="40" width="280" height="280" rx="64" fill="url(#wood)"/>
-    <path d="M78 86 C122 57, 172 65, 226 52 C254 45, 279 53, 301 70" class="grain"/>
-    <path d="M58 249 C104 224, 156 238, 198 216 C237 196, 275 207, 304 189" class="grain"/>
-    <path d="M66 282 C126 254, 183 274, 249 240" class="grain-dark"/>
-    <path d="M61 128 C118 113, 170 129, 218 103 C255 83, 284 93, 302 109" class="grain-dark"/>
+  <!-- Sunlit Craft Workshop banner card -->
+  <rect x="8" y="8" width="1184" height="344" rx="34" fill="url(#bannerBg)" stroke="#D7B489" stroke-width="3"/>
+  <!-- Subtle warm wood-atelier corner framing & linen highlights -->
+  <rect x="18" y="18" width="1164" height="324" rx="26" fill="none" stroke="#FFFDF8" stroke-width="2" stroke-opacity="0.85"/>
+  <!-- Subtle sunlit ambient wood-grain ribbons in far-right background -->
+  <path d="M 910 38 C 990 18, 1085 30, 1170 58" stroke="#D7B489" stroke-opacity="0.28" stroke-width="3" stroke-linecap="round"/>
+  <path d="M 960 326 C 1038 308, 1108 318, 1174 300" stroke="#D7B489" stroke-opacity="0.32" stroke-width="3" stroke-linecap="round"/>
+  <!-- Soft decorative workshop circles -->
+  <circle cx="1116" cy="82" r="26" fill="#E8D8BE" fill-opacity="0.55"/>
+  <circle cx="1138" cy="112" r="11" fill="#C78A22" fill-opacity="0.22"/>
 
-    <rect x="64" y="88" width="244" height="146" rx="28" fill="url(#board)" stroke="#FFFFFF" stroke-opacity="0.34"/>
-    <g>
-      <rect x="139" y="104" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="244" y="104" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="265" y="104" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="286" y="104" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="76" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="139" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="160" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="202" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="265" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="286" y="125" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="76" y="146" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="139" y="146" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="265" y="146" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="286" y="146" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="118" y="167" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="139" y="167" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="160" y="167" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="223" y="167" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="286" y="167" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="97" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="118" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="139" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="223" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="244" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="286" y="188" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="76" y="209" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="139" y="209" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="202" y="209" width="19" height="19" rx="4" class="grid-cell"/>
-<rect x="223" y="209" width="19" height="19" rx="4" class="grid-cell"/>
-    </g>
-    <g>
-      <g class="piece">
-  <rect x="76" y="104" width="19" height="19" rx="5" fill="#EB6161"/>
-  <path d="M79 108 H90" class="shine"/>
-  <path d="M79 120 H90" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="97" y="104" width="19" height="19" rx="5" fill="#EB6161"/>
-  <path d="M100 108 H111" class="shine"/>
-  <path d="M100 120 H111" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="118" y="104" width="19" height="19" rx="5" fill="#EB6161"/>
-  <path d="M121 108 H132" class="shine"/>
-  <path d="M121 120 H132" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="160" y="104" width="19" height="19" rx="5" fill="#59C78C"/>
-  <path d="M163 108 H174" class="shine"/>
-  <path d="M163 120 H174" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="104" width="19" height="19" rx="5" fill="#59C78C"/>
-  <path d="M184 108 H195" class="shine"/>
-  <path d="M184 120 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="202" y="104" width="19" height="19" rx="5" fill="#59C78C"/>
-  <path d="M205 108 H216" class="shine"/>
-  <path d="M205 120 H216" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="223" y="104" width="19" height="19" rx="5" fill="#59C78C"/>
-  <path d="M226 108 H237" class="shine"/>
-  <path d="M226 120 H237" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="97" y="125" width="19" height="19" rx="5" fill="#FACD4D"/>
-  <path d="M100 129 H111" class="shine"/>
-  <path d="M100 141 H111" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="118" y="125" width="19" height="19" rx="5" fill="#FACD4D"/>
-  <path d="M121 129 H132" class="shine"/>
-  <path d="M121 141 H132" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="97" y="146" width="19" height="19" rx="5" fill="#FACD4D"/>
-  <path d="M100 150 H111" class="shine"/>
-  <path d="M100 162 H111" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="118" y="146" width="19" height="19" rx="5" fill="#FACD4D"/>
-  <path d="M121 150 H132" class="shine"/>
-  <path d="M121 162 H132" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="160" y="146" width="19" height="19" rx="5" fill="#4DD1D1"/>
-  <path d="M163 150 H174" class="shine"/>
-  <path d="M163 162 H174" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="146" width="19" height="19" rx="5" fill="#4DD1D1"/>
-  <path d="M184 150 H195" class="shine"/>
-  <path d="M184 162 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="167" width="19" height="19" rx="5" fill="#4DD1D1"/>
-  <path d="M184 171 H195" class="shine"/>
-  <path d="M184 183 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="202" y="167" width="19" height="19" rx="5" fill="#4DD1D1"/>
-  <path d="M205 171 H216" class="shine"/>
-  <path d="M205 183 H216" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="244" y="125" width="19" height="19" rx="5" fill="#FAA64D"/>
-  <path d="M247 129 H258" class="shine"/>
-  <path d="M247 141 H258" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="244" y="146" width="19" height="19" rx="5" fill="#FAA64D"/>
-  <path d="M247 150 H258" class="shine"/>
-  <path d="M247 162 H258" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="244" y="167" width="19" height="19" rx="5" fill="#FAA64D"/>
-  <path d="M247 171 H258" class="shine"/>
-  <path d="M247 183 H258" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="265" y="167" width="19" height="19" rx="5" fill="#FAA64D"/>
-  <path d="M268 171 H279" class="shine"/>
-  <path d="M268 183 H279" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="76" y="167" width="19" height="19" rx="5" fill="#6B9EF2"/>
-  <path d="M79 171 H90" class="shine"/>
-  <path d="M79 183 H90" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="97" y="167" width="19" height="19" rx="5" fill="#6B9EF2"/>
-  <path d="M100 171 H111" class="shine"/>
-  <path d="M100 183 H111" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="76" y="188" width="19" height="19" rx="5" fill="#6B9EF2"/>
-  <path d="M79 192 H90" class="shine"/>
-  <path d="M79 204 H90" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="160" y="188" width="19" height="19" rx="5" fill="#B87AE0"/>
-  <path d="M163 192 H174" class="shine"/>
-  <path d="M163 204 H174" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="188" width="19" height="19" rx="5" fill="#B87AE0"/>
-  <path d="M184 192 H195" class="shine"/>
-  <path d="M184 204 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="202" y="188" width="19" height="19" rx="5" fill="#B87AE0"/>
-  <path d="M205 192 H216" class="shine"/>
-  <path d="M205 204 H216" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="209" width="19" height="19" rx="5" fill="#B87AE0"/>
-  <path d="M184 213 H195" class="shine"/>
-  <path d="M184 225 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="265" y="188" width="19" height="19" rx="5" fill="#F28C9E"/>
-  <path d="M268 192 H279" class="shine"/>
-  <path d="M268 204 H279" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="244" y="209" width="19" height="19" rx="5" fill="#F28C9E"/>
-  <path d="M247 213 H258" class="shine"/>
-  <path d="M247 225 H258" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="265" y="209" width="19" height="19" rx="5" fill="#F28C9E"/>
-  <path d="M268 213 H279" class="shine"/>
-  <path d="M268 225 H279" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="286" y="209" width="19" height="19" rx="5" fill="#F28C9E"/>
-  <path d="M289 213 H300" class="shine"/>
-  <path d="M289 225 H300" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="97" y="209" width="19" height="19" rx="5" fill="#99D161"/>
-  <path d="M100 213 H111" class="shine"/>
-  <path d="M100 225 H111" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="118" y="209" width="19" height="19" rx="5" fill="#99D161"/>
-  <path d="M121 213 H132" class="shine"/>
-  <path d="M121 225 H132" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="125" width="19" height="19" rx="5" fill="#618CE0"/>
-  <path d="M184 129 H195" class="shine"/>
-  <path d="M184 141 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="223" y="125" width="19" height="19" rx="5" fill="#618CE0"/>
-  <path d="M226 129 H237" class="shine"/>
-  <path d="M226 141 H237" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="181" y="146" width="19" height="19" rx="5" fill="#618CE0"/>
-  <path d="M184 150 H195" class="shine"/>
-  <path d="M184 162 H195" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="202" y="146" width="19" height="19" rx="5" fill="#618CE0"/>
-  <path d="M205 150 H216" class="shine"/>
-  <path d="M205 162 H216" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="223" y="146" width="19" height="19" rx="5" fill="#618CE0"/>
-  <path d="M226 150 H237" class="shine"/>
-  <path d="M226 162 H237" class="shade"/>
-</g>
-<g class="piece">
-  <rect x="160" y="209" width="19" height="19" rx="5" fill="#D9DAE0"/>
-  <path d="M163 213 H174" class="shine"/>
-  <path d="M163 225 H174" class="shade"/>
-</g>
-    </g>
-
-    <path d="M95 272 H152 V258 H113 V239 H95 V272Z" fill="#F4D8AC" fill-opacity=".92"/>
-    <path d="M177 239 L190 272 H206 L218 248 L230 272 H246 L260 239 H240 L236 254 L228 239 H210 L201 254 L197 239 H177Z" fill="#F4D8AC" fill-opacity=".92"/>
+  <!-- Left Square Hand-Carved Wooden Emblem -->
+  <g filter="url(#emblemShadow)">
+    <rect x="56" y="48" width="264" height="264" rx="56" fill="url(#birchFrame)"/>
+  </g>
+  <g clip-path="url(#clipEmblemFrame)">
+    <path d="M 46 86 C 122 68, 210 80, 330 64" stroke="#FFF4DF" stroke-opacity="0.38" stroke-width="5" stroke-linecap="round"/>
+    <path d="M 46 276 C 138 256, 224 276, 330 258" stroke="#8C6239" stroke-opacity="0.25" stroke-width="4" stroke-linecap="round"/>
+    <rect x="59" y="51" width="258" height="258" rx="53" stroke="url(#frameBevel)" stroke-width="6"/>
   </g>
 
-  <g transform="translate(360 82)">
-    <text class="word" x="0" y="74" font-size="66" fill="url(#text)">Logic Wood</text>
-    <text class="word" x="0" y="146" font-size="66" fill="#3A2318">Puzzle</text>
-    <text class="tag" x="4" y="195" font-size="21" fill="#765236">6×11 board · 19 glass-wood blocks · Rust + iced</text>
-    <g transform="translate(430 122)">
-      <rect x="0" y="0" width="22" height="22" rx="6" fill="#EB6161" opacity=".88"/>
-      <rect x="26" y="0" width="22" height="22" rx="6" fill="#FACD4D" opacity=".88"/>
-      <rect x="52" y="0" width="22" height="22" rx="6" fill="#4DD1D1" opacity=".88"/>
-      <rect x="78" y="0" width="22" height="22" rx="6" fill="#B87AE0" opacity=".88"/>
+  <!-- Recessed walnut tray well -->
+  <rect x="82" y="74" width="212" height="212" rx="34" fill="url(#wellBg)" stroke="#442B1A" stroke-width="2.5"/>
+  <rect x="85" y="77" width="206" height="206" rx="31" fill="none" stroke="#F4DFC0" stroke-opacity="0.18" stroke-width="2"/>
+
+  <!-- Interlocking Morandi wood blocks inside emblem -->
+  <g filter="url(#blockShadow)">
+    <!-- Piece A: Honey Gold -->
+    <use href="#emblemA" fill="url(#blockHoney)"/>
+    <g clip-path="url(#clipA)">
+      <path d="M 94 110 C 136 102, 178 114, 222 106" stroke="#FFF7D8" stroke-opacity="0.45" stroke-width="4" stroke-linecap="round"/>
+      <path d="M 94 134 C 134 128, 172 138, 220 130" stroke="#7E5110" stroke-opacity="0.22" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 94 176 C 118 170, 138 178, 160 172" stroke="#FFF7D8" stroke-opacity="0.35" stroke-width="3.5" stroke-linecap="round"/>
+      <use href="#emblemA" stroke="#FFF6D2" stroke-opacity="0.45" stroke-width="4"/>
     </g>
+
+    <!-- Piece B: Moss Sage -->
+    <use href="#emblemB" fill="url(#blockSage)"/>
+    <g clip-path="url(#clipB)">
+      <path d="M 244 84 C 238 124, 248 164, 242 212" stroke="#DDF2DC" stroke-opacity="0.34" stroke-width="4" stroke-linecap="round"/>
+      <path d="M 262 84 C 266 128, 258 168, 264 212" stroke="#2B462F" stroke-opacity="0.24" stroke-width="3" stroke-linecap="round"/>
+      <use href="#emblemB" stroke="#E0F4DF" stroke-opacity="0.38" stroke-width="4"/>
+    </g>
+
+    <!-- Piece C: Terracotta Cedar -->
+    <use href="#emblemC" fill="url(#blockTerracotta)"/>
+    <g clip-path="url(#clipC)">
+      <path d="M 156 184 C 180 178, 202 186, 224 180" stroke="#FFDCC9" stroke-opacity="0.34" stroke-width="4" stroke-linecap="round"/>
+      <path d="M 156 234 C 198 226, 240 238, 284 228" stroke="#6E2816" stroke-opacity="0.24" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 156 254 C 202 246, 242 256, 284 248" stroke="#FFDCC9" stroke-opacity="0.3" stroke-width="3.5" stroke-linecap="round"/>
+      <use href="#emblemC" stroke="#FFE0CE" stroke-opacity="0.38" stroke-width="4"/>
+    </g>
+
+    <!-- Piece D: Warm Maple Ivory -->
+    <use href="#emblemD" fill="url(#blockMaple)"/>
+    <g clip-path="url(#clipD)">
+      <path d="M 94 234 C 116 230, 136 240, 160 244" stroke="#FFFDF8" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+      <path d="M 94 254 C 118 250, 138 258, 160 262" stroke="#8C6840" stroke-opacity="0.22" stroke-width="3" stroke-linecap="round"/>
+      <use href="#emblemD" stroke="#FFFDF8" stroke-opacity="0.55" stroke-width="4"/>
+    </g>
+  </g>
+
+  <!-- Brand Typography Block -->
+  <g transform="translate(366 78)">
+    <!-- Small warm atelier eyebrow pill -->
+    <rect x="0" y="0" width="274" height="32" rx="16" fill="#E8D8BE" stroke="#D7B489" stroke-width="1.5"/>
+    <circle cx="20" cy="16" r="5" fill="#B86B3B"/>
+    <text x="34" y="21.2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" letter-spacing="1.4" fill="#6B472B">SUNLIT CRAFT WORKSHOP</text>
+
+    <!-- Primary Title -->
+    <text x="-2" y="114" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif" font-size="72" font-weight="800" letter-spacing="-1.6" fill="#3A2718">Logic Wood Puzzle</text>
+
+    <!-- Clean birch hairline accent -->
+    <rect x="2" y="138" width="96" height="4" rx="2" fill="#B86B3B"/>
+    <rect x="106" y="138" width="38" height="4" rx="2" fill="#C78A22"/>
+    <rect x="152" y="138" width="24" height="4" rx="2" fill="#5F8564"/>
+
+    <!-- Subtitle -->
+    <text x="2" y="184" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="0.2" fill="#6A4B33">Sunlit Wooden Puzzle Collection · Tiling · Memory · Sokoban</text>
   </g>
 </svg>

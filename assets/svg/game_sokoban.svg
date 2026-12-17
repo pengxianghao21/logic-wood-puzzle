@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Tabletop shadow -->
+  <rect x="12" y="15" width="96" height="96" rx="22" fill="#3A2718" fill-opacity="0.14"/>
+
+  <!-- Sunlit birch diorama frame -->
+  <rect x="10" y="10" width="100" height="100" rx="22" fill="#D7B489" stroke="#8C6239" stroke-width="2.5"/>
+  <path d="M24 14 H96" stroke="#F4E4C8" stroke-width="2.4" stroke-linecap="round" stroke-opacity="0.7"/>
+
+  <!-- Workshop plank floor well -->
+  <rect x="19" y="19" width="82" height="82" rx="14" fill="#EFE2CB" stroke="#A88257" stroke-width="2"/>
+  <!-- Subtle floor plank seams -->
+  <path d="M21 46 H99 M21 73 H99" stroke="#D1B68E" stroke-width="1.2" stroke-opacity="0.65"/>
+  <path d="M52 21 V46 M72 46 V73 M46 73 V99" stroke="#D1B68E" stroke-width="1.2" stroke-opacity="0.55"/>
+
+  <!-- Moss-sage carved target pad on right -->
+  <circle cx="85" cy="68" r="13.5" fill="#5F8564" fill-opacity="0.24" stroke="#5F8564" stroke-width="2.2" stroke-dasharray="4 3"/>
+  <circle cx="85" cy="68" r="7" fill="#5F8564" fill-opacity="0.55"/>
+  <circle cx="85" cy="68" r="2.8" fill="#FFFDF8"/>
+
+  <!-- Timber crate being pushed onto the moss target -->
+  <g transform="translate(50 44)">
+    <rect x="2" y="5" width="32" height="32" rx="6" fill="#3A2718" fill-opacity="0.18"/>
+    <rect x="0" y="2" width="32" height="32" rx="6" fill="#C98A4B" stroke="#6E441E" stroke-width="2"/>
+    <rect x="5" y="7" width="22" height="22" rx="3" fill="#DDA668" stroke="#8A572A" stroke-width="1.6"/>
+    <!-- Diagonal timber cross brace -->
+    <path d="M6 8 L26 28 M26 8 L6 28" stroke="#8A572A" stroke-width="2.4" stroke-linecap="round"/>
+    <!-- Top highlight & corner wood pegs -->
+    <path d="M5 5 H27" stroke="#F8E2BF" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.7"/>
+    <circle cx="4" cy="6" r="1.2" fill="#5E3818"/>
+    <circle cx="28" cy="6" r="1.2" fill="#5E3818"/>
+    <circle cx="4" cy="30" r="1.2" fill="#5E3818"/>
+    <circle cx="28" cy="30" r="1.2" fill="#5E3818"/>
+  </g>
+
+  <!-- Cute carved wooden artisan pushing the crate -->
+  <g>
+    <!-- Ground shadow -->
+    <ellipse cx="38" cy="82" rx="12" ry="4.5" fill="#3A2718" fill-opacity="0.16"/>
+    <!-- Wooden artisan body / sage workshop apron -->
+    <path d="M29 58 C29 52, 47 52, 47 58 L49 77 C49 80, 45 82, 38 82 C31 82, 27 80, 27 77 Z" fill="#5F8564" stroke="#355239" stroke-width="2" stroke-linejoin="round"/>
+    <!-- Apron pocket detail -->
+    <path d="M34 67 H42 V72 A3 3 0 0 1 39 75 H37 A3 3 0 0 1 34 72 Z" fill="#D7B489" stroke="#6E4B2B" stroke-width="1.2"/>
+    <!-- Outstretched wooden arm pushing crate -->
+    <path d="M43 60 L54 58" stroke="#EBCFA8" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M43 60 L54 58" stroke="#7A5230" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="54" cy="58" r="3" fill="#EBCFA8" stroke="#7A5230" stroke-width="1.6"/>
+    <!-- Round carved birch head -->
+    <circle cx="38" cy="43" r="11.5" fill="#F2DAB6" stroke="#7A5230" stroke-width="2"/>
+    <!-- Terracotta artisan cap -->
+    <path d="M26.5 41 C27 31, 49 31, 49.5 41 Z" fill="#B86B3B" stroke="#6E391B" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="38" cy="30.5" r="2.6" fill="#C78A22" stroke="#6E391B" stroke-width="1.4"/>
+    <!-- Expressive eyes & happy focus smile looking right -->
+    <circle cx="42" cy="44" r="1.5" fill="#3A2718"/>
+    <circle cx="36.5" cy="44" r="1.4" fill="#3A2718"/>
+    <path d="M38.5 48 C40 49.2, 42 49.2, 43.2 48" stroke="#3A2718" stroke-width="1.4" stroke-linecap="round"/>
+    <!-- Rosy wood blush -->
+    <circle cx="44.5" cy="46.5" r="1.6" fill="#D47B64" fill-opacity="0.55"/>
+  </g>
+
+  <!-- Subtle craft push breeze lines behind artisan -->
+  <path d="M22 57 H26 M21 63 H25" stroke="#B86B3B" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.6"/>
+</svg>

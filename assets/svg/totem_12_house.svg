@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved Nordic wooden cottage totem -->
+  <!-- Little brick chimney -->
+  <rect x="41" y="15" width="7" height="14" rx="1.5" fill="#9A5438" stroke="#3A2718" stroke-width="2"/>
+  <!-- Timber walls -->
+  <path d="M16 30 H48 V52 A2 2 0 0 1 46 54 H18 A2 2 0 0 1 16 52 Z" fill="#F3E6CE" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Terracotta pitched roof -->
+  <path d="M10 33 L32 13 L54 33 L49 36 L32 20.5 L15 36 Z" fill="#B86144" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Arched wooden doorway -->
+  <path d="M21 54 V42 A5.5 5.5 0 0 1 32 42 V54 Z" fill="#8C5936" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="29.2" cy="47.5" r="1.2" fill="#F4CE6A"/>
+  <!-- Glowing honey workshop window -->
+  <rect x="36.5" y="38.5" width="7.5" height="7.5" rx="1.5" fill="#E6AE3C" stroke="#3A2718" stroke-width="1.8"/>
+  <path d="M40.25 38.5 V46 M36.5 42.25 H44" stroke="#3A2718" stroke-width="1.3"/>
+  <!-- Attic round window -->
+  <circle cx="32" cy="29.5" r="3.2" fill="#E6AE3C" stroke="#3A2718" stroke-width="1.6"/>
+</svg>

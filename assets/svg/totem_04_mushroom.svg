@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden woodland mushroom totem -->
+  <!-- Sturdy birch stem -->
+  <path d="M25 34 H39 L41 50 C41 53, 37 55, 32 55 C27 55, 23 53, 23 50 Z" fill="#EFE0C6" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M28 38 V50" stroke="#CBB088" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Under-cap gill rim -->
+  <ellipse cx="32" cy="34.5" rx="15.5" ry="3.5" fill="#D7B489" stroke="#3A2718" stroke-width="1.8"/>
+  <!-- Terracotta mushroom cap -->
+  <path d="M12 34 C12 20, 21 12, 32 12 C43 12, 52 20, 52 34 C44 36.5, 20 36.5, 12 34 Z" fill="#C0583F" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Carved ivory spots -->
+  <circle cx="24" cy="23" r="3.6" fill="#FFFDF8" fill-opacity="0.92"/>
+  <circle cx="38" cy="20" r="3" fill="#FFFDF8" fill-opacity="0.92"/>
+  <circle cx="43" cy="29" r="2.6" fill="#FFFDF8" fill-opacity="0.92"/>
+  <circle cx="19" cy="30" r="2.1" fill="#FFFDF8" fill-opacity="0.88"/>
+  <circle cx="32" cy="28" r="2.8" fill="#FFFDF8" fill-opacity="0.92"/>
+</svg>

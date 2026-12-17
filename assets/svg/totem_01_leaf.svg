@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved birch/sage leaf totem -->
+  <path d="M16 51 C18 46, 22 42, 26 39" stroke="#6E4A2C" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M23 44 C15 33, 21 15, 49 12 C48 39, 34 51, 23 44 Z" fill="#5F8564" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Sunlit upper blade highlight -->
+  <path d="M24 38 C21 29, 26 19, 44 16" stroke="#BBD6BA" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.65"/>
+  <!-- Carved midrib & lateral veins -->
+  <path d="M22 44 C29 36, 37 26, 46 16" stroke="#F6EFE2" stroke-width="2" stroke-linecap="round"/>
+  <path d="M29 36 L26 28 M35 29 L33 22 M32 34 L40 33 M38 26 L44 25" stroke="#F6EFE2" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

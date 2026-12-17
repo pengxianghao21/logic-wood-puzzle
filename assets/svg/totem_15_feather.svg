@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved woodland quill feather totem -->
+  <!-- Lower quill stem -->
+  <path d="M13 53 C17 48, 21 43, 25 39" stroke="#7A5230" stroke-width="2.8" stroke-linecap="round"/>
+  <!-- Feather vane silhouette with organic carved notches -->
+  <path d="M21 44 C17 34, 21 23, 30 16 L31 20 L35 13 C41 10, 47 10, 51 12 C51 20, 47 29, 40 36 L36 35 L38 39 C33 44, 26 46, 21 44 Z" fill="#5D877E" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Warm honey-ochre feather tip dip (clipped smoothly to vane) -->
+  <path d="M35 13 C41 10, 47 10, 51 12 C51 18, 48.8 24.5, 44.5 30.5 C40.5 26, 36.8 20, 35 13 Z" fill="#D59E4C"/>
+  <!-- Re-stroke crisp tip border -->
+  <path d="M21 44 C17 34, 21 23, 30 16 L31 20 L35 13 C41 10, 47 10, 51 12 C51 20, 47 29, 40 36 L36 35 L38 39 C33 44, 26 46, 21 44 Z" fill="none" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Carved ivory central rachis & barb accents -->
+  <path d="M19 46 C27 36, 36 26, 47 15" stroke="#F6EFE2" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M26 37 L24 30 M33 29 L32 23 M30 35 L37 33 M37 26 L44 24" stroke="#F6EFE2" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.85"/>
+</svg>

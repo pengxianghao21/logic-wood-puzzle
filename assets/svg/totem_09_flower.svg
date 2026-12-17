@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved 6-petal woodland flower totem -->
+  <g fill="#D27A6A" stroke="#3A2718" stroke-width="2" stroke-linejoin="round">
+    <ellipse cx="32" cy="18" rx="6.5" ry="9.5"/>
+    <ellipse cx="32" cy="46" rx="6.5" ry="9.5"/>
+    <ellipse cx="19.8" cy="25" rx="6.5" ry="9.5" transform="rotate(-60 19.8 25)"/>
+    <ellipse cx="44.2" cy="39" rx="6.5" ry="9.5" transform="rotate(-60 44.2 39)"/>
+    <ellipse cx="44.2" cy="25" rx="6.5" ry="9.5" transform="rotate(60 44.2 25)"/>
+    <ellipse cx="19.8" cy="39" rx="6.5" ry="9.5" transform="rotate(60 19.8 39)"/>
+  </g>
+  <!-- Carved sunlit petal highlights -->
+  <circle cx="32" cy="15.5" r="2" fill="#FBE3DC" fill-opacity="0.7"/>
+  <circle cx="19" cy="24" r="1.8" fill="#FBE3DC" fill-opacity="0.65"/>
+  <circle cx="45" cy="24" r="1.8" fill="#FBE3DC" fill-opacity="0.65"/>
+  <!-- Honey-gold center medallion -->
+  <circle cx="32" cy="32" r="9.5" fill="#E3A839" stroke="#3A2718" stroke-width="2.2"/>
+  <circle cx="32" cy="32" r="5" fill="#F4CE6A"/>
+  <circle cx="30" cy="30" r="1.2" fill="#7D4E15"/>
+  <circle cx="34.5" cy="30.5" r="1.2" fill="#7D4E15"/>
+  <circle cx="32" cy="34.5" r="1.2" fill="#7D4E15"/>
+</svg>

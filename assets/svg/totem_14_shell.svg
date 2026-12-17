@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden scalloped seashell totem -->
+  <!-- Hinge base ears -->
+  <path d="M22 46 L19 52 H45 L42 46 Z" fill="#C48563" stroke="#3A2718" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Main scalloped shell fan -->
+  <path d="M32 48 L12 33 C10 26, 14 21, 19 21 C20 15, 25 13, 28 15 C30 11, 34 11, 36 15 C39 13, 44 15, 45 21 C50 21, 54 26, 52 33 Z" fill="#DF9F7A" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Alternating lighter peach-cream fluted ribs -->
+  <path d="M32 47 L22 20 C25 16, 28 16, 32 16 L32 47 Z" fill="#F2CAB0" fill-opacity="0.72"/>
+  <path d="M32 47 L42 20 C45 21, 48 24, 49 29 L32 47 Z" fill="#F2CAB0" fill-opacity="0.58"/>
+  <!-- Carved radiating rib grooves -->
+  <path d="M32 46 V15 M32 46 L21 21 M32 46 L43 21 M32 46 L15 28 M32 46 L49 28" stroke="#6E4028" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Bottom hinge collar -->
+  <rect x="24" y="47" width="16" height="5" rx="2.5" fill="#B67252" stroke="#3A2718" stroke-width="1.8"/>
+</svg>

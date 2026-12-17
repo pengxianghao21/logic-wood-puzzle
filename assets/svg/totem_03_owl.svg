@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved wooden woodland owl totem -->
+  <!-- Little wooden feet -->
+  <path d="M24 53 L22 56 M26 53 V56 M38 53 V56 M40 53 L42 56" stroke="#B86B3B" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- Main owl body with ear tufts -->
+  <path d="M18 14 L24 19 C28 17.5, 36 17.5, 40 19 L46 14 L45 24 C48 28, 49 35, 47 43 C45 50, 39 54, 32 54 C25 54, 19 50, 17 43 C15 35, 16 28, 19 24 Z" fill="#8C6242" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Carved birch cream belly -->
+  <ellipse cx="32" cy="43" rx="10" ry="9" fill="#F2E4CC" stroke="#6E4A2E" stroke-width="1.4"/>
+  <!-- Belly feather scallops -->
+  <path d="M26 40 Q28 42.5 30 40 M34 40 Q36 42.5 38 40 M29 45.5 Q32 48 35 45.5" stroke="#8C6242" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Side wing lines -->
+  <path d="M18 33 C21 36, 21 43, 19 46 M46 33 C43 36, 43 43, 45 46" stroke="#5A3A22" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Big golden eyes -->
+  <circle cx="25.5" cy="28" r="5.8" fill="#FFFDF8" stroke="#3A2718" stroke-width="1.8"/>
+  <circle cx="38.5" cy="28" r="5.8" fill="#FFFDF8" stroke="#3A2718" stroke-width="1.8"/>
+  <circle cx="26.2" cy="28" r="2.8" fill="#C78A22"/>
+  <circle cx="37.8" cy="28" r="2.8" fill="#C78A22"/>
+  <circle cx="26.2" cy="28" r="1.4" fill="#3A2718"/>
+  <circle cx="37.8" cy="28" r="1.4" fill="#3A2718"/>
+  <!-- Terracotta wooden beak -->
+  <path d="M29.2 32.2 H34.8 L32 37.2 Z" fill="#C46B49" stroke="#3A2718" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Carved alpine pine tree totem -->
+  <!-- Cedar trunk -->
+  <rect x="28" y="45" width="8" height="10" rx="2" fill="#7D4E2D" stroke="#3A2718" stroke-width="2"/>
+  <!-- Bottom bough -->
+  <path d="M32 28 L50 47 H14 Z" fill="#4E7354" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Middle bough -->
+  <path d="M32 19 L46 36 H18 Z" fill="#5F8564" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Top crown -->
+  <path d="M32 10 L42 24 H22 Z" fill="#779D78" stroke="#3A2718" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Sunlit carved highlight ribs -->
+  <path d="M31 15 L25 22 M31 24 L23 33 M31 35 L20 44" stroke="#D5EAD4" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.7"/>
+</svg>
