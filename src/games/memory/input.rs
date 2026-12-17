@@ -12,13 +12,16 @@ use crate::core::Game;
 
 use super::state::MemoryState;
 
-/// Default card pixel size for the memory grid (sized so 5×6 Hard fits inside a 600px window).
+/// Default nominal card pixel size for the memory grid (kept for public compatibility).
+#[allow(dead_code)]
 pub const MEM_CARD_SIZE: f32 = 72.0;
-/// Inter-card gap for the memory grid.
+/// Inter-card gap for the memory grid on compact viewports.
 pub const MEM_CARD_GAP: f32 = 6.0;
-/// Grid origin X offset from the canvas top-left.
+/// Legacy top-left grid origin X offset (superseded by centered layout; kept for compatibility).
+#[allow(dead_code)]
 pub const MEM_GRID_OFFSET_X: f32 = 60.0;
-/// Grid origin Y offset from the canvas top-left.
+/// Legacy top-left grid origin Y offset (superseded by centered layout; kept for compatibility).
+#[allow(dead_code)]
 pub const MEM_GRID_OFFSET_Y: f32 = 16.0;
 
 /// Resolved layout metrics for the Memory Match card grid.
@@ -49,38 +52,45 @@ pub struct MemoryCanvasState {
     pub hovered_card: Option<usize>,
 }
 
-/// Compute Memory Match grid metrics that fit inside `bounds` without clipping.
+/// Compute centered responsive Memory Match grid metrics that fit inside `bounds` without clipping.
 ///
-/// When `bounds` fits the nominal `MEM_CARD_SIZE` at `(MEM_GRID_OFFSET_X, MEM_GRID_OFFSET_Y)`,
-/// returns those exact coordinates; when `bounds` is tighter (e.g. small windows or responsive
-/// layouts), scales cards down and centers the grid. Returns `None` if `rows == 0` or `cols == 0`.
+/// Always centers the card grid both horizontally and vertically inside `bounds`, scaling card
+/// size cleanly to fill ~80% of the available viewport (capped so small grids remain well-proportioned).
+/// Returns `None` if `rows == 0`, `cols == 0`, or `bounds` has non-positive / non-finite dimensions.
 pub fn compute_memory_grid_layout(rows: usize, cols: usize, bounds: Size) -> Option<MemoryGridLayout> {
-    if rows == 0 || cols == 0 {
+    if rows == 0
+        || cols == 0
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+        || bounds.width <= 0.0
+        || bounds.height <= 0.0
+    {
         return None;
     }
-    let nominal_w = MEM_GRID_OFFSET_X * 2.0 + cols as f32 * MEM_CARD_SIZE + (cols - 1) as f32 * MEM_CARD_GAP;
-    let nominal_h = MEM_GRID_OFFSET_Y * 2.0 + rows as f32 * MEM_CARD_SIZE + (rows - 1) as f32 * MEM_CARD_GAP;
-    if bounds.width >= nominal_w && bounds.height >= nominal_h {
-        return Some(MemoryGridLayout {
-            card_size: MEM_CARD_SIZE,
-            gap: MEM_CARD_GAP,
-            offset_x: MEM_GRID_OFFSET_X,
-            offset_y: MEM_GRID_OFFSET_Y,
-        });
-    }
 
-    let margin_x = (bounds.width * 0.06).clamp(8.0, MEM_GRID_OFFSET_X);
-    let margin_y = (bounds.height * 0.04).clamp(8.0, MEM_GRID_OFFSET_Y);
-    let avail_w = (bounds.width - margin_x * 2.0).max(1.0);
-    let avail_h = (bounds.height - margin_y * 2.0).max(1.0);
+    const FILL_RATIO: f32 = 0.80;
+    const MIN_MARGIN: f32 = 16.0;
+    const MAX_CARD_SIZE: f32 = 136.0;
 
-    let mut gap = MEM_CARD_GAP;
+    let avail_w = (bounds.width - MIN_MARGIN * 2.0)
+        .max(1.0)
+        .min(bounds.width * FILL_RATIO);
+    let avail_h = (bounds.height - MIN_MARGIN * 2.0)
+        .max(1.0)
+        .min(bounds.height * FILL_RATIO);
+
+    let mut gap = if bounds.width >= 600.0 && bounds.height >= 420.0 {
+        10.0
+    } else {
+        MEM_CARD_GAP
+    };
     if (cols - 1) as f32 * gap >= avail_w * 0.45 || (rows - 1) as f32 * gap >= avail_h * 0.45 {
         gap = 2.0;
     }
+
     let max_w = (avail_w - gap * (cols - 1) as f32) / cols as f32;
     let max_h = (avail_h - gap * (rows - 1) as f32) / rows as f32;
-    let card_size = max_w.min(max_h).clamp(16.0, MEM_CARD_SIZE);
+    let card_size = max_w.min(max_h).clamp(1.0, MAX_CARD_SIZE);
 
     let grid_w = cols as f32 * card_size + (cols - 1) as f32 * gap;
     let grid_h = rows as f32 * card_size + (rows - 1) as f32 * gap;
@@ -187,27 +197,70 @@ mod tests {
         assert!(compute_memory_grid_layout(0, 4, Size::new(800.0, 500.0)).is_none());
         assert!(compute_memory_grid_layout(4, 0, Size::new(800.0, 500.0)).is_none());
         assert!(compute_memory_grid_layout(0, 0, Size::new(800.0, 500.0)).is_none());
+        assert!(compute_memory_grid_layout(4, 4, Size::new(0.0, 500.0)).is_none());
+        assert!(compute_memory_grid_layout(4, 4, Size::new(800.0, -5.0)).is_none());
+        assert!(compute_memory_grid_layout(4, 4, Size::new(f32::NAN, 500.0)).is_none());
     }
 
     #[test]
-    fn grid_layout_nominal_and_scaled_bounds() {
-        let nominal = compute_memory_grid_layout(5, 6, Size::new(860.0, 512.0)).expect("nominal Hard layout");
-        assert_eq!(nominal.card_size, MEM_CARD_SIZE);
-        assert_eq!(nominal.gap, MEM_CARD_GAP);
-        assert_eq!(nominal.offset_x, MEM_GRID_OFFSET_X);
-        assert_eq!(nominal.offset_y, MEM_GRID_OFFSET_Y);
+    fn grid_layout_centers_on_desktop_and_scales_when_tight() {
+        for viewport in [Size::new(1000.0, 640.0), Size::new(900.0, 600.0)] {
+            for diff in [
+                MemoryDifficulty::Beginner,
+                MemoryDifficulty::Easy,
+                MemoryDifficulty::Medium,
+                MemoryDifficulty::Hard,
+            ] {
+                let (rows, cols) = diff.grid();
+                let layout = compute_memory_grid_layout(rows, cols, viewport).expect("valid centered layout");
+                let grid_w = cols as f32 * layout.card_size + (cols - 1) as f32 * layout.gap;
+                let grid_h = rows as f32 * layout.card_size + (rows - 1) as f32 * layout.gap;
+
+                // Always centered both horizontally and vertically (no top-left (60, 16) anchor).
+                let center_x = layout.offset_x + grid_w * 0.5;
+                let center_y = layout.offset_y + grid_h * 0.5;
+                assert!(
+                    (center_x - viewport.width * 0.5).abs() < 1e-3,
+                    "{diff:?} @ {viewport:?} must be horizontally centered"
+                );
+                assert!(
+                    (center_y - viewport.height * 0.5).abs() < 1e-3,
+                    "{diff:?} @ {viewport:?} must be vertically centered"
+                );
+                assert!(
+                    layout.offset_x > MEM_GRID_OFFSET_X && layout.offset_y > MEM_GRID_OFFSET_Y,
+                    "{diff:?} @ {viewport:?} must not use fixed top-left ({MEM_GRID_OFFSET_X}, {MEM_GRID_OFFSET_Y}) offset, got ({}, {})",
+                    layout.offset_x,
+                    layout.offset_y
+                );
+
+                // Fills ~65–80% along the constraining axis without clipping.
+                let fill_w = grid_w / viewport.width;
+                let fill_h = grid_h / viewport.height;
+                let dominant_fill = fill_w.max(fill_h);
+                assert!(
+                    (0.65..=0.805).contains(&dominant_fill),
+                    "{diff:?} @ {viewport:?}: expected dominant fill ~0.80, got {dominant_fill:.3}"
+                );
+                assert!(layout.offset_x + grid_w <= viewport.width + 1e-3);
+                assert!(layout.offset_y + grid_h <= viewport.height + 1e-3);
+            }
+        }
 
         let tight = compute_memory_grid_layout(5, 6, Size::new(420.0, 360.0)).expect("scaled Hard layout");
         assert!(tight.card_size < MEM_CARD_SIZE);
         assert!(tight.card_size >= 16.0);
         let grid_w = 6.0 * tight.card_size + 5.0 * tight.gap;
         let grid_h = 5.0 * tight.card_size + 4.0 * tight.gap;
+        assert!((tight.offset_x + grid_w * 0.5 - 210.0).abs() < 1e-3);
+        assert!((tight.offset_y + grid_h * 0.5 - 180.0).abs() < 1e-3);
         assert!(tight.offset_x * 2.0 + grid_w <= 420.5);
         assert!(tight.offset_y * 2.0 + grid_h <= 360.5);
 
-        // Ultra-tight bounds shrink gap from MEM_CARD_GAP to 2.0.
+        // Ultra-tight bounds shrink gap from MEM_CARD_GAP to 2.0 without clipping.
         let ultra_tight = compute_memory_grid_layout(5, 6, Size::new(70.0, 60.0)).expect("ultra-tight layout");
         assert_eq!(ultra_tight.gap, 2.0);
+        assert!(ultra_tight.card_size >= 1.0);
     }
 
     #[test]

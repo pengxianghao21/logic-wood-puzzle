@@ -1,61 +1,138 @@
-// Meta HUD view, tier switcher, and global settings/meta update handlers.
+// Global Workshop top bar, Stamp Album badge, craft tier selector, and meta settings handlers.
 
-use iced::widget::{button, column, container, row, text};
-use iced::Element;
+use iced::widget::{button, column, container, horizontal_space, row, text};
+use iced::{Alignment, Element, Length};
 
 use crate::core::{Language, Tier};
+use crate::games::tiling::{I18n, I18nKey};
+use crate::meta::ThemeMode;
 
-use super::{dark_wood_panel_style, Message, PuzzleApp, ACCENT_GOLD, MODAL_BORDER, TEXT_CREAM, TEXT_MUTED};
+use super::svg_assets::{themed_icon, UiIcon};
+use super::{btn_lang_button, theme, type_scale, Message, PuzzleApp};
 
 impl PuzzleApp {
-    /// Run the daily check-in at application startup and record today's bonus for the home HUD.
-    pub fn run_startup_checkin(&mut self) -> u32 {
-        let award = self.meta.checkin_now();
-        self.checkin_bonus = award;
-        award
+    /// Global compact controls (Theme Sun/Moon, Sound On/Off, Language EN/中文)
+    /// shared across Collection Home and every game screen.
+    pub(super) fn view_global_controls(&self, show_theme_label: bool) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+
+        let (theme_icon, theme_key) = match mode {
+            ThemeMode::Sunlit => (UiIcon::Sun, I18nKey::ThemeSunlit),
+            ThemeMode::Walnut => (UiIcon::Moon, I18nKey::ThemeWalnut),
+        };
+        let theme_content: Element<'_, Message> = if show_theme_label {
+            row![
+                themed_icon(theme_icon, 18.0, p.accent_gold),
+                text(I18n::t(lang, theme_key)).size(13).color(p.ink_primary),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            themed_icon(theme_icon, 18.0, p.accent_gold)
+        };
+        let btn_theme = button(theme_content)
+            .padding(if show_theme_label { [7, 12] } else { [7, 10] })
+            .style(theme::secondary_button(mode))
+            .on_press(Message::ToggleTheme);
+
+        let (sound_icon, sound_tint) = if self.meta.sound_enabled {
+            (UiIcon::SoundOn, p.ink_primary)
+        } else {
+            (UiIcon::SoundOff, p.ink_secondary)
+        };
+        let btn_sound = button(themed_icon(sound_icon, 18.0, sound_tint))
+            .padding([7, 10])
+            .style(theme::secondary_button(mode))
+            .on_press(Message::ToggleSound);
+
+        let btn_lang = btn_lang_button(lang, self.meta.cjk_available, mode);
+
+        row![btn_theme, btn_sound, btn_lang]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
     }
 
-    /// Render the Collection Home Meta HUD card (coins, stars, EXP/level, streak,
-    /// tier switcher, and optional daily check-in bonus banner).
-    pub(super) fn view_meta_hud(&self) -> Element<'_, Message> {
+    /// Collection Home top workshop bar: Workshop Stamp Album summary on the left,
+    /// global Theme / Sound / Language controls on the right (zero F2P chrome).
+    pub(super) fn view_workshop_top_bar(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let total_stars: u32 = self.meta.profile.stars.values().map(|&s| u32::from(s)).sum();
-        let meta_stats = format_meta_stats(
-            lang,
-            self.meta.profile.coins,
-            total_stars,
-            self.meta.profile.level,
-            self.meta.profile.exp,
-            self.meta.profile.checkin_streak,
-        );
-        let tier_title = match lang {
-            Language::Chinese => "难度档位:",
-            Language::English => "Tier:",
-        };
-        let mut tier_row = row![text(tier_title).size(13).color(TEXT_MUTED)]
-            .spacing(8)
-            .align_y(iced::Alignment::Center);
-        for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
-            let label = format_tier_button_label(lang, tier, self.meta.tier == tier);
-            tier_row = tier_row.push(
-                button(text(label).size(12))
-                    .padding([4, 12])
-                    .on_press(Message::SelectTier(tier)),
-            );
-        }
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
 
-        let mut meta_col = column![text(meta_stats).size(13).color(TEXT_CREAM), tier_row]
-            .spacing(8)
-            .align_x(iced::Alignment::Center);
-        if self.checkin_bonus > 0 {
-            let bonus_text = format_checkin_banner(lang, self.checkin_bonus);
-            meta_col = meta_col.push(text(bonus_text).size(13).color(ACCENT_GOLD));
-        }
+        let stamps = self.meta.profile.total_stamps();
+        let stars = self.meta.profile.total_stars();
+        let summary = format_workshop_summary(lang, stamps, stars);
 
-        container(meta_col)
-            .padding([10, 18])
-            .style(dark_wood_panel_style(MODAL_BORDER))
+        let stamp_pill = container(
+            row![
+                themed_icon(UiIcon::Stamp, 18.0, p.accent_gold),
+                text(summary).size(ts.caption + 1.0).color(p.ink_primary),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 14])
+        .style(theme::stamp_badge_style(mode));
+
+        let bar = row![stamp_pill, horizontal_space(), self.view_global_controls(true)]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+
+        container(bar)
+            .width(Length::Fill)
+            .padding([10, 16])
+            .style(theme::toolbar_strip_style(mode))
             .into()
+    }
+
+    /// Clean compact craft-difficulty selector (`萌新 / 匠人 / 大师` or `Sprout / Artisan / Master`).
+    pub(super) fn view_tier_selector(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
+
+        let tier_title = match lang {
+            Language::Chinese => "体验档位",
+            Language::English => "Craft Tier",
+        };
+        let mut tier_row = row![text(tier_title).size(ts.caption).color(p.ink_secondary)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+
+        for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
+            let active = self.meta.tier == tier;
+            let label = format_tier_button_label(lang, tier, active);
+            let btn = if active {
+                button(text(label).size(ts.caption + 1.0))
+                    .padding([7, 16])
+                    .style(theme::active_pill_button(mode))
+                    .on_press(Message::SelectTier(tier))
+            } else {
+                button(text(label).size(ts.caption + 1.0))
+                    .padding([7, 16])
+                    .style(theme::secondary_button(mode))
+                    .on_press(Message::SelectTier(tier))
+            };
+            tier_row = tier_row.push(btn);
+        }
+
+        let tier_note = tier_description(lang, self.meta.tier);
+
+        container(
+            column![tier_row, text(tier_note).size(ts.caption).color(p.ink_secondary)]
+                .spacing(6)
+                .align_x(Alignment::Center),
+        )
+        .padding([10, 18])
+        .style(theme::wooden_card_style(mode))
+        .into()
     }
 
     pub(super) fn handle_toggle_language(&mut self) {
@@ -74,6 +151,14 @@ impl PuzzleApp {
         self.meta.set_sound_enabled(!self.meta.sound_enabled);
     }
 
+    pub(super) fn handle_toggle_theme(&mut self) {
+        let next = match self.meta.theme {
+            ThemeMode::Sunlit => ThemeMode::Walnut,
+            ThemeMode::Walnut => ThemeMode::Sunlit,
+        };
+        self.meta.set_theme(next);
+    }
+
     pub(super) fn handle_toggle_help(&mut self) {
         self.meta.show_help = !self.meta.show_help;
     }
@@ -83,22 +168,11 @@ impl PuzzleApp {
     }
 }
 
-/// Format the Meta HUD top summary line using verified crisp glyphs (`★`).
-pub(super) fn format_meta_stats(
-    lang: &Language,
-    coins: u32,
-    total_stars: u32,
-    level: u32,
-    exp: u32,
-    streak: u32,
-) -> String {
+/// Format the Workshop Stamp Album summary pill using verified crisp glyphs (`★`, `·`).
+pub(super) fn format_workshop_summary(lang: &Language, stamps: usize, total_stars: u32) -> String {
     match lang {
-        Language::Chinese => {
-            format!("木币: {coins}   总星数: {total_stars}★   等级: Lv.{level} ({exp} EXP)   连签: {streak}天")
-        }
-        Language::English => {
-            format!("Coins: {coins}   Stars: {total_stars}★   Lv.{level} ({exp} EXP)   Streak: {streak}d")
-        }
+        Language::Chinese => format!("工坊印章 {stamps}  \u{00B7}  {total_stars}\u{2605}"),
+        Language::English => format!("Stamps {stamps}  \u{00B7}  {total_stars}\u{2605}"),
     }
 }
 
@@ -112,15 +186,7 @@ pub(super) fn format_tier_button_label(lang: &Language, tier: Tier, active: bool
     }
 }
 
-/// Format the daily check-in reward banner using verified crisp `★` (no emoji tofu).
-pub(super) fn format_checkin_banner(lang: &Language, bonus: u32) -> String {
-    match lang {
-        Language::Chinese => format!("\u{2605} 今日签到奖励: +{bonus} 木币"),
-        Language::English => format!("\u{2605} Daily Check-in: +{bonus} Coins"),
-    }
-}
-
-/// Localized display label for a progression difficulty tier.
+/// Localized display label for a craft difficulty tier.
 fn tier_label(lang: &Language, tier: Tier) -> &'static str {
     match (lang, tier) {
         (Language::Chinese, Tier::Sprout) => "萌新",
@@ -132,6 +198,18 @@ fn tier_label(lang: &Language, tier: Tier) -> &'static str {
     }
 }
 
+/// Short localized description of each craft tier (zero F2P terms, zero tofu glyphs).
+fn tier_description(lang: &Language, tier: Tier) -> &'static str {
+    match (lang, tier) {
+        (Language::Chinese, Tier::Sprout) => "大号字体 · 免费三步提示与温和防卡死引导",
+        (Language::English, Tier::Sprout) => "Large readable text · Free hints & gentle idle nudges",
+        (Language::Chinese, Tier::Artisan) => "经典手感 · 免费三步提示与标准节奏",
+        (Language::English, Tier::Artisan) => "Classic feel · Free progressive hints & balanced pacing",
+        (Language::Chinese, Tier::Master) => "自律挑战 · 仅保留 L1/L2 轻提示，禁用剧透与自动解法",
+        (Language::English, Tier::Master) => "No-spoiler challenge · L1/L2 nudges only, L3/L4 disabled",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{fresh_app, fresh_app_with_dir, TempTestDir};
@@ -139,22 +217,21 @@ mod tests {
     use crate::meta::MetaState;
 
     #[test]
-    fn select_tier_startup_checkin_and_language_guard() {
+    fn select_tier_theme_toggle_and_language_guard() {
         let mut app = fresh_app();
+
+        // Sunlit default & ToggleTheme switches Sunlit <-> Walnut.
+        assert_eq!(app.meta.theme, ThemeMode::Sunlit);
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.meta.theme, ThemeMode::Walnut);
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.meta.theme, ThemeMode::Sunlit);
 
         // Tier switcher updates meta.tier.
         let _ = app.update(Message::SelectTier(Tier::Master));
         assert_eq!(app.meta.tier, Tier::Master);
         let _ = app.update(Message::SelectTier(Tier::Artisan));
         assert_eq!(app.meta.tier, Tier::Artisan);
-
-        // Startup check-in awards coins once per day and stores checkin_bonus.
-        let coins_before = app.meta.profile.coins;
-        let bonus = app.run_startup_checkin();
-        assert_eq!(bonus, 5);
-        assert_eq!(app.checkin_bonus, 5);
-        assert_eq!(app.meta.profile.coins, coins_before + 5);
-        assert_eq!(app.run_startup_checkin(), 0, "same-day check-in awards 0");
 
         // Language toggle is blocked when no CJK font is available.
         app.meta.cjk_available = false;
@@ -178,36 +255,44 @@ mod tests {
         assert_eq!(app.meta.language, Language::Chinese);
         assert!(app.meta.sound_enabled);
         assert_eq!(app.meta.tier, Tier::Sprout);
+        assert_eq!(app.meta.theme, ThemeMode::Sunlit);
 
-        // Toggle language (Chinese -> English), toggle sound (true -> false), switch tier (-> Master).
+        // Toggle language (Chinese -> English), sound (true -> false), theme (Sunlit -> Walnut), tier (-> Master).
         let _ = app.update(Message::ToggleLanguage);
         let _ = app.update(Message::ToggleSound);
+        let _ = app.update(Message::ToggleTheme);
         let _ = app.update(Message::SelectTier(Tier::Master));
 
         assert_eq!(app.meta.language, Language::English);
         assert!(!app.meta.sound_enabled);
+        assert_eq!(app.meta.theme, ThemeMode::Walnut);
         assert_eq!(app.meta.tier, Tier::Master);
         assert!(
             dir.path().join("settings.json").exists(),
             "UI settings toggles must persist settings.json"
         );
 
-        // Reload from the same temp dir and verify all three persisted values round-trip.
+        // Reload from the same temp dir and verify all four persisted values round-trip.
         let reloaded = MetaState::with_data_dir_and_cjk(Some(dir.path()), true);
         assert_eq!(reloaded.language, Language::English);
         assert!(!reloaded.sound_enabled);
+        assert_eq!(reloaded.theme, ThemeMode::Walnut);
         assert_eq!(reloaded.tier, Tier::Master);
 
-        // Toggle language back to Chinese and verify persistence.
+        // Toggle theme back to Sunlit and language back to Chinese and verify persistence.
+        let _ = app.update(Message::ToggleTheme);
         let _ = app.update(Message::ToggleLanguage);
+        assert_eq!(app.meta.theme, ThemeMode::Sunlit);
         assert_eq!(app.meta.language, Language::Chinese);
         let reloaded_zh = MetaState::with_data_dir_and_cjk(Some(dir.path()), true);
+        assert_eq!(reloaded_zh.theme, ThemeMode::Sunlit);
         assert_eq!(reloaded_zh.language, Language::Chinese);
 
-        // Reload without CJK font falls back to English.
+        // Reload without CJK font falls back to English while preserving sound/tier/theme.
         let reloaded_no_cjk = MetaState::with_data_dir_and_cjk(Some(dir.path()), false);
         assert_eq!(reloaded_no_cjk.language, Language::English);
         assert!(!reloaded_no_cjk.sound_enabled);
+        assert_eq!(reloaded_no_cjk.theme, ThemeMode::Sunlit);
         assert_eq!(reloaded_no_cjk.tier, Tier::Master);
     }
 }

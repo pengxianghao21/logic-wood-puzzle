@@ -14,7 +14,8 @@ use super::animation::{
 use super::block::{Block, BlockType};
 use super::board::Board;
 use super::creative::CreativePattern;
-use crate::core::HintLevel;
+use super::hint::TilingHintProvider;
+use crate::core::{HintLevel, HintResult};
 use crate::meta::MetaState;
 
 /// Tiling game mode (internal to the tiling game, NOT the GameKind selection layer).
@@ -62,6 +63,12 @@ pub struct TilingState {
     pub board: Board,
     pub tray_blocks: Vec<(usize, Block)>,
     pub dragging: Option<DragState>,
+    /// Currently focused/selected block id in the tray or while dragging
+    /// (drives on-screen Rotate/Flip buttons and keyboard rotation fallback).
+    pub selected_block: Option<usize>,
+    /// Cached first-piece cells for the zero-text `Ladder(Level1)` visual guide
+    /// so rendering never invokes the solver per frame.
+    starter_guide_cache: Option<Vec<(usize, usize)>>,
     pub hint_highlight: Option<HintHighlight>,
     pub hint_level: u8,
     /// Monotonic highest hint tier actively used in the current game.
@@ -106,6 +113,8 @@ impl TilingState {
             board: Board::new(12),
             tray_blocks: Vec::new(),
             dragging: None,
+            selected_block: None,
+            starter_guide_cache: None,
             hint_highlight: None,
             hint_level: 0,
             max_hint_used: None,
@@ -161,6 +170,8 @@ impl TilingState {
         self.mode = mode;
         self.phase = GamePhase::Playing;
         self.dragging = None;
+        self.selected_block = None;
+        self.starter_guide_cache = None;
         self.hint_highlight = None;
         self.hint_level = 0;
         self.max_hint_used = None;
@@ -188,6 +199,105 @@ impl TilingState {
 
         self.board = Board::new(active_cols);
         self.tray_blocks = blocks.into_iter().enumerate().collect();
+        self.starter_guide_cache = if mode == GameMode::Ladder(LadderLevel::Level1) {
+            Self::compute_starter_guide_cells(&self.board, &self.tray_blocks)
+        } else {
+            None
+        };
+    }
+
+    fn compute_starter_guide_cells(board: &Board, remaining: &[(usize, Block)]) -> Option<Vec<(usize, usize)>> {
+        match TilingHintProvider::l3_exact(board, remaining) {
+            HintResult::Ok(exact) => {
+                let mut cells = Vec::with_capacity(exact.block.cells.len());
+                for &(dr, dc) in &exact.block.cells {
+                    let r = exact.origin.row as i8 + dr;
+                    let c = exact.origin.col as i8 + dc;
+                    if r < 0 || c < 0 {
+                        return None;
+                    }
+                    let (ru, cu) = (r as usize, c as usize);
+                    if ru >= board.rows || cu >= board.active_cols {
+                        return None;
+                    }
+                    cells.push((ru, cu));
+                }
+                cells.sort_unstable();
+                (!cells.is_empty()).then_some(cells)
+            }
+            HintResult::DeadEnd => None,
+        }
+    }
+
+    /// Rotate the active dragging block if dragging; otherwise rotate `selected_block`
+    /// (falling back to the first unplaced tray block) in place. Returns `true` if a
+    /// block was rotated so the UI can trigger `SoundEffect::Rotate`.
+    #[allow(dead_code)] // Consumed by v0.3 UI on-screen Rotate button
+    pub fn rotate_selected_block(&mut self) -> bool {
+        if self.phase != GamePhase::Playing {
+            return false;
+        }
+        if let Some(ref mut drag) = self.dragging {
+            drag.block.rotate_cw();
+            self.selected_block = Some(drag.block_id);
+            return true;
+        }
+        if let Some(target_id) = self.selected_block {
+            if let Some((_, block)) = self.tray_blocks.iter_mut().find(|(id, _)| *id == target_id) {
+                block.rotate_cw();
+                return true;
+            }
+        }
+        if let Some((first_id, block)) = self.tray_blocks.first_mut() {
+            self.selected_block = Some(*first_id);
+            block.rotate_cw();
+            return true;
+        }
+        self.selected_block = None;
+        false
+    }
+
+    /// Flip the active dragging block horizontally if dragging; otherwise flip
+    /// `selected_block` (falling back to the first unplaced tray block) in place.
+    /// Returns `true` if a block was flipped so the UI can trigger `SoundEffect::Rotate`.
+    #[allow(dead_code)] // Consumed by v0.3 UI on-screen Flip button
+    pub fn flip_selected_block(&mut self) -> bool {
+        if self.phase != GamePhase::Playing {
+            return false;
+        }
+        if let Some(ref mut drag) = self.dragging {
+            drag.block.flip_horizontal();
+            self.selected_block = Some(drag.block_id);
+            return true;
+        }
+        if let Some(target_id) = self.selected_block {
+            if let Some((_, block)) = self.tray_blocks.iter_mut().find(|(id, _)| *id == target_id) {
+                block.flip_horizontal();
+                return true;
+            }
+        }
+        if let Some((first_id, block)) = self.tray_blocks.first_mut() {
+            self.selected_block = Some(*first_id);
+            block.flip_horizontal();
+            return true;
+        }
+        self.selected_block = None;
+        false
+    }
+
+    /// Returns cached board cells for the first starter piece in `Ladder(Level1)` when
+    /// the board is still empty and playing, enabling a zero-text visual drop guide
+    /// without re-running the solver per frame.
+    #[allow(dead_code)] // Consumed by v0.3 UI canvas starter ghost
+    pub fn starter_guide_cells(&self) -> Option<Vec<(usize, usize)>> {
+        if self.phase == GamePhase::Playing
+            && self.mode == GameMode::Ladder(LadderLevel::Level1)
+            && self.board.placed_blocks.is_empty()
+        {
+            self.starter_guide_cache.clone()
+        } else {
+            None
+        }
     }
 
     pub fn ladder_config(level: &LadderLevel) -> (usize, Vec<Block>) {
@@ -282,6 +392,8 @@ impl TilingState {
         self.board.clear();
         self.tray_blocks.clear();
         self.dragging = None;
+        self.selected_block = None;
+        self.starter_guide_cache = None;
         self.hint_highlight = None;
         self.hint_level = 0;
         self.max_hint_used = None;
@@ -307,6 +419,8 @@ impl TilingState {
         self.mode = GameMode::FreePlay;
         self.phase = GamePhase::Playing;
         self.dragging = None;
+        self.selected_block = None;
+        self.starter_guide_cache = None;
         self.hint_highlight = None;
         self.hint_level = 0;
         self.max_hint_used = None;
@@ -483,6 +597,9 @@ impl TilingState {
                         if let Some(idx) = self.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                             self.tray_blocks.remove(idx);
                         }
+                        if self.selected_block == Some(block_id) {
+                            self.selected_block = None;
+                        }
                     }
                 }
             }
@@ -504,6 +621,9 @@ impl TilingState {
                 } => {
                     if let Some(idx) = self.tray_blocks.iter().position(|(id, _)| *id == block_id) {
                         self.tray_blocks.remove(idx);
+                    }
+                    if self.selected_block == Some(block_id) {
+                        self.selected_block = None;
                     }
                     self.board.try_place(block_id, &block, origin);
                     if self.mode != GameMode::FreePlay && self.board.is_full() {
@@ -797,5 +917,177 @@ mod tests {
         fresh.timer_offset_secs = 1800.0;
         fresh.tick_timer(&mut meta);
         assert!(meta.show_break_reminder, "rebased reminder should fire at 30 minutes");
+    }
+
+    #[test]
+    fn test_rotate_selected_block_dragging_selected_and_fallback() {
+        let mut state = TilingState::new();
+        // Not playing -> no-op.
+        assert!(!state.rotate_selected_block());
+
+        state.start_game(GameMode::FullBoard);
+        assert_eq!(state.selected_block, None);
+
+        // 1. With selected_block == None, falls back to first unplaced tray block.
+        let first_id = state.tray_blocks[0].0;
+        let orig_rot = state.tray_blocks[0].1.rotation;
+        assert!(state.rotate_selected_block());
+        assert_eq!(state.selected_block, Some(first_id));
+        assert_eq!(state.tray_blocks[0].1.rotation, (orig_rot + 1) % 4);
+
+        // 2. Explicit selected_block rotates that specific tray block in place.
+        let chosen_id = state.tray_blocks[3].0;
+        let chosen_orig_cells = state.tray_blocks[3].1.sorted_cells();
+        state.selected_block = Some(chosen_id);
+        assert!(state.rotate_selected_block());
+        assert_eq!(state.tray_blocks[3].1.rotation, 1);
+        for _ in 0..3 {
+            assert!(state.rotate_selected_block());
+        }
+        assert_eq!(state.tray_blocks[3].1.rotation, 0);
+        assert_eq!(state.tray_blocks[3].1.sorted_cells(), chosen_orig_cells);
+
+        // 3. While dragging, rotates the dragged block and tracks its id.
+        let (drag_id, drag_block) = state.tray_blocks.remove(2);
+        state.dragging = Some(DragState {
+            block_id: drag_id,
+            block: drag_block,
+            cursor_pos: (100.0, 100.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(2),
+        });
+        assert!(state.rotate_selected_block());
+        assert_eq!(state.selected_block, Some(drag_id));
+        assert_eq!(state.dragging.as_ref().unwrap().block.rotation, 1);
+        state.dragging = None;
+
+        // 4. Stale selected_block (not in tray) falls back to first unplaced tray block.
+        state.selected_block = Some(9999);
+        let fallback_id = state.tray_blocks[0].0;
+        let fallback_rot_before = state.tray_blocks[0].1.rotation;
+        assert!(state.rotate_selected_block());
+        assert_eq!(state.selected_block, Some(fallback_id));
+        assert_eq!(state.tray_blocks[0].1.rotation, (fallback_rot_before + 1) % 4);
+
+        // 5. Empty tray returns false and clears selected_block.
+        state.tray_blocks.clear();
+        assert!(!state.rotate_selected_block());
+        assert_eq!(state.selected_block, None);
+
+        // 6. reset and new_game clear selected_block.
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        state.selected_block = Some(state.tray_blocks[0].0);
+        state.reset();
+        assert_eq!(state.selected_block, None);
+        state.selected_block = Some(state.tray_blocks[0].0);
+        state.new_game();
+        assert_eq!(state.selected_block, None);
+    }
+
+    #[test]
+    fn test_flip_selected_block_dragging_selected_and_fallback() {
+        let mut state = TilingState::new();
+        assert!(!state.flip_selected_block());
+
+        state.start_game(GameMode::FullBoard);
+        // Pick an asymmetric block (e.g. BlockType::E) so flip changes shape visibly.
+        let e_idx = state
+            .tray_blocks
+            .iter()
+            .position(|(_, b)| b.block_type == BlockType::E)
+            .expect("inventory contains BlockType::E");
+        let e_id = state.tray_blocks[e_idx].0;
+        let orig_cells = state.tray_blocks[e_idx].1.sorted_cells();
+        state.selected_block = Some(e_id);
+
+        assert!(state.flip_selected_block());
+        assert!(state.tray_blocks[e_idx].1.flipped);
+        assert_ne!(state.tray_blocks[e_idx].1.sorted_cells(), orig_cells);
+
+        // Flipping twice restores original shape.
+        assert!(state.flip_selected_block());
+        assert!(!state.tray_blocks[e_idx].1.flipped);
+        assert_eq!(state.tray_blocks[e_idx].1.sorted_cells(), orig_cells);
+
+        // Fallback when selected_block is None picks first unplaced block.
+        state.selected_block = None;
+        let first_id = state.tray_blocks[0].0;
+        assert!(state.flip_selected_block());
+        assert_eq!(state.selected_block, Some(first_id));
+        assert!(state.tray_blocks[0].1.flipped);
+
+        // Dragging takes precedence over tray selection.
+        let (drag_id, drag_block) = state.tray_blocks.remove(e_idx);
+        state.dragging = Some(DragState {
+            block_id: drag_id,
+            block: drag_block,
+            cursor_pos: (40.0, 40.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(e_idx),
+        });
+        assert!(state.flip_selected_block());
+        assert_eq!(state.selected_block, Some(drag_id));
+        assert!(state.dragging.as_ref().unwrap().block.flipped);
+
+        // Empty tray with no drag returns false.
+        state.dragging = None;
+        state.tray_blocks.clear();
+        assert!(!state.flip_selected_block());
+        assert_eq!(state.selected_block, None);
+    }
+
+    #[test]
+    fn test_starter_guide_cells_lv1_cached_and_clears_after_first_placement() {
+        let mut state = TilingState::new();
+        assert_eq!(state.starter_guide_cells(), None);
+
+        // Ladder Level 1 (6x4) caches a valid first starter piece outline.
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        let guide = state
+            .starter_guide_cells()
+            .expect("Lv1 empty playing board must expose starter guide cells");
+        assert!(!guide.is_empty());
+        for &(r, c) in &guide {
+            assert!(r < state.board.rows, "guide row {r} out of bounds");
+            assert!(c < state.board.active_cols, "guide col {c} out of bounds");
+        }
+        // Repeated queries return identical cached cells.
+        assert_eq!(state.starter_guide_cells(), Some(guide.clone()));
+
+        // Placing any block hides the starter guide immediately.
+        let (bid, blk) = state.tray_blocks.remove(0);
+        assert!(state.board.try_place(bid, &blk, BoardPos { row: 0, col: 0 }));
+        assert_eq!(state.starter_guide_cells(), None);
+
+        // Removing the block back to an empty board restores the cached guide.
+        let removed = state.board.remove_block(bid).expect("placed block exists");
+        state.tray_blocks.insert(0, (removed.block_id, removed.block));
+        assert_eq!(state.starter_guide_cells(), Some(guide.clone()));
+
+        // Won phase suppresses the starter guide even if board is empty.
+        state.phase = GamePhase::Won;
+        assert_eq!(state.starter_guide_cells(), None);
+
+        // Non-Level1 modes must not show the Lv1 starter guide.
+        for mode in [
+            GameMode::Ladder(LadderLevel::Level2),
+            GameMode::FullBoard,
+            GameMode::FreePlay,
+        ] {
+            state.start_game(mode);
+            assert_eq!(
+                state.starter_guide_cells(),
+                None,
+                "mode {mode:?} must not show Lv1 starter guide"
+            );
+        }
+
+        // Creative mode and new_game also clear the starter guide.
+        state.start_creative(CreativePattern::Heart);
+        assert_eq!(state.starter_guide_cells(), None);
+        state.new_game();
+        assert_eq!(state.starter_guide_cells(), None);
     }
 }

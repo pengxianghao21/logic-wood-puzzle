@@ -1,27 +1,27 @@
-// Tiling Puzzle views, tutorial, pattern selection, update handlers, and solver lifecycle.
+// Tiling Puzzle views, on-screen Rotate/Flip workbench, free progressive hints, solver lifecycle,
+// and Victory Stamp Ceremony.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, text, Canvas};
-use iced::{Element, Length, Task};
+use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas};
+use iced::{Alignment, Element, Length, Task};
 
 use crate::core::{
-    deadlock_threshold, star_from_hint_max, CompletionReport, GameKind, HintLevel, Language, ProgressionSink, Tier,
+    deadlock_threshold, hint_cost, star_from_hint_max, CompletionReport, GameKind, HintLevel, Language,
+    ProgressionSink, Tier,
 };
 use crate::games::tiling::solver::CancelFlag;
 use crate::games::tiling::{
     snap_to_grid, Block, BoardPos, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey,
     LadderLevel, PlaceAnimation, SolutionAnimation, Solver, TilingHintProvider, TilingInput, TilingState, TutorialStep,
-    UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, TRAY_COLUMNS, TRAY_COL_WIDTH, TRAY_OFFSET_X,
+    UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE,
 };
 use crate::sound::{self, SoundEffect};
 
-use super::{
-    btn_lang_button, dark_wood_page_style, dark_wood_panel_style, format_stars, Message, PuzzleApp, SolveResult,
-    SolverKind, SolverTaskState, ACCENT_GOLD, MODAL_BORDER, TEXT_CREAM, TEXT_ERROR, TEXT_MUTED, TEXT_SUCCESS,
-};
+use super::svg_assets::{themed_icon, UiIcon};
+use super::{format_stars, theme, type_scale, Message, PuzzleApp, SolveResult, SolverKind, SolverTaskState};
 
 /// Ordered list of all 5 Tiling Ladder challenge levels.
 const ALL_LADDER_LEVELS: [LadderLevel; 5] = [
@@ -33,7 +33,7 @@ const ALL_LADDER_LEVELS: [LadderLevel; 5] = [
 ];
 
 impl PuzzleApp {
-    /// Compute the board snap position for a dragged block centered at canvas pixel `(x, y)`.
+    /// Compute the board snap position for a dragged block centered at canonical pixel `(x, y)`.
     fn compute_drag_snap(&self, block: &Block, x: f32, y: f32) -> Option<BoardPos> {
         let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
         let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
@@ -58,16 +58,14 @@ impl PuzzleApp {
         }
     }
 
-    /// Whether a board completion should trigger level-completion (coin/star
-    /// award). FreePlay (creative sandbox) never awards — it's not a challenge.
+    /// Whether a board completion should trigger level-completion (stamp/star award).
+    /// FreePlay (creative sandbox) never awards — it is not a challenge.
     fn awards_completion(&self, is_win: bool) -> bool {
         is_win && self.tiling.mode != GameMode::FreePlay
     }
 
-    /// Complete the current tiling level via the single meta entry point
-    /// (`MetaState::complete_level`). `auto_solved` marks an L4 SolutionAnim
-    /// completion (0★); otherwise `hint_max` is read from the monotonic
-    /// `self.tiling.max_hint_used` (never reset on drag, unaffected by passive nudges).
+    /// Complete the current tiling level via `MetaState::complete_level` and capture
+    /// `MetaDelta` for the Victory Stamp Ceremony.
     fn complete_tiling_level(&mut self, auto_solved: bool) {
         if auto_solved {
             self.tiling.record_hint_used(HintLevel::L4);
@@ -84,7 +82,8 @@ impl PuzzleApp {
             hint_max,
             tier: self.meta.tier,
         };
-        self.meta.complete_level(report);
+        let delta = self.meta.complete_level(report);
+        self.last_meta_delta = Some(delta);
         self.tiling.phase = GamePhase::Won;
         self.tiling.spawn_win_particles();
         if self.meta.sound_enabled {
@@ -92,8 +91,9 @@ impl PuzzleApp {
         }
     }
 
-    /// Celebrate completing a Creative Mode pattern without awarding coins or stars.
+    /// Celebrate completing a Creative Mode pattern without awarding stamps or stars.
     fn complete_creative_tiling(&mut self) {
+        self.last_meta_delta = None;
         self.tiling.phase = GamePhase::Won;
         self.tiling.spawn_win_particles();
         if self.meta.sound_enabled {
@@ -101,12 +101,9 @@ impl PuzzleApp {
         }
     }
 
-    /// Escalating hint: L1 (nudge) → L2 (direction) → L3 (exact). L1/L2 are
-    /// instant heuristics; L3 spawns the background solver. Each level is
-    /// resolved via `resolve_hint` (pure) first: if a downgrade lands on the
-    /// already-shown level, no charge / no re-compute — just a "downgraded"
-    /// message so the user isn't silently re-charged for the same hint. L1/L2
-    /// charged via `charge_hint` (tier cost/downgrade). FreePlay caps at L2.
+    /// Free progressive hint: L1 (nudge) → L2 (direction) → L3 (exact).
+    /// Zero coin cost across all tiers; `Tier::Master` disables L3 (no-spoiler mode);
+    /// FreePlay caps at L2.
     pub(super) fn handle_request_hint(&mut self) -> Task<Message> {
         if self.solver_task.is_some() {
             return Task::none();
@@ -121,25 +118,10 @@ impl PuzzleApp {
             2 => HintLevel::L2,
             _ => HintLevel::L3,
         };
-        // Resolve (pure, no deduction) first so we can detect a downgrade to
-        // the already-shown level and avoid silently re-charging for it.
         let Some(resolved) = crate::core::resolve_hint(requested, self.meta.tier, self.meta.profile.coins) else {
             self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDisabled).to_string());
             return Task::none();
         };
-        let resolved_ord = match resolved {
-            HintLevel::L1 => 1u8,
-            HintLevel::L2 => 2,
-            HintLevel::L3 => 3,
-            HintLevel::L4 => 4,
-        };
-        if resolved_ord <= self.tiling.hint_level {
-            // Downgrade landed on (or below) the already-shown level: the user
-            // gains nothing new. Don't charge, don't re-compute, just explain.
-            self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::HintDowngraded).to_string());
-            return Task::none();
-        }
-        // Actual escalation: charge the resolved level (deducts coins).
         let charged = self.meta.charge_hint(resolved, self.meta.tier);
         debug_assert_eq!(charged, Some(resolved), "resolve_hint and charge_hint disagreed");
         self.tiling.hint_count = self.tiling.hint_count.saturating_add(1);
@@ -181,7 +163,6 @@ impl PuzzleApp {
                 }
                 Task::none()
             }
-            // L4 is never requested here (cap ≤ 3); it goes through handle_request_solution.
             HintLevel::L3 => {
                 self.tiling.hint_level = 3;
                 self.spawn_solver_task(SolverKind::Hint)
@@ -190,8 +171,8 @@ impl PuzzleApp {
         }
     }
 
-    /// L4 auto-solve: full solution animation. Disabled in FreePlay (no solve
-    /// target) and at Master tier. Charges via the meta seam.
+    /// L4 auto-solve: full solution animation (free escape hatch).
+    /// Disabled in FreePlay (no solve target) and at Master tier.
     pub(super) fn handle_request_solution(&mut self) -> Task<Message> {
         if self.solver_task.is_some() {
             return Task::none();
@@ -242,6 +223,7 @@ impl PuzzleApp {
 
     pub(super) fn handle_tiling_select_mode(&mut self, mode: GameMode) {
         self.cancel_active_solver();
+        self.last_meta_delta = None;
         self.ladder_select = false;
         self.pattern_select = false;
         self.tiling.start_game(mode);
@@ -249,6 +231,7 @@ impl PuzzleApp {
 
     pub(super) fn handle_tiling_reset(&mut self) {
         self.cancel_active_solver();
+        self.last_meta_delta = None;
         self.tiling.reset();
     }
 
@@ -259,9 +242,26 @@ impl PuzzleApp {
             self.tiling.save_game(&self.meta);
         }
         self.tiling.new_game();
+        self.last_meta_delta = None;
         self.pattern_select = false;
         self.ladder_select = false;
+        self.show_settings = false;
         self.on_home = true;
+    }
+
+    /// Return from Tiling Playing / Won back to Tiling Mode Selection (saving in-progress play).
+    pub(super) fn handle_tiling_back_to_modes(&mut self) {
+        self.cancel_active_solver();
+        if self.tiling.phase == GamePhase::Playing {
+            self.tiling.save_game(&self.meta);
+        }
+        self.tiling.new_game();
+        self.last_meta_delta = None;
+        self.pattern_select = false;
+        self.ladder_select = false;
+        self.show_settings = false;
+        self.meta.show_help = false;
+        self.on_home = false;
     }
 
     pub(super) fn handle_tiling_undo(&mut self) {
@@ -320,6 +320,7 @@ impl PuzzleApp {
     }
 
     pub(super) fn handle_select_creative_pattern(&mut self, pattern: CreativePattern) {
+        self.last_meta_delta = None;
         self.pattern_select = false;
         self.ladder_select = false;
         self.tiling.start_creative(pattern);
@@ -335,6 +336,7 @@ impl PuzzleApp {
                 LadderLevel::Level5 => None,
             };
             if let Some(next_level) = next {
+                self.last_meta_delta = None;
                 self.tiling.start_game(GameMode::Ladder(next_level));
             }
         }
@@ -346,6 +348,7 @@ impl PuzzleApp {
         self.tiling.status_message = None;
         if let Some(idx) = self.tiling.tray_blocks.iter().position(|(id, _)| *id == block_id) {
             let (id, block) = self.tiling.tray_blocks.remove(idx);
+            self.tiling.selected_block = Some(id);
             let snap_pos = self.compute_drag_snap(&block, x, y);
             self.tiling.dragging = Some(DragState {
                 block_id: id,
@@ -363,6 +366,7 @@ impl PuzzleApp {
         self.tiling.hint_level = 0;
         self.tiling.status_message = None;
         if let Some(placed) = self.tiling.board.remove_block(block_id) {
+            self.tiling.selected_block = Some(placed.block_id);
             self.tiling.undo_stack.push(UndoAction::Remove {
                 block_id: placed.block_id,
                 block: placed.block.clone(),
@@ -383,6 +387,7 @@ impl PuzzleApp {
 
     pub(super) fn handle_return_block_to_tray(&mut self, block_id: usize) {
         if let Some(placed) = self.tiling.board.remove_block(block_id) {
+            self.tiling.selected_block = Some(placed.block_id);
             self.tiling.undo_stack.push(UndoAction::Remove {
                 block_id: placed.block_id,
                 block: placed.block.clone(),
@@ -407,6 +412,7 @@ impl PuzzleApp {
         if let Some(drag) = self.tiling.dragging.take() {
             if let Some(snap) = drag.snap_pos {
                 if self.tiling.board.try_place(drag.block_id, &drag.block, snap) {
+                    self.tiling.selected_block = None;
                     self.tiling.undo_stack.push(UndoAction::Place {
                         block_id: drag.block_id,
                         block: drag.block.clone(),
@@ -438,25 +444,43 @@ impl PuzzleApp {
                     }
                     let idx = drag.tray_index.unwrap_or(self.tiling.tray_blocks.len());
                     let idx = idx.min(self.tiling.tray_blocks.len());
+                    self.tiling.selected_block = Some(drag.block_id);
                     self.tiling.tray_blocks.insert(idx, (drag.block_id, drag.block));
                 }
             } else {
                 let idx = drag.tray_index.unwrap_or(self.tiling.tray_blocks.len());
                 let idx = idx.min(self.tiling.tray_blocks.len());
+                self.tiling.selected_block = Some(drag.block_id);
                 self.tiling.tray_blocks.insert(idx, (drag.block_id, drag.block));
             }
         }
     }
 
     pub(super) fn handle_rotate_block(&mut self) {
-        if let Some(ref mut drag) = self.tiling.dragging {
-            drag.block.rotate_cw();
+        if self.tiling.rotate_selected_block() {
+            if let Some((block, (x, y))) = self.tiling.dragging.as_ref().map(|d| (d.block.clone(), d.cursor_pos)) {
+                let snap = self.compute_drag_snap(&block, x, y);
+                if let Some(ref mut drag) = self.tiling.dragging {
+                    drag.snap_pos = snap;
+                }
+            }
+            if self.meta.sound_enabled {
+                sound::play(SoundEffect::Rotate);
+            }
         }
     }
 
     pub(super) fn handle_flip_block(&mut self) {
-        if let Some(ref mut drag) = self.tiling.dragging {
-            drag.block.flip_horizontal();
+        if self.tiling.flip_selected_block() {
+            if let Some((block, (x, y))) = self.tiling.dragging.as_ref().map(|d| (d.block.clone(), d.cursor_pos)) {
+                let snap = self.compute_drag_snap(&block, x, y);
+                if let Some(ref mut drag) = self.tiling.dragging {
+                    drag.snap_pos = snap;
+                }
+            }
+            if self.meta.sound_enabled {
+                sound::play(SoundEffect::Rotate);
+            }
         }
     }
 
@@ -467,6 +491,9 @@ impl PuzzleApp {
             let origin = placed.origin;
             if self.tiling.board.is_valid_placement(&block, origin) {
                 self.tiling.board.try_place(placed.block_id, &block, origin);
+                if self.meta.sound_enabled {
+                    sound::play(SoundEffect::Rotate);
+                }
                 if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
                     self.complete_creative_tiling();
                 }
@@ -486,6 +513,9 @@ impl PuzzleApp {
             let origin = placed.origin;
             if self.tiling.board.is_valid_placement(&block, origin) {
                 self.tiling.board.try_place(placed.block_id, &block, origin);
+                if self.meta.sound_enabled {
+                    sound::play(SoundEffect::Rotate);
+                }
                 if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
                     self.complete_creative_tiling();
                 }
@@ -522,7 +552,6 @@ impl PuzzleApp {
                         origin: pos,
                     });
                     self.tiling.record_hint_used(HintLevel::L3);
-                    // hint_level already 3 (set when L3 was requested).
                 } else {
                     self.tiling.status_message = Some(I18n::t(&self.meta.language, I18nKey::BoardFull).to_string());
                 }
@@ -592,8 +621,6 @@ impl PuzzleApp {
         self.tiling.show_deadlock_nudge = false;
     }
 
-    /// Flip the cancel flag and drop the local task handle; any *Done message
-    /// arriving afterwards is no-op'd because its token no longer matches.
     pub(super) fn cancel_active_solver(&mut self) {
         if let Some(task) = self.solver_task.take() {
             task.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -604,8 +631,6 @@ impl PuzzleApp {
         self.solver_task.as_ref().is_some_and(|t| t.token == token)
     }
 
-    /// Spawn a background solver task: clone board + remaining blocks, run via
-    /// tokio::spawn_blocking, and deliver SolveDone/HintDone on completion.
     fn spawn_solver_task(&mut self, kind: SolverKind) -> Task<Message> {
         self.solver_token_seq = self.solver_token_seq.wrapping_add(1);
         let token = self.solver_token_seq;
@@ -633,8 +658,6 @@ impl PuzzleApp {
             })
             .await;
 
-            // spawn_blocking returns Err only on thread panic; treat as Cancelled
-            // so the UI never crashes.
             join_result.unwrap_or(SolveResult::Cancelled)
         };
 
@@ -651,10 +674,14 @@ impl PuzzleApp {
         }
     }
 
-    // === Tiling views ===
+    // === Tiling Views (Sunlit / Walnut Wooden Craft) ===
 
     pub(super) fn view_tutorial(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
+
         let step_key = match self.tiling.phase {
             GamePhase::Tutorial(TutorialStep::Welcome) => I18nKey::TutorialWelcome,
             GamePhase::Tutorial(TutorialStep::Rotate) => I18nKey::TutorialRotate,
@@ -679,234 +706,542 @@ impl PuzzleApp {
             I18n::t(lang, I18nKey::TutorialNext)
         };
 
-        let content = column![
-            text(I18n::t(lang, I18nKey::Title)).size(32).color(TEXT_CREAM),
-            text(progress).size(14).color(TEXT_CREAM),
-            text(I18n::t(lang, step_key)).size(18).color(TEXT_CREAM),
-            button(text(next_label).size(16))
-                .padding([10, 24])
-                .on_press(Message::TutorialNext),
-            button(text(I18n::t(lang, I18nKey::TutorialSkip)).size(13))
-                .padding([6, 14])
-                .on_press(Message::TutorialSkip),
-        ]
-        .spacing(16)
-        .align_x(iced::Alignment::Center);
+        let modal = container(
+            column![
+                text(I18n::t(lang, I18nKey::Title)).size(ts.h1).color(p.ink_primary),
+                text(progress).size(ts.caption).color(p.ink_secondary),
+                text(I18n::t(lang, step_key)).size(ts.body).color(p.ink_primary),
+                button(text(next_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 28])
+                    .style(theme::primary_button(mode))
+                    .on_press(Message::TutorialNext),
+                button(text(I18n::t(lang, I18nKey::TutorialSkip)).size(ts.caption))
+                    .padding([8, 16])
+                    .style(theme::ghost_button(mode))
+                    .on_press(Message::TutorialSkip),
+            ]
+            .spacing(16)
+            .align_x(Alignment::Center),
+        )
+        .padding(32)
+        .style(theme::wooden_modal_style(mode));
 
-        container(content)
+        container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(dark_wood_page_style)
+            .style(theme::tabletop_page_style(mode))
             .into()
     }
 
     pub(super) fn view_mode_selection(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
         let has_save = self.has_save_file();
 
         let game_label = super::home::localized_game_title(lang, GameKind::Tiling);
 
-        let btn_full = button(text(I18n::t(lang, I18nKey::FullBoard)).size(16))
-            .padding([10, 24])
-            .on_press(Message::SelectMode(GameMode::FullBoard));
-        let btn_ladder = button(text(I18n::t(lang, I18nKey::Ladder)).size(16))
-            .padding([10, 24])
-            .on_press(Message::ShowLadderSelect);
-        let btn_free = button(text(I18n::t(lang, I18nKey::FreePlay)).size(16))
-            .padding([10, 24])
-            .on_press(Message::SelectMode(GameMode::FreePlay));
-        let btn_creative = button(text(I18n::t(lang, I18nKey::Creative)).size(16))
-            .padding([10, 24])
-            .on_press(Message::ShowPatternSelect);
-        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
-        let btn_back = button(text(back_label).size(13))
-            .padding([6, 14])
-            .on_press(Message::BackToHome);
-        let btn_lang = btn_lang_button(lang, self.meta.cjk_available);
+        let top_bar = container(
+            row![
+                button(
+                    row![
+                        themed_icon(UiIcon::Back, 18.0, p.ink_primary),
+                        text(I18n::t(lang, I18nKey::BackToHome))
+                            .size(ts.toolbar)
+                            .color(p.ink_primary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 14])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::BackToHome),
+                text(game_label).size(ts.h2).color(p.ink_primary),
+                horizontal_space(),
+                self.view_global_controls(false),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(theme::toolbar_strip_style(mode));
 
-        let mut content = column![
-            text(game_label).size(28).color(TEXT_CREAM),
-            text(I18n::t(lang, I18nKey::SelectMode)).size(18).color(TEXT_CREAM),
-            btn_full,
-            btn_ladder,
-            btn_free,
-            btn_creative,
+        let ladder_stamps = ALL_LADDER_LEVELS
+            .iter()
+            .filter(|lvl| {
+                self.meta
+                    .profile
+                    .has_stamp(&TilingState::mode_key(&GameMode::Ladder(**lvl)))
+            })
+            .count();
+        let full_stars = self
+            .meta
+            .profile
+            .stars_for(&TilingState::mode_key(&GameMode::FullBoard));
+
+        let ladder_sub = match lang {
+            Language::Chinese => format!("由浅入深 5 关 · 已盖章 {ladder_stamps}/5"),
+            Language::English => format!("5 progressive stages · {ladder_stamps}/5 stamped"),
+        };
+        let full_sub = match lang {
+            Language::Chinese => {
+                if full_stars > 0 {
+                    format!("经典 19 块满盘 · {}", format_stars(full_stars))
+                } else {
+                    "经典 19 块实木满盘挑战".to_string()
+                }
+            }
+            Language::English => {
+                if full_stars > 0 {
+                    format!("All 19 wooden pieces · {}", format_stars(full_stars))
+                } else {
+                    "All 19 wooden blocks challenge".to_string()
+                }
+            }
+        };
+        let creative_sub = match lang {
+            Language::Chinese => "拼出花朵、小屋等创意木纹图案",
+            Language::English => "Build wooden silhouette patterns",
+        };
+        let free_sub = match lang {
+            Language::Chinese => "无计时自由摆放，随心探索组合",
+            Language::English => "Relaxed sandbox with no timer",
+        };
+
+        let mode_card = |title: &'static str, subtitle: String, msg: Message| -> Element<'_, Message> {
+            button(
+                column![
+                    text(title).size(ts.h2).color(p.ink_primary),
+                    text(subtitle).size(ts.caption).color(p.ink_secondary),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center)
+                .width(Length::Fill),
+            )
+            .width(Length::FillPortion(1))
+            .height(Length::Fixed(104.0))
+            .padding([18, 20])
+            .style(theme::card_button(mode))
+            .on_press(msg)
+            .into()
+        };
+
+        let row_top = row![
+            mode_card(I18n::t(lang, I18nKey::Ladder), ladder_sub, Message::ShowLadderSelect,),
+            mode_card(
+                I18n::t(lang, I18nKey::FullBoard),
+                full_sub,
+                Message::SelectMode(GameMode::FullBoard),
+            ),
         ]
-        .spacing(18)
-        .align_x(iced::Alignment::Center);
+        .spacing(16);
+
+        let row_bot = row![
+            mode_card(
+                I18n::t(lang, I18nKey::Creative),
+                creative_sub.to_string(),
+                Message::ShowPatternSelect,
+            ),
+            mode_card(
+                I18n::t(lang, I18nKey::FreePlay),
+                free_sub.to_string(),
+                Message::SelectMode(GameMode::FreePlay),
+            ),
+        ]
+        .spacing(16);
+
+        let grid = container(column![row_top, row_bot].spacing(16))
+            .max_width(700.0)
+            .width(Length::Fill);
+
+        let mut center = column![
+            text(I18n::t(lang, I18nKey::SelectMode))
+                .size(ts.h1)
+                .color(p.ink_primary),
+            grid,
+        ]
+        .spacing(22)
+        .align_x(Alignment::Center)
+        .width(Length::Fill);
 
         if has_save {
-            let btn_load = button(text(I18n::t(lang, I18nKey::Continue)).size(16))
-                .padding([10, 24])
+            let btn_load = button(text(I18n::t(lang, I18nKey::Continue)).size(ts.body))
+                .height(Length::Fixed(48.0))
+                .padding([10, 28])
+                .style(theme::primary_button(mode))
                 .on_press(Message::LoadGame);
-            content = content.push(btn_load);
+            center = center.push(btn_load);
         }
-        content = content.push(btn_lang);
-        content = content.push(btn_back);
 
-        container(content)
+        let body = container(center)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
-            .style(dark_wood_page_style)
+            .align_y(iced::alignment::Vertical::Center);
+
+        let page = column![top_bar, body]
+            .spacing(12)
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(page)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::tabletop_page_style(mode))
             .into()
     }
 
     pub(super) fn view_ladder_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
+
         let subtitle = match lang {
             Language::Chinese => "选择阶梯关卡",
-            Language::English => "Select Ladder Level",
+            Language::English => "Select Ladder Stage",
         };
 
-        let mut list = column![].spacing(10).align_x(iced::Alignment::Center);
+        let top_bar = container(
+            row![
+                button(
+                    row![
+                        themed_icon(UiIcon::Back, 18.0, p.ink_primary),
+                        text(I18n::t(lang, I18nKey::Back)).size(ts.toolbar).color(p.ink_primary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 14])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::BackFromLadderSelect),
+                text(I18n::t(lang, I18nKey::Ladder)).size(ts.h2).color(p.ink_primary),
+                horizontal_space(),
+                self.view_global_controls(false),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(theme::toolbar_strip_style(mode));
+
+        let mut list = column![].spacing(12).align_x(Alignment::Center);
         for level in ALL_LADDER_LEVELS {
             let key = TilingState::mode_key(&GameMode::Ladder(level));
+            let stamped = self.meta.profile.has_stamp(&key);
             let stars = self.meta.profile.stars.get(&key).copied();
             let best_time = self.meta.best_time(&key);
 
-            let mut label_row = row![text(I18n::level_name(lang, &level)).size(16).color(TEXT_CREAM)]
-                .spacing(12)
-                .align_y(iced::Alignment::Center)
+            let mut label_row = row![].spacing(12).align_y(Alignment::Center);
+            if stamped {
+                label_row = label_row.push(themed_icon(UiIcon::Stamp, 18.0, p.accent_gold));
+            }
+            label_row = label_row
+                .push(text(I18n::level_name(lang, &level)).size(ts.body).color(p.ink_primary))
                 .push(horizontal_space());
 
             if let Some(best_str) = format_ladder_best_time(lang, best_time) {
-                label_row = label_row.push(text(best_str).size(13).color(TEXT_MUTED));
+                label_row = label_row.push(text(best_str).size(ts.caption).color(p.ink_secondary));
             }
             if let Some(s) = stars {
-                label_row = label_row.push(text(format_stars(s)).size(15).color(ACCENT_GOLD));
+                label_row = label_row.push(text(format_stars(s)).size(ts.body).color(p.accent_gold));
             }
 
             let btn = button(label_row)
-                .width(Length::Fixed(360.0))
-                .padding([10, 20])
+                .width(Length::Fixed(460.0))
+                .height(Length::Fixed(56.0))
+                .padding([12, 22])
+                .style(theme::card_button(mode))
                 .on_press(Message::SelectMode(GameMode::Ladder(level)));
             list = list.push(btn);
         }
 
-        let card = container(list).padding(18).style(dark_wood_panel_style(MODAL_BORDER));
-
-        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::Back));
-        let footer = row![
-            button(text(back_label).size(13))
-                .padding([6, 14])
-                .on_press(Message::BackFromLadderSelect),
-            btn_lang_button(lang, self.meta.cjk_available),
+        let center = column![
+            text(subtitle).size(ts.h1).color(p.ink_primary),
+            container(list).padding(18).style(theme::recessed_well_style(mode)),
         ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center);
+        .spacing(16)
+        .align_x(Alignment::Center);
 
-        let content = column![
-            text(I18n::t(lang, I18nKey::Ladder)).size(30).color(TEXT_CREAM),
-            text(subtitle).size(16).color(TEXT_MUTED),
-            card,
-            footer,
-        ]
-        .spacing(14)
-        .align_x(iced::Alignment::Center);
-
-        container(scrollable(
-            container(content)
+        let body = container(scrollable(
+            container(center)
                 .width(Length::Fill)
-                .padding(20)
+                .padding(12)
                 .align_x(iced::alignment::Horizontal::Center),
         ))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center)
-        .style(dark_wood_page_style)
-        .into()
+        .align_y(iced::alignment::Vertical::Center);
+
+        let page = column![top_bar, body]
+            .spacing(10)
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(page)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::tabletop_page_style(mode))
+            .into()
     }
 
     pub(super) fn view_pattern_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mut content = column![
-            text(I18n::t(lang, I18nKey::Creative)).size(32).color(TEXT_CREAM),
-            text(I18n::t(lang, I18nKey::SelectPattern)).size(16).color(TEXT_CREAM),
-        ]
-        .spacing(14)
-        .align_x(iced::Alignment::Center);
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
 
-        for pattern in CreativePattern::all() {
-            let name = pattern.name(lang);
-            let btn = button(text(name).size(15))
-                .padding([8, 20])
-                .on_press(Message::SelectCreativePattern(pattern));
-            content = content.push(btn);
+        let top_bar = container(
+            row![
+                button(
+                    row![
+                        themed_icon(UiIcon::Back, 18.0, p.ink_primary),
+                        text(I18n::t(lang, I18nKey::Back)).size(ts.toolbar).color(p.ink_primary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 14])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::BackFromPatternSelect),
+                text(I18n::t(lang, I18nKey::Creative)).size(ts.h2).color(p.ink_primary),
+                horizontal_space(),
+                self.view_global_controls(false),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(theme::toolbar_strip_style(mode));
+
+        let patterns = CreativePattern::all();
+        let mut grid = column![].spacing(12).align_x(Alignment::Center);
+        for pair in patterns.chunks(2) {
+            let mut r = row![].spacing(14);
+            for pattern in pair {
+                let name = pattern.name(lang);
+                let btn = button(
+                    container(text(name).size(ts.body).color(p.ink_primary))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center),
+                )
+                .width(Length::Fixed(240.0))
+                .height(Length::Fixed(56.0))
+                .padding([10, 18])
+                .style(theme::card_button(mode))
+                .on_press(Message::SelectCreativePattern(pattern.clone()));
+                r = r.push(btn);
+            }
+            grid = grid.push(r);
         }
 
-        let btn_back = button(text(I18n::t(lang, I18nKey::Back)).size(13))
-            .padding([6, 14])
-            .on_press(Message::BackFromPatternSelect);
-        content = content.push(btn_back);
+        let center = column![
+            text(I18n::t(lang, I18nKey::SelectPattern))
+                .size(ts.h1)
+                .color(p.ink_primary),
+            container(grid).padding(20).style(theme::recessed_well_style(mode)),
+        ]
+        .spacing(16)
+        .align_x(Alignment::Center);
 
-        container(content)
+        let body = container(scrollable(
+            container(center)
+                .width(Length::Fill)
+                .padding(12)
+                .align_x(iced::alignment::Horizontal::Center),
+        ))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center);
+
+        let page = column![top_bar, body]
+            .spacing(10)
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center)
-            .style(dark_wood_page_style)
+            .style(theme::tabletop_page_style(mode))
             .into()
     }
 
     pub(super) fn view_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
         let busy = self.solver_task.is_some() || self.tiling.solution_anim.is_some();
+
         let mode_label = match &self.tiling.mode {
             GameMode::FullBoard => I18n::t(lang, I18nKey::FullChallenge).to_string(),
-            GameMode::Ladder(level) => {
-                let lvl = I18n::level_name(lang, level);
-                format!("{} - {lvl}", I18n::t(lang, I18nKey::Ladder))
-            }
+            GameMode::Ladder(level) => I18n::level_name(lang, level).to_string(),
             GameMode::FreePlay => {
                 if let Some(ref pattern) = self.tiling.creative_pattern {
-                    format!("{} - {}", I18n::t(lang, I18nKey::Creative), pattern.name(lang))
+                    pattern.name(lang).to_string()
                 } else {
                     I18n::t(lang, I18nKey::Free).to_string()
                 }
             }
         };
         let timer_str = self.tiling.format_elapsed();
-        let best_str = self.tiling.best_time_for_current(&self.meta).map(|t| {
-            let s = t as u64;
-            format!("{} {:02}:{:02}", I18n::t(lang, I18nKey::BestTime), s / 60, s % 60)
-        });
-        let mut header = row![
-            text(mode_label).size(18).color(TEXT_CREAM),
-            text(timer_str).size(16).color(TEXT_CREAM),
-        ]
-        .spacing(10)
-        .align_y(iced::Alignment::Center);
-        if let Some(best) = best_str {
-            header = header.push(text(best).size(12).color(TEXT_CREAM));
-        }
-        let (undo_label, redo_label, hint_label, settings_label) = tiling_toolbar_labels(lang);
-        header = header
-            .push(
-                button(text(undo_label).size(13))
-                    .padding([6, 14])
-                    .on_press_maybe(if busy { None } else { Some(Message::Undo) }),
-            )
-            .push(
-                button(text(redo_label).size(13))
-                    .padding([6, 14])
-                    .on_press_maybe(if busy { None } else { Some(Message::Redo) }),
-            )
-            .push(
-                button(text(hint_label).size(13))
-                    .padding([6, 14])
-                    .on_press_maybe(if busy { None } else { Some(Message::RequestHint) }),
-            )
-            .push(
-                button(text(settings_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::ToggleSettings),
-            );
+        let stage_summary = format!("{mode_label}  \u{00B7}  {timer_str}");
 
+        let can_undo = !busy && !self.tiling.undo_stack.is_empty();
+        let can_redo = !busy && !self.tiling.redo_stack.is_empty();
+        let can_solve =
+            !busy && self.tiling.mode != GameMode::FreePlay && hint_cost(HintLevel::L4, self.meta.tier).is_some();
+        let can_transform = !busy && (self.tiling.dragging.is_some() || !self.tiling.tray_blocks.is_empty());
+
+        let (undo_label, redo_label, hint_label, reset_label) = tiling_toolbar_labels(lang);
+        let _ = (undo_label, redo_label, reset_label); // Verified crisp in tests; icons + labels below.
+
+        let btn_back = button(
+            row![
+                themed_icon(UiIcon::Back, 16.0, p.ink_primary),
+                text(I18n::t(lang, I18nKey::BackToModes))
+                    .size(ts.toolbar)
+                    .color(p.ink_primary),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 12])
+        .style(theme::secondary_button(mode))
+        .on_press(Message::TilingBackToModes);
+
+        let btn_undo = button(themed_icon(
+            UiIcon::Undo,
+            18.0,
+            if can_undo { p.ink_primary } else { p.btn_disabled_ink },
+        ))
+        .padding([7, 9])
+        .style(theme::ghost_button(mode))
+        .on_press_maybe(if can_undo { Some(Message::Undo) } else { None });
+
+        let btn_redo = button(themed_icon(
+            UiIcon::Redo,
+            18.0,
+            if can_redo { p.ink_primary } else { p.btn_disabled_ink },
+        ))
+        .padding([7, 9])
+        .style(theme::ghost_button(mode))
+        .on_press_maybe(if can_redo { Some(Message::Redo) } else { None });
+
+        let btn_hint = button(
+            row![
+                themed_icon(UiIcon::Hint, 16.0, p.accent_gold),
+                text(hint_label).size(ts.toolbar).color(p.ink_primary),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 12])
+        .style(theme::secondary_button(mode))
+        .on_press_maybe(if busy { None } else { Some(Message::RequestHint) });
+
+        let btn_solve = button(text(I18n::t(lang, I18nKey::Solution)).size(ts.toolbar))
+            .padding([7, 10])
+            .style(theme::ghost_button(mode))
+            .on_press_maybe(if can_solve {
+                Some(Message::RequestSolution)
+            } else {
+                None
+            });
+
+        let btn_reset = button(themed_icon(UiIcon::Reset, 18.0, p.accent_alert))
+            .padding([7, 9])
+            .style(theme::alert_button(mode))
+            .on_press(Message::Reset);
+
+        let btn_help = button(text("?").size(ts.toolbar))
+            .padding([7, 10])
+            .style(theme::ghost_button(mode))
+            .on_press(Message::ToggleHelp);
+
+        // Clean single-line top toolbar.
+        let top_bar = container(
+            row![
+                btn_back,
+                text(stage_summary).size(ts.toolbar + 2.0).color(p.ink_primary),
+                horizontal_space(),
+                btn_undo,
+                btn_redo,
+                btn_hint,
+                btn_solve,
+                btn_reset,
+                btn_help,
+                self.view_global_controls(false),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(theme::toolbar_strip_style(mode));
+
+        // Centered responsive Tiling Canvas filling available workspace.
+        let game_canvas: Canvas<&PuzzleApp, Message> =
+            canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
+
+        let stage_area: Element<'_, Message> = if let Some(ref task) = self.solver_task {
+            let toast = container(
+                container(self.view_solver_indicator(lang, task))
+                    .padding([8, 16])
+                    .style(theme::wooden_card_style(mode)),
+            )
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .align_x(iced::alignment::Horizontal::Center);
+            stack![game_canvas, toast].into()
+        } else if let Some(ref msg) = self.tiling.status_message {
+            let notice_box = if self.tiling.hint_level > 0 {
+                container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
+                    .padding([6, 16])
+                    .style(theme::stamp_badge_style(mode))
+            } else {
+                container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
+                    .padding([6, 16])
+                    .style(theme::alert_banner_style(mode))
+            };
+            let toast = container(notice_box)
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 8.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                })
+                .align_x(iced::alignment::Horizontal::Center);
+            stack![game_canvas, toast].into()
+        } else {
+            game_canvas.into()
+        };
+
+        // Prominent bottom workbench bar with >= 48px on-screen Rotate & Flip buttons.
         let placed = self.tiling.board.placed_blocks.len();
         let remaining = self.tiling.tray_blocks.len();
         let placed_area: usize = self
@@ -918,147 +1253,168 @@ impl PuzzleApp {
             .sum();
         let total_area = self.tiling.active_area();
         let stats_str = format!(
-            "{}: {placed} ({placed_area}/{total_area})  {}: {remaining}  {}: {}  {}: {}",
+            "{}: {placed} ({placed_area}/{total_area})  \u{00B7}  {}: {remaining}",
             I18n::t(lang, I18nKey::PlacedCount),
             I18n::t(lang, I18nKey::Remaining),
-            I18n::t(lang, I18nKey::Attempts),
-            self.tiling.attempt_count,
-            I18n::t(lang, I18nKey::HintsUsed),
-            self.tiling.hint_count,
         );
-        let sound_label = if self.meta.sound_enabled {
-            I18n::t(lang, I18nKey::SoundOn)
-        } else {
-            I18n::t(lang, I18nKey::SoundOff)
-        };
-        let info_row = row![text(stats_str).size(12).color(TEXT_CREAM),]
-            .spacing(8)
-            .align_y(iced::Alignment::Center);
 
-        let settings_row: Element<'_, Message> = if self.show_settings {
-            let (reset_label, new_game_label, solve_label) = tiling_settings_labels(lang);
+        let btn_rotate = button(
             row![
-                button(text(reset_label).size(12))
-                    .padding([4, 10])
-                    .on_press(Message::Reset),
-                button(text(new_game_label).size(12))
-                    .padding([4, 10])
-                    .on_press(Message::NewGame),
-                button(text(solve_label).size(12))
-                    .padding([4, 10])
-                    .on_press_maybe(if busy { None } else { Some(Message::RequestSolution) },),
-                button(text(sound_label).size(12))
-                    .padding([4, 10])
-                    .on_press(Message::ToggleSound),
-                button(text(I18n::t(lang, I18nKey::LangToggle)).size(12))
-                    .padding([4, 10])
-                    .on_press_maybe(if self.meta.cjk_available {
-                        Some(Message::ToggleLanguage)
-                    } else {
-                        None
-                    }),
-                button(text("?").size(12))
-                    .padding([4, 10])
-                    .on_press(Message::ToggleHelp),
+                themed_icon(UiIcon::Rotate, 20.0, p.ink_on_accent),
+                text(format!("{} (R)", I18n::t(lang, I18nKey::Rotate)))
+                    .size(ts.body)
+                    .color(p.ink_on_accent),
             ]
-            .spacing(6)
-            .align_y(iced::Alignment::Center)
-            .into()
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .height(Length::Fixed(48.0))
+        .padding([10, 22])
+        .style(theme::primary_button(mode))
+        .on_press_maybe(if can_transform {
+            Some(Message::RotateBlock)
         } else {
-            text("").size(1).into()
+            None
+        });
+
+        let btn_flip = button(
+            row![
+                themed_icon(UiIcon::Flip, 20.0, p.ink_primary),
+                text(format!("{} (F)", I18n::t(lang, I18nKey::Flip)))
+                    .size(ts.body)
+                    .color(p.ink_primary),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .height(Length::Fixed(48.0))
+        .padding([10, 22])
+        .style(theme::secondary_button(mode))
+        .on_press_maybe(if can_transform { Some(Message::FlipBlock) } else { None });
+
+        let compact_cue = match lang {
+            Language::Chinese => "右键移除 · H 快捷键",
+            Language::English => "Right-click: Remove · H: Keys",
         };
 
-        let hint_text = text(I18n::t(lang, I18nKey::Controls)).size(12).color(TEXT_CREAM);
-        let status_row: Element<'_, Message> = if let Some(ref task) = self.solver_task {
-            self.view_solver_indicator(lang, task)
-        } else if let Some(ref msg) = self.tiling.status_message {
-            text(msg.as_str()).size(13).color(TEXT_ERROR).into()
-        } else {
-            text("").size(13).into()
-        };
-        let canvas_width = self.canvas_total_width();
-        let canvas_height = self.canvas_total_height();
-        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
-            .width(Length::Fixed(canvas_width))
-            .height(Length::Fixed(canvas_height));
+        let bottom_bar = container(
+            row![
+                text(stats_str).size(ts.caption).color(p.ink_secondary),
+                horizontal_space(),
+                btn_rotate,
+                btn_flip,
+                horizontal_space(),
+                text(compact_cue).size(ts.caption).color(p.ink_secondary),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([8, 14])
+        .style(theme::toolbar_strip_style(mode));
 
-        let content = column![header, info_row, settings_row, hint_text, status_row, game_canvas]
-            .spacing(6)
-            .padding(20);
+        let content = column![top_bar, stage_area, bottom_bar]
+            .spacing(8)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
         let base_page = container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(dark_wood_page_style);
+            .style(theme::tabletop_page_style(mode));
 
         if self.meta.show_help {
-            let help_panel = container(
+            let close_label = match lang {
+                Language::Chinese => "知道了",
+                Language::English => "Got it",
+            };
+            let help_modal = container(
                 container(
                     column![
-                        text(I18n::t(lang, I18nKey::HelpTitle)).size(15).color(ACCENT_GOLD),
-                        text(I18n::t(lang, I18nKey::HelpContent)).size(13).color(TEXT_CREAM),
+                        text(I18n::t(lang, I18nKey::HelpTitle)).size(ts.h2).color(p.accent_gold),
+                        text(I18n::t(lang, I18nKey::HelpContent))
+                            .size(ts.body)
+                            .color(p.ink_primary),
+                        button(text(close_label).size(ts.body))
+                            .height(Length::Fixed(48.0))
+                            .padding([10, 26])
+                            .style(theme::primary_button(mode))
+                            .on_press(Message::ToggleHelp),
                     ]
-                    .spacing(6),
+                    .spacing(14)
+                    .align_x(Alignment::Center),
                 )
-                .padding(14)
-                .style(dark_wood_panel_style(MODAL_BORDER)),
-            )
-            .width(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Right)
-            .padding(iced::Padding {
-                top: 80.0,
-                right: 30.0,
-                bottom: 0.0,
-                left: 0.0,
-            });
-
-            iced::widget::stack![base_page, help_panel].into()
-        } else if self.meta.show_break_reminder {
-            let reminder_panel = container(
-                container(
-                    column![
-                        text(I18n::t(lang, I18nKey::BreakReminder)).size(16).color(TEXT_CREAM),
-                        button(text(I18n::t(lang, I18nKey::BreakContinue)).size(14))
-                            .padding([8, 20])
-                            .on_press(Message::DismissBreakReminder),
-                    ]
-                    .spacing(12)
-                    .align_x(iced::Alignment::Center),
-                )
-                .padding(22)
-                .style(dark_wood_panel_style(MODAL_BORDER)),
+                .padding(24)
+                .style(theme::wooden_modal_style(mode)),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
-            .align_y(iced::alignment::Vertical::Center);
+            .align_y(iced::alignment::Vertical::Center)
+            .style(theme::scrim_overlay_style(mode));
 
-            iced::widget::stack![base_page, reminder_panel].into()
+            stack![base_page, help_modal].into()
+        } else if self.meta.show_break_reminder {
+            let reminder_panel = container(
+                container(
+                    column![
+                        text(I18n::t(lang, I18nKey::BreakReminder))
+                            .size(ts.body)
+                            .color(p.ink_primary),
+                        button(text(I18n::t(lang, I18nKey::BreakContinue)).size(ts.body))
+                            .height(Length::Fixed(48.0))
+                            .padding([10, 24])
+                            .style(theme::primary_button(mode))
+                            .on_press(Message::DismissBreakReminder),
+                    ]
+                    .spacing(16)
+                    .align_x(Alignment::Center),
+                )
+                .padding(26)
+                .style(theme::wooden_modal_style(mode)),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .style(theme::scrim_overlay_style(mode));
+
+            stack![base_page, reminder_panel].into()
         } else if self.tiling.show_deadlock_nudge {
             let nudge_text = format_deadlock_nudge_label(lang, self.meta.tier);
             let nudge_panel = container(
                 container(
                     column![
-                        text(nudge_text).size(15).color(TEXT_CREAM),
-                        button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(13))
-                            .padding([6, 16])
-                            .on_press(Message::DismissDeadlockNudge),
+                        text(nudge_text).size(ts.body).color(p.ink_primary),
+                        row![
+                            button(text(I18n::t(lang, I18nKey::Hint)).size(ts.body))
+                                .height(Length::Fixed(48.0))
+                                .padding([10, 20])
+                                .style(theme::primary_button(mode))
+                                .on_press(Message::RequestHint),
+                            button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(ts.body))
+                                .height(Length::Fixed(48.0))
+                                .padding([10, 20])
+                                .style(theme::secondary_button(mode))
+                                .on_press(Message::DismissDeadlockNudge),
+                        ]
+                        .spacing(12),
                     ]
-                    .spacing(10)
-                    .align_x(iced::Alignment::Center),
+                    .spacing(14)
+                    .align_x(Alignment::Center),
                 )
-                .padding(16)
-                .style(dark_wood_panel_style(ACCENT_GOLD)),
+                .padding(22)
+                .style(theme::wooden_modal_style(mode)),
             )
             .width(Length::Fill)
+            .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
-            .padding(iced::Padding {
-                top: 72.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-            });
+            .align_y(iced::alignment::Vertical::Center)
+            .style(theme::scrim_overlay_style(mode));
 
-            iced::widget::stack![base_page, nudge_panel].into()
+            stack![base_page, nudge_panel].into()
         } else {
             base_page.into()
         }
@@ -1066,66 +1422,112 @@ impl PuzzleApp {
 
     pub(super) fn view_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let canvas_width = self.canvas_total_width();
-        let canvas_height = self.canvas_total_height();
-        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
-            .width(Length::Fixed(canvas_width))
-            .height(Length::Fixed(canvas_height));
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
+
+        let game_canvas: Canvas<&PuzzleApp, Message> =
+            canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
+
         let heading = if let Some(ref pattern) = self.tiling.creative_pattern {
             format!("{} ({})", I18n::t(lang, I18nKey::CreativeComplete), pattern.name(lang))
         } else {
             I18n::t(lang, I18nKey::Congrats).to_string()
         };
-        let congrats = text(heading).size(24).color(TEXT_SUCCESS);
         let time_str = self.tiling.format_elapsed();
-        let summary_row: Element<'_, Message> = if self.tiling.creative_pattern.is_some() {
-            text(time_str).size(16).color(TEXT_CREAM).into()
+
+        let mut modal_col = column![text(heading).size(ts.h1).color(p.accent_sage)]
+            .spacing(14)
+            .align_x(Alignment::Center);
+
+        if self.tiling.creative_pattern.is_some() {
+            modal_col = modal_col.push(text(time_str).size(ts.body).color(p.ink_primary));
         } else {
             let stars = star_from_hint_max(self.tiling.max_hint_used);
-            row![
-                text(format_stars(stars)).size(22).color(ACCENT_GOLD),
-                text(time_str).size(16).color(TEXT_CREAM),
-            ]
-            .spacing(14)
-            .align_y(iced::Alignment::Center)
-            .into()
-        };
-        let mut btns = row![button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
-            .padding([8, 20])
-            .on_press(Message::NewGame),]
-        .spacing(12);
-        if let GameMode::Ladder(ref level) = self.tiling.mode {
-            if *level != LadderLevel::Level5 {
-                btns = row![
-                    button(text(I18n::t(lang, I18nKey::NextLevel)).size(15))
-                        .padding([8, 20])
-                        .on_press(Message::NextLevel),
-                    button(text(I18n::t(lang, I18nKey::NewGame)).size(15))
-                        .padding([8, 20])
-                        .on_press(Message::NewGame),
-                ]
-                .spacing(12);
-            }
+            modal_col = modal_col.push(text(format_stars(stars)).size(36).color(p.accent_gold));
+            modal_col = modal_col.push(text(time_str).size(ts.body).color(p.ink_secondary));
         }
-        let banner = container(
-            column![congrats, summary_row, btns]
-                .spacing(10)
-                .align_x(iced::Alignment::Center),
-        )
-        .padding([12, 24])
-        .style(dark_wood_panel_style(MODAL_BORDER));
-        let content = column![banner, game_canvas]
-            .spacing(12)
-            .padding(16)
-            .align_x(iced::Alignment::Center);
-        container(content)
+
+        if let Some(ceremony) = self.view_victory_ceremony_badges() {
+            modal_col = modal_col.push(ceremony);
+        }
+
+        let has_next_stage = matches!(
+            self.tiling.mode,
+            GameMode::Ladder(LadderLevel::Level1 | LadderLevel::Level2 | LadderLevel::Level3 | LadderLevel::Level4)
+        );
+        let replay_label = match lang {
+            Language::Chinese => "再玩一次",
+            Language::English => "Play Again",
+        };
+        let modes_label = match lang {
+            Language::Chinese => "选择模式",
+            Language::English => "Modes",
+        };
+
+        let mut primary_row = row![].spacing(12).align_y(Alignment::Center);
+        if has_next_stage {
+            primary_row = primary_row.push(
+                button(text(I18n::t(lang, I18nKey::NextStage)).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 26])
+                    .style(theme::primary_button(mode))
+                    .on_press(Message::NextLevel),
+            );
+            primary_row = primary_row.push(
+                button(text(replay_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 22])
+                    .style(theme::secondary_button(mode))
+                    .on_press(Message::Reset),
+            );
+        } else {
+            primary_row = primary_row.push(
+                button(text(replay_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 26])
+                    .style(theme::primary_button(mode))
+                    .on_press(Message::Reset),
+            );
+        }
+
+        let secondary_row = row![
+            button(text(modes_label).size(ts.caption + 1.0))
+                .padding([8, 18])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::TilingBackToModes),
+            button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
+                .padding([8, 18])
+                .style(theme::ghost_button(mode))
+                .on_press(Message::NewGame),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+
+        modal_col = modal_col.push(primary_row).push(secondary_row);
+
+        let modal = container(modal_col)
+            .padding([26, 36])
+            .style(theme::wooden_modal_style(mode));
+
+        let overlay = container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(dark_wood_page_style)
-            .into()
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .style(theme::scrim_overlay_style(mode));
+
+        let base = container(game_canvas)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::tabletop_page_style(mode));
+
+        stack![base, overlay].into()
     }
 
     fn view_solver_indicator(&self, lang: &Language, task: &SolverTaskState) -> Element<'_, Message> {
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
         let dots = match task.tick_count % 4 {
             0 => "",
             1 => ".",
@@ -1136,43 +1538,25 @@ impl PuzzleApp {
         let label = format_solver_status_label(lang, task.kind, dots, elapsed_ms);
         let cancel_label = format_solver_cancel_label(lang);
         row![
-            text(label).size(13).color(ACCENT_GOLD),
+            text(label).size(13).color(p.accent_gold),
             button(text(cancel_label).size(12))
-                .padding([4, 12])
+                .padding([5, 12])
+                .style(theme::alert_button(mode))
                 .on_press(Message::CancelSolver),
         ]
         .spacing(12)
-        .align_y(iced::Alignment::Center)
+        .align_y(Alignment::Center)
         .into()
-    }
-
-    fn canvas_total_width(&self) -> f32 {
-        let board_w = self.tiling.board.active_cols as f32 * CELL_SIZE;
-        BOARD_OFFSET_X + board_w + TRAY_OFFSET_X + TRAY_COLUMNS as f32 * TRAY_COL_WIDTH + 24.0
-    }
-
-    fn canvas_total_height(&self) -> f32 {
-        let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
-        (BOARD_OFFSET_Y + board_h + 24.0).max(500.0)
     }
 }
 
-/// Localized Tiling toolbar button labels `(undo, redo, hint, settings)` with no tofu icons.
+/// Localized Tiling toolbar button labels `(undo, redo, hint, reset)` with no tofu icons.
 pub(super) fn tiling_toolbar_labels(lang: &Language) -> (&'static str, &'static str, &'static str, &'static str) {
     (
         I18n::t(lang, I18nKey::Undo),
         I18n::t(lang, I18nKey::Redo),
         I18n::t(lang, I18nKey::Hint),
-        I18n::t(lang, I18nKey::Settings),
-    )
-}
-
-/// Localized Tiling settings-row labels `(reset, new_game, solve)` with no tofu icons.
-pub(super) fn tiling_settings_labels(lang: &Language) -> (&'static str, &'static str, &'static str) {
-    (
         I18n::t(lang, I18nKey::Reset),
-        I18n::t(lang, I18nKey::NewGame),
-        I18n::t(lang, I18nKey::Solution),
     )
 }
 
@@ -1233,7 +1617,6 @@ pub(super) fn tiling_input_to_ui(input: TilingInput) -> Message {
     }
 }
 
-/// Tier-differentiated dead-end message key (PM LOG-8 review point 1).
 fn dead_end_key(tier: Tier) -> I18nKey {
     match tier {
         Tier::Sprout => I18nKey::DeadEndSprout,
@@ -1242,8 +1625,6 @@ fn dead_end_key(tier: Tier) -> I18nKey {
     }
 }
 
-/// Tier-differentiated deadlock-nudge message key. `None` for Master (never
-/// nudged — `deadlock_threshold` returns `None` before the nudge fires).
 fn nudge_key(tier: Tier) -> Option<I18nKey> {
     match tier {
         Tier::Sprout => Some(I18nKey::NudgeSprout),
@@ -1258,6 +1639,7 @@ mod tests {
 
     use super::super::tests::{fresh_app, fresh_app_with_dir, TempTestDir};
     use super::*;
+    use crate::meta::ThemeMode;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
@@ -1280,32 +1662,25 @@ mod tests {
         }
     }
 
-    // Token guard: stale SolveDone(Cancelled) from task A must NOT clobber active task B's state.
-    // Reproduces the MUST FIX scenario: Solve → Cancel → Solve again → A's stale Cancelled arrives.
     #[test]
     fn solve_done_with_stale_token_is_ignored() {
         let mut app = fresh_app();
 
-        // Spawn task A — drop the returned Task without polling, we only care about state.
         let _ = app.spawn_solver_task(SolverKind::Solve);
         let token_a = app.solver_task.as_ref().unwrap().token;
 
-        // User clicks Cancel: cancel flag flipped, solver_task cleared.
         app.cancel_active_solver();
         assert!(app.solver_task.is_none());
 
-        // User immediately clicks Solve again: spawn task B with a fresh, larger token.
         let _ = app.spawn_solver_task(SolverKind::Solve);
         let token_b = app.solver_task.as_ref().unwrap().token;
         assert_ne!(token_a, token_b, "tokens must be unique across spawns");
 
-        // Task A's late Cancelled message arrives now.
         let _ = app.update(Message::SolveDone {
             token: token_a,
             result: SolveResult::Cancelled,
         });
 
-        // Task B is still active; its state was NOT clobbered by A's stale message.
         assert!(
             app.solver_task.is_some(),
             "stale SolveDone from token A clobbered active task B"
@@ -1337,7 +1712,6 @@ mod tests {
         assert_eq!(app.solver_task.as_ref().unwrap().token, token_b);
     }
 
-    // The matching token IS consumed: a result tagged with the active token clears solver_task.
     #[test]
     fn solve_done_with_active_token_is_consumed() {
         let mut app = fresh_app();
@@ -1353,9 +1727,6 @@ mod tests {
         assert!(app.tiling.status_message.is_some());
     }
 
-    // Board interaction must be no-op'd while a solver task is running: the
-    // SolveDone handler applies against the spawn-time snapshot, so any mid-solve
-    // mutation would diverge live state and corrupt the animation.
     #[test]
     fn board_interaction_is_blocked_while_solver_active() {
         let mut app = fresh_app();
@@ -1387,7 +1758,6 @@ mod tests {
         );
     }
 
-    // Non-board messages still flow while a solver is active.
     #[test]
     fn non_board_messages_flow_while_solver_active() {
         let mut app = fresh_app();
@@ -1398,32 +1768,72 @@ mod tests {
     }
 
     #[test]
-    fn tiling_new_game_goes_home() {
+    fn tiling_new_game_goes_home_and_back_to_modes_stays_in_tiling() {
         let mut app = fresh_app();
         app.on_home = false;
+        app.tiling.phase = GamePhase::Playing;
+        let _ = app.update(Message::TilingBackToModes);
+        assert!(!app.on_home, "TilingBackToModes stays in Tiling Mode Selection");
+        assert_eq!(app.tiling.phase, GamePhase::ModeSelection);
+
         app.tiling.phase = GamePhase::Won;
         let _ = app.update(Message::NewGame);
         assert!(app.on_home, "NewGame must return to collection home");
     }
 
-    // Regression: FreePlay (creative sandbox) must not award coins/stars when
-    // a creative pattern is completed. Before the fix, the EndDrag handler
-    // called complete_tiling_level unconditionally on is_win.
+    #[test]
+    fn tiling_onscreen_rotate_and_flip_buttons_transform_tray_block() {
+        let mut app = fresh_app();
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
+        // Find an asymmetric block (D: small L-shape) and select it.
+        let (target_id, before_cells) = app
+            .tiling
+            .tray_blocks
+            .iter()
+            .find(|(_, b)| b.block_type == crate::games::tiling::block::BlockType::D)
+            .map(|(id, b)| (*id, b.cells.clone()))
+            .expect("Level1 includes L-shaped D blocks");
+        app.tiling.selected_block = Some(target_id);
+
+        let _ = app.update(Message::RotateBlock);
+        let after_rot = app
+            .tiling
+            .tray_blocks
+            .iter()
+            .find(|(id, _)| *id == target_id)
+            .unwrap()
+            .1
+            .cells
+            .clone();
+        assert_ne!(after_rot, before_cells, "on-screen Rotate must rotate selected block");
+
+        let _ = app.update(Message::FlipBlock);
+        let after_flip = app
+            .tiling
+            .tray_blocks
+            .iter()
+            .find(|(id, _)| *id == target_id)
+            .unwrap()
+            .1
+            .cells
+            .clone();
+        assert_ne!(after_flip, after_rot, "on-screen Flip must flip selected block");
+    }
+
     #[test]
     fn freeplay_does_not_award_completion() {
         let mut app = fresh_app();
         app.tiling.start_game(GameMode::FreePlay);
-        assert!(!app.awards_completion(true), "FreePlay must not award coins");
+        assert!(!app.awards_completion(true), "FreePlay must not award completion");
 
         app.tiling.start_game(GameMode::FullBoard);
         assert!(app.awards_completion(true), "FullBoard should award on win");
         assert!(!app.awards_completion(false), "no win = no award");
     }
 
-    // LOG-8: RequestHint escalates L1→L2→L3 and charges via the meta seam.
-    // At Artisan tier L1 is free, L2 costs 1, L3 costs 3.
+    // Craft Meta (v0.3): RequestHint escalates freely L1→L2→L3 with zero coin deduction.
     #[test]
-    fn request_hint_escalates_and_charges_artisan() {
+    fn request_hint_escalates_freely_at_artisan() {
         let mut app = fresh_app();
         app.meta.tier = Tier::Artisan;
         app.meta.profile.coins = 5;
@@ -1431,7 +1841,7 @@ mod tests {
         let _ = app.update(Message::RequestHint);
         assert_eq!(app.tiling.hint_level, 1, "first click → L1");
         assert!(matches!(app.tiling.hint_highlight, Some(HintHighlight::Nudge { .. })));
-        assert_eq!(app.meta.profile.coins, 5, "L1 free at Artisan");
+        assert_eq!(app.meta.profile.coins, 5, "L1 is free");
 
         let _ = app.update(Message::RequestHint);
         assert_eq!(app.tiling.hint_level, 2, "second click → L2");
@@ -1439,15 +1849,47 @@ mod tests {
             app.tiling.hint_highlight,
             Some(HintHighlight::Direction { .. })
         ));
-        assert_eq!(app.meta.profile.coins, 4, "L2 costs 1 at Artisan");
+        assert_eq!(app.meta.profile.coins, 5, "L2 is free (zero coin gating)");
 
         let _ = app.update(Message::RequestHint);
         assert_eq!(app.tiling.hint_level, 3, "third click → L3");
-        assert_eq!(app.meta.profile.coins, 1, "L3 costs 3 at Artisan");
+        assert_eq!(app.meta.profile.coins, 5, "L3 is free (zero coin gating)");
         assert!(app.solver_task.is_some(), "L3 spawns the background solver");
     }
 
-    // LOG-8 §9.3: FreePlay caps hints at L2 (no solve target) and disables L4.
+    // Craft Meta (v0.3): zero coins never blocks or downgrades Artisan hints;
+    // Master tier cleanly disables L3 with HintDisabled.
+    #[test]
+    fn zero_coins_allows_free_hints_and_master_blocks_l3() {
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Artisan;
+        app.meta.profile.coins = 0;
+
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 1);
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 2);
+        let _ = app.update(Message::RequestHint);
+        assert_eq!(app.tiling.hint_level, 3, "Artisan L3 works even at 0 coins");
+        assert!(app.solver_task.is_some());
+        app.cancel_active_solver();
+
+        // Master tier: L1 & L2 free, L3 disabled without spawning solver.
+        let mut master = fresh_app();
+        master.meta.tier = Tier::Master;
+        let _ = master.update(Message::RequestHint);
+        assert_eq!(master.tiling.hint_level, 1);
+        let _ = master.update(Message::RequestHint);
+        assert_eq!(master.tiling.hint_level, 2);
+        let _ = master.update(Message::RequestHint);
+        assert_eq!(master.tiling.hint_level, 2, "Master blocks L3");
+        assert!(master.solver_task.is_none());
+        assert_eq!(
+            master.tiling.status_message.as_deref(),
+            Some(I18n::t(&master.meta.language, I18nKey::HintDisabled))
+        );
+    }
+
     #[test]
     fn freeplay_caps_hints_at_l2_and_disables_solution() {
         let mut app = fresh_app();
@@ -1465,8 +1907,6 @@ mod tests {
         assert!(app.solver_task.is_none(), "no solver spawned in FreePlay");
     }
 
-    // LOG-8 §3.2: behavioral-deadlock nudge fires once after the tier idle
-    // threshold (Sprout = 15s), then stays one-shot until the next input.
     #[test]
     fn deadlock_nudge_fires_after_sprout_threshold() {
         use std::time::Duration;
@@ -1484,7 +1924,6 @@ mod tests {
         assert!(!app.tiling.show_deadlock_nudge, "nudge is one-shot per idle period");
     }
 
-    // LOG-8 §3.2: Master tier never triggers a deadlock nudge.
     #[test]
     fn deadlock_nudge_never_fires_for_master() {
         use std::time::Duration;
@@ -1497,7 +1936,6 @@ mod tests {
         assert!(!app.tiling.show_deadlock_nudge);
     }
 
-    // LOG-8 §4: Master tier disables L4 (RequestSolution) via charge_hint.
     #[test]
     fn master_tier_disables_solution() {
         let mut app = fresh_app();
@@ -1510,14 +1948,10 @@ mod tests {
         assert_eq!(app.meta.profile.coins, 100, "no deduction when disabled");
     }
 
-    // LOG-8 review should-fix #2: deadlock nudge must NOT fire while an L4
-    // solution animation is playing (the user is watching auto-solve — a
-    // "need help?" popup would be contradictory).
     #[test]
     fn deadlock_nudge_suppressed_during_solution_animation() {
         use std::time::Duration;
         let mut app = fresh_app();
-        // Simulate a long-idle + an active solution animation.
         app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(999));
         app.tiling.solution_anim = Some(SolutionAnimation {
             steps: vec![],
@@ -1531,50 +1965,14 @@ mod tests {
         assert!(!app.tiling.show_deadlock_nudge);
     }
 
-    // LOG-8 review should-fix #3: when a hint request downgrades to the
-    // already-shown level (insufficient coins for the next tier), the user
-    // must NOT be silently re-charged for the same hint. No deduction, no
-    // hint_count bump, just a downgrade message.
-    #[test]
-    fn hint_downgrade_to_shown_level_does_not_recharge() {
-        let mut app = fresh_app();
-        app.meta.tier = Tier::Artisan;
-        app.meta.profile.coins = 1; // L2 (cost 1) affordable; L3 (cost 3) → downgrade to L2
-
-        // First click: L1 (free) → hint_level 1, coins unchanged (1).
-        let _ = app.update(Message::RequestHint);
-        assert_eq!(app.tiling.hint_level, 1);
-        assert_eq!(app.meta.profile.coins, 1);
-        assert_eq!(app.tiling.hint_count, 1);
-
-        // Second click: requests L2 (cost 1) → resolves L2, charges 1 → coins 0.
-        let _ = app.update(Message::RequestHint);
-        assert_eq!(app.tiling.hint_level, 2);
-        assert_eq!(app.meta.profile.coins, 0);
-        assert_eq!(app.tiling.hint_count, 2);
-
-        // Third click: requests L3 (cost 3) but only 0 coins → resolve_hint
-        // downgrades to L1 (free). L1 < current hint_level(2) → downgrade
-        // short-circuit: no charge, no hint_count bump, downgrade message.
-        let coins_before = app.meta.profile.coins;
-        let count_before = app.tiling.hint_count;
-        let _ = app.update(Message::RequestHint);
-        assert_eq!(app.meta.profile.coins, coins_before, "no re-charge on downgrade");
-        assert_eq!(app.tiling.hint_count, count_before, "no hint_count bump on downgrade");
-        assert_eq!(app.tiling.hint_level, 2, "level unchanged on downgrade");
-        assert!(app.tiling.status_message.is_some(), "downgrade message shown");
-    }
-
     #[test]
     fn tutorial_skip_writes_marker_only_to_configured_data_dir() {
-        // In-memory MetaState (data_dir = None): TutorialSkip completes without disk I/O.
         let mut mem_app = fresh_app();
         mem_app.tiling.phase = GamePhase::Tutorial(TutorialStep::Welcome);
         mem_app.on_home = false;
         let _ = mem_app.update(Message::TutorialSkip);
         assert!(mem_app.on_home);
 
-        // Configured temp dir: TutorialSkip writes tutorial_done inside that dir only.
         let dir = TempTestDir::new("tutorial-done");
         let mut dir_app = fresh_app_with_dir(Some(dir.path()));
         dir_app.tiling.phase = GamePhase::Tutorial(TutorialStep::Welcome);
@@ -1586,23 +1984,32 @@ mod tests {
     }
 
     #[test]
-    fn tiling_hints_persist_across_drag_into_star_scoring() {
+    fn tiling_hints_persist_across_drag_into_star_scoring_and_ceremony() {
         use std::time::Duration;
 
-        // 1. Passive deadlock nudge alone must NOT penalize 3★.
+        // 1. Passive deadlock nudge alone must NOT penalize 3★; ceremony records new stamp.
         let mut app = fresh_app();
         app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
         app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(20));
         app.check_deadlock_nudge();
         assert!(app.tiling.show_deadlock_nudge);
-        assert_eq!(
-            app.tiling.max_hint_used, None,
-            "passive nudge must not record hint usage"
-        );
+        assert_eq!(app.tiling.max_hint_used, None);
         app.complete_tiling_level(false);
         assert_eq!(app.meta.profile.stars.get("ladder_Level1"), Some(&3));
+        let delta = app.last_meta_delta.as_ref().expect("victory captures MetaDelta");
+        assert!(delta.is_new_stamp);
+        assert!(delta.best_stars_improved);
+        assert_eq!(delta.new_stars, 3);
+        // Smoke-render Victory Stamp Ceremony in both themes & languages.
+        for theme_mode in [ThemeMode::Sunlit, ThemeMode::Walnut] {
+            app.meta.theme = theme_mode;
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
 
-        // 2. Active L1 hint + dragging a block resets hint_level to 0, yet awards 2★ (not 3★).
+        // 2. Active L1 hint + drag -> 2★.
         let mut app = fresh_app();
         app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
         let _ = app.update(Message::RequestHint);
@@ -1628,9 +2035,9 @@ mod tests {
         // 4. Active L3 HintDone + drag -> 1★.
         let mut app = fresh_app();
         app.tiling.start_game(GameMode::Ladder(LadderLevel::Level3));
-        let _ = app.update(Message::RequestHint); // L1
-        let _ = app.update(Message::RequestHint); // L2
-        let _ = app.update(Message::RequestHint); // L3 -> spawns solver
+        let _ = app.update(Message::RequestHint);
+        let _ = app.update(Message::RequestHint);
+        let _ = app.update(Message::RequestHint);
         let token = app.solver_task.as_ref().unwrap().token;
         let (bid, blk) = app.tiling.tray_blocks[0].clone();
         let _ = app.update(Message::HintDone {
@@ -1647,7 +2054,6 @@ mod tests {
     fn tiling_undo_and_redo_blocked_while_dragging() {
         let mut app = fresh_app();
         let (bid, blk) = app.tiling.tray_blocks[0].clone();
-        // Place block 0 on board at (0,0) via drag lifecycle.
         let _ = app.update(Message::StartDrag(bid, BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0));
         assert!(app.tiling.dragging.is_some());
         if let Some(ref mut drag) = app.tiling.dragging {
@@ -1656,19 +2062,16 @@ mod tests {
         let _ = app.update(Message::EndDrag);
         assert_eq!(app.tiling.board.placed_blocks.len(), 1);
 
-        // Pick up the placed block (which pushes UndoAction::Remove onto undo_stack).
         let _ = app.update(Message::PickUpBlock(bid, BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0));
         assert!(app.tiling.dragging.is_some());
         assert_eq!(app.tiling.board.placed_blocks.len(), 0);
         let undo_len = app.tiling.undo_stack.len();
 
-        // Undo and Redo while dragging must be ignored (preventing duplicate block_ids).
         let _ = app.update(Message::Undo);
         let _ = app.update(Message::Redo);
         assert_eq!(app.tiling.board.placed_blocks.len(), 0);
         assert_eq!(app.tiling.undo_stack.len(), undo_len);
 
-        // Dropping off-board returns block cleanly to tray once (no duplicate).
         if let Some(ref mut drag) = app.tiling.dragging {
             drag.snap_pos = None;
         }
@@ -1692,7 +2095,6 @@ mod tests {
         let drag = app.tiling.dragging.as_ref().expect("dragging started");
         assert_eq!(drag.cursor_pos, (312.5, 198.0));
 
-        // Place at (0,0) and pick up with explicit coordinates.
         if let Some(ref mut d) = app.tiling.dragging {
             d.snap_pos = Some(BoardPos { row: 0, col: 0 });
         }
@@ -1703,19 +2105,16 @@ mod tests {
     }
 
     #[test]
-    fn tiling_creative_completion_enters_won_without_awarding_coins() {
+    fn tiling_creative_completion_enters_won_without_awarding_stamps() {
         let mut app = fresh_app();
         app.tiling.start_creative(CreativePattern::Flower);
-        let coins_before = app.meta.profile.coins;
         let targets = CreativePattern::Flower.target_cells();
 
-        // Pre-fill all target cells except the last one.
         for &(r, c) in &targets[..targets.len() - 1] {
             app.tiling.board.grid[r][c] = Some(999);
         }
         let (last_r, last_c) = *targets.last().unwrap();
 
-        // Find the 1x1 Filler block in the tray and drop it onto the final target cell.
         let filler_id = app
             .tiling
             .tray_blocks
@@ -1734,11 +2133,11 @@ mod tests {
 
         assert_eq!(app.tiling.phase, GamePhase::Won, "Creative completion must enter Won");
         assert!(app.tiling.win_anim.is_some(), "Creative completion must spawn win anim");
-        assert_eq!(app.meta.profile.coins, coins_before, "Creative Mode awards no coins");
         assert!(
             app.meta.profile.cleared.is_empty(),
-            "Creative Mode does not mark cleared"
+            "Creative Mode does not stamp cleared"
         );
+        assert!(app.last_meta_delta.is_none());
     }
 
     #[test]
@@ -1750,7 +2149,6 @@ mod tests {
         assert!(app.on_home);
         assert!(!app.has_save_file(), "NewGame from Won must not write save.json");
 
-        // In Playing phase, NewGame DOES save progress.
         app.tiling.start_game(GameMode::FullBoard);
         app.on_home = false;
         let _ = app.update(Message::NewGame);
@@ -1825,12 +2223,10 @@ mod tests {
         app.tiling.phase = GamePhase::ModeSelection;
 
         for (level, rows, cols) in expected {
-            // Open the ladder picker from mode selection.
             let _ = app.update(Message::ShowLadderSelect);
             assert!(app.ladder_select, "ShowLadderSelect must activate ladder picker");
             assert!(!app.pattern_select, "pattern_select must remain inactive");
 
-            // Select the ladder level and verify board dimensions + tray area conservation.
             let _ = app.update(Message::SelectMode(GameMode::Ladder(level)));
             assert!(!app.ladder_select, "selecting a level must close the ladder picker");
             assert_eq!(app.tiling.phase, GamePhase::Playing);
@@ -1844,7 +2240,6 @@ mod tests {
             );
         }
 
-        // Back button exits ladder picker back to mode selection without mutating phase.
         app.tiling.phase = GamePhase::ModeSelection;
         let _ = app.update(Message::ShowLadderSelect);
         assert!(app.ladder_select);
@@ -1867,13 +2262,12 @@ mod tests {
             Some("最佳 00:09".to_string())
         );
 
-        // Smoke-render the ladder picker with recorded stars and best times for multiple levels.
         let mut app = fresh_app();
         app.meta.profile.stars.insert("ladder_Level1".into(), 3);
         app.meta.profile.stars.insert("ladder_Level3".into(), 2);
         app.meta.best_times.insert("ladder_Level1".into(), 42.0);
         app.meta.best_times.insert("ladder_Level5".into(), 185.0);
         let _ = app.update(Message::ShowLadderSelect);
-        let _elem = app.view();
+        drop(app.view());
     }
 }

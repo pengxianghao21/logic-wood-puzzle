@@ -30,6 +30,10 @@ pub enum I18nKey {
     DirDown,
     DirLeft,
     DirRight,
+    NextLevel,
+    BackToLevels,
+    ParMasterStamp,
+    NewStamp,
 }
 
 pub struct I18n;
@@ -107,6 +111,14 @@ impl I18n {
             (English, DirLeft) => "Left",
             (Chinese, DirRight) => "右",
             (English, DirRight) => "Right",
+            (Chinese, NextLevel) => "下一关",
+            (English, NextLevel) => "Next Level",
+            (Chinese, BackToLevels) => "选关",
+            (English, BackToLevels) => "Levels",
+            (Chinese, ParMasterStamp) => "最优步数印章",
+            (English, ParMasterStamp) => "Par Efficiency Stamp",
+            (Chinese, NewStamp) => "获得新工坊印章!",
+            (English, NewStamp) => "New Workshop Stamp!",
         }
     }
 
@@ -154,10 +166,23 @@ mod tests {
             I18nKey::DirDown,
             I18nKey::DirLeft,
             I18nKey::DirRight,
+            I18nKey::NextLevel,
+            I18nKey::BackToLevels,
+            I18nKey::ParMasterStamp,
+            I18nKey::NewStamp,
         ];
         for k in keys {
-            assert!(!I18n::t(&Language::Chinese, k).is_empty());
-            assert!(!I18n::t(&Language::English, k).is_empty());
+            for lang in [Language::Chinese, Language::English] {
+                let s = I18n::t(&lang, k);
+                assert!(!s.is_empty());
+                for ch in s.chars() {
+                    assert!(
+                        (ch as u32) < 0x1F000,
+                        "{k:?} ({lang:?}) contains emoji U+{:04X}",
+                        ch as u32
+                    );
+                }
+            }
         }
     }
 

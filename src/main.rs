@@ -9,20 +9,19 @@ use games::tiling;
 use meta::MetaState;
 use ui::{PuzzleApp, SokoShellPhase};
 
+const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
+const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
+
 fn has_smoke_flag(args: &[String]) -> bool {
     args.iter().any(|a| a == "--smoke")
 }
 
 fn build_initial_state(cjk_available: bool) -> PuzzleApp {
-    let mut tiling = tiling::TilingState::new();
+    let tiling = tiling::TilingState::new();
     let mut meta = MetaState::new_with_cjk(cjk_available);
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
     meta.registry.register(Box::new(sokoban::SokobanPlugin));
-    let show_tutorial = PuzzleApp::should_show_tutorial();
-    if show_tutorial {
-        tiling.phase = tiling::GamePhase::Tutorial(tiling::TutorialStep::Welcome);
-    }
     PuzzleApp {
         tiling,
         memory: games::memory::MemoryState::new(),
@@ -32,9 +31,10 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         soko_phase: SokoShellPhase::LevelSelection,
         soko_start_time: None,
         active_game: core::GameKind::Tiling,
-        on_home: !show_tutorial,
+        on_home: true,
         meta,
-        checkin_bonus: 0,
+        last_meta_delta: None,
+        window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
         pattern_select: false,
         ladder_select: false,
         show_settings: false,
@@ -86,10 +86,10 @@ fn main() -> Result<(), iced::Error> {
     let cjk_available = font_info.is_some();
 
     let mut app = iced::application(PuzzleApp::title, PuzzleApp::update, PuzzleApp::view)
-        .theme(|_| iced::Theme::Dark)
+        .theme(|state| ui::theme::iced_theme(state.meta.theme))
         .subscription(PuzzleApp::subscription)
         .window(iced::window::Settings {
-            size: iced::Size::new(1000.0, 640.0),
+            size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
             min_size: Some(iced::Size::new(900.0, 600.0)),
             ..Default::default()
         });
@@ -103,11 +103,7 @@ fn main() -> Result<(), iced::Error> {
         });
     }
 
-    app.run_with(move || {
-        let mut state = build_initial_state(cjk_available);
-        state.run_startup_checkin();
-        (state, iced::Task::none())
-    })
+    app.run_with(move || (build_initial_state(cjk_available), iced::Task::none()))
 }
 
 #[cfg(test)]
@@ -124,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn build_initial_state_registers_tiling_and_sokoban() {
+    fn build_initial_state_registers_games_and_starts_directly_on_home() {
         let app = build_initial_state(false);
         assert!(app.meta.registry.get(core::GameKind::Tiling).is_some());
         let sokoban = app
@@ -135,7 +131,16 @@ mod tests {
         assert_eq!(sokoban.display_name(), "推箱仓库 / Sokoban");
         assert_eq!(sokoban.level_list().len(), 12);
         assert_eq!(app.meta.registry.all().count(), 3, "Tiling + Memory + Sokoban");
-        assert_eq!(app.on_home, !PuzzleApp::should_show_tutorial());
+        assert!(
+            app.on_home,
+            "v0.3 startup must land directly on Collection Home (never ambush with 5-page tutorial)"
+        );
+        assert_eq!(
+            app.tiling.phase,
+            tiling::GamePhase::ModeSelection,
+            "initial tiling phase must be ModeSelection, not Tutorial"
+        );
         assert_eq!(app.soko_phase, ui::SokoShellPhase::LevelSelection);
+        assert!(app.last_meta_delta.is_none());
     }
 }

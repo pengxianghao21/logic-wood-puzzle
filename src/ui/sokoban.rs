@@ -1,9 +1,10 @@
-// Sokoban views, update handlers, and input message mapping.
+// Sokoban views (centered full-viewport diorama), movement/Foley/hint handlers,
+// Par Efficiency Stamp badge, and Victory Stamp Ceremony.
 
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, row, scrollable, text, Canvas};
-use iced::{Element, Length};
+use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas};
+use iced::{Alignment, Element, Length};
 
 use crate::core::{
     hint_cost, resolve_hint, star_from_hint_max, CompletionReport, HintLevel, HintProvider, HintResult, Language,
@@ -17,10 +18,8 @@ use crate::games::sokoban::{self, SokobanHintProvider, SokobanState};
 use crate::games::tiling::{I18n, I18nKey};
 use crate::sound::{self, SoundEffect};
 
-use super::{
-    btn_lang_button, dark_wood_page_style, dark_wood_panel_style, format_stars, Message, PuzzleApp, SokoShellPhase,
-    ACCENT_GOLD, MODAL_BORDER, TEXT_CREAM, TEXT_ERROR, TEXT_MUTED, TEXT_SUCCESS,
-};
+use super::svg_assets::{themed_icon, UiIcon};
+use super::{format_stars, theme, type_scale, Message, PuzzleApp, SokoShellPhase};
 
 impl PuzzleApp {
     pub(super) fn handle_soko_select_level(&mut self, key: String) {
@@ -28,14 +27,25 @@ impl PuzzleApp {
             self.sokoban = state;
             self.soko_phase = SokoShellPhase::InGame;
             self.soko_start_time = Some(Instant::now());
+            self.last_meta_delta = None;
+        }
+    }
+
+    pub(super) fn handle_soko_next_level(&mut self) {
+        if let Some(next_key) = next_soko_level_key(self.sokoban.level_key()) {
+            self.handle_soko_select_level(next_key);
         }
     }
 
     pub(super) fn handle_soko_move(&mut self, dir: Direction) {
         let outcome = self.sokoban.move_player(dir);
         match outcome {
-            MoveOutcome::Pushed if self.meta.sound_enabled => sound::play(SoundEffect::Place),
-            MoveOutcome::Blocked if self.meta.sound_enabled => sound::play(SoundEffect::Error),
+            MoveOutcome::Moved | MoveOutcome::Pushed if self.meta.sound_enabled => {
+                sound::play(SoundEffect::Step);
+            }
+            MoveOutcome::Blocked if self.meta.sound_enabled => {
+                sound::play(SoundEffect::Error);
+            }
             MoveOutcome::Won => {
                 self.complete_sokoban_level();
             }
@@ -58,11 +68,11 @@ impl PuzzleApp {
     pub(super) fn handle_soko_reset(&mut self) {
         self.sokoban.reset();
         self.soko_start_time = Some(Instant::now());
+        self.last_meta_delta = None;
     }
 
-    /// Execute a progressive Sokoban hint (L1 -> L2 -> L3) routed through the
-    /// unified meta economy (`resolve_hint` / `charge_hint`). Never charges
-    /// coins when disabled, downgraded to an already-shown level, or deadlocked.
+    /// Execute a free progressive Sokoban hint (L1 -> L2 -> L3).
+    /// Zero coin deduction; `Tier::Master` disables L3 (no-spoiler mode).
     pub(super) fn handle_soko_hint(&mut self) {
         if self.sokoban.phase == SokobanPhase::Won || self.sokoban.hint_level >= 3 {
             return;
@@ -77,21 +87,6 @@ impl PuzzleApp {
             self.sokoban.status_message = Some(I18n::t(&lang, I18nKey::HintDisabled).to_string());
             return;
         };
-        let resolved_ord = match resolved {
-            HintLevel::L1 => 1u8,
-            HintLevel::L2 => 2,
-            HintLevel::L3 => 3,
-            HintLevel::L4 => 4,
-        };
-        if resolved_ord <= self.sokoban.hint_level {
-            let key = if hint_cost(requested, self.meta.tier).is_none() {
-                I18nKey::HintDisabled
-            } else {
-                I18nKey::HintDowngraded
-            };
-            self.sokoban.status_message = Some(I18n::t(&lang, key).to_string());
-            return;
-        }
 
         let provider = SokobanHintProvider::new();
         match resolved {
@@ -167,8 +162,8 @@ impl PuzzleApp {
         }
     }
 
-    /// Execute one L4 auto-solve step along the shortest winning path, gated
-    /// through `resolve_hint` / `charge_hint` (disabled on Master tier).
+    /// Execute one free L4 auto-solve step along the shortest winning path
+    /// (disabled on `Tier::Master`).
     pub(super) fn handle_soko_auto_step(&mut self) {
         if self.sokoban.phase == SokobanPhase::Won {
             return;
@@ -198,10 +193,11 @@ impl PuzzleApp {
 
     pub(super) fn handle_soko_back_to_levels(&mut self) {
         self.soko_phase = SokoShellPhase::LevelSelection;
+        self.last_meta_delta = None;
     }
 
     /// Record a Sokoban completion into both `best_steps` (excluding L4 auto-solve)
-    /// and `ProgressionSink::complete_level` using monotonic `max_hint_used`.
+    /// and `MetaState::complete_level`, capturing `MetaDelta` for the victory ceremony.
     fn complete_sokoban_level(&mut self) {
         let elapsed_secs = self
             .soko_start_time
@@ -218,7 +214,8 @@ impl PuzzleApp {
             hint_max: self.sokoban.max_hint_used,
             tier: self.meta.tier,
         };
-        self.meta.complete_level(report);
+        let delta = self.meta.complete_level(report);
+        self.last_meta_delta = Some(delta);
         if self.meta.sound_enabled {
             sound::play(SoundEffect::Win);
         }
@@ -226,180 +223,331 @@ impl PuzzleApp {
 
     pub(super) fn view_sokoban_level_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
 
-        let mut list = column![].spacing(10).align_x(iced::Alignment::Center);
+        let top_bar = container(
+            row![
+                button(
+                    row![
+                        themed_icon(UiIcon::Back, 18.0, p.ink_primary),
+                        text(I18n::t(lang, I18nKey::BackToHome))
+                            .size(ts.toolbar)
+                            .color(p.ink_primary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 14])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::BackToHome),
+                text(SokoI18n::t(lang, SokoI18nKey::Title))
+                    .size(ts.h2)
+                    .color(p.ink_primary),
+                horizontal_space(),
+                self.view_global_controls(false),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(theme::toolbar_strip_style(mode));
 
-        for level in sokoban::level::library() {
-            let tier_name = match level.difficulty {
-                SokoDifficulty::Intro => SokoI18n::t(lang, SokoI18nKey::Intro),
-                SokoDifficulty::Beginner => SokoI18n::t(lang, SokoI18nKey::Beginner),
-                SokoDifficulty::Intermediate => match lang {
-                    Language::Chinese => "中级",
-                    Language::English => "Intermediate",
-                },
-                SokoDifficulty::Advanced => match lang {
-                    Language::Chinese => "高级",
-                    Language::English => "Advanced",
-                },
-            };
-            let number = level.key.rsplit('_').next().unwrap_or("1");
-            let par_str = level
-                .par()
-                .map(|p| format!("{}: {p}", SokoI18n::t(lang, SokoI18nKey::Par)))
-                .unwrap_or_default();
-            let best_str = self
-                .meta
-                .best_steps(&level.key)
-                .map(|b| format!("  ·  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
-                .unwrap_or_default();
-            let star_str = self
-                .meta
-                .profile
-                .stars
-                .get(&level.key)
-                .copied()
-                .map(|s| format!("  {}", format_stars(s)))
-                .unwrap_or_default();
-            let label = format!("{tier_name} {number}  ·  {par_str}{best_str}{star_str}");
-            let btn = button(text(label).size(15))
-                .padding([8, 22])
+        let levels = sokoban::level::library();
+        let total = levels.len();
+        let mut grid = column![].spacing(12).align_x(Alignment::Center);
+
+        for chunk in levels.chunks(2) {
+            let mut row_w = row![].spacing(14);
+            for level in chunk {
+                let idx = levels.iter().position(|l| l.key == level.key).unwrap_or(0) + 1;
+                let tier_name = localized_soko_difficulty(lang, level.difficulty);
+                let title = format!("{tier_name} {idx}/{total}");
+                let par_opt = level.par();
+                let best_opt = self.meta.best_steps(&level.key);
+                let stamped = self.meta.profile.has_stamp(&level.key);
+                let stars = self.meta.profile.stars.get(&level.key).copied();
+                let met_par = matches!((par_opt, best_opt), (Some(par), Some(best)) if best <= par);
+
+                let par_str = par_opt
+                    .map(|par| format!("{}: {par}", SokoI18n::t(lang, SokoI18nKey::Par)))
+                    .unwrap_or_default();
+                let best_str = best_opt
+                    .map(|b| format!("  \u{00B7}  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+                    .unwrap_or_default();
+                let detail = format!("{par_str}{best_str}");
+
+                let mut top_line = row![].spacing(8).align_y(Alignment::Center);
+                if stamped {
+                    top_line = top_line.push(themed_icon(
+                        UiIcon::Stamp,
+                        16.0,
+                        if met_par { p.accent_sage } else { p.accent_gold },
+                    ));
+                }
+                top_line = top_line
+                    .push(text(title).size(ts.body).color(p.ink_primary))
+                    .push(horizontal_space());
+                if let Some(s) = stars {
+                    top_line = top_line.push(text(format_stars(s)).size(ts.caption + 2.0).color(p.accent_gold));
+                }
+
+                let card = button(
+                    column![
+                        top_line,
+                        text(detail)
+                            .size(ts.caption)
+                            .color(if met_par { p.accent_sage } else { p.ink_secondary }),
+                    ]
+                    .spacing(4)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fixed(370.0))
+                .height(Length::Fixed(68.0))
+                .padding([10, 18])
+                .style(theme::card_button(mode))
                 .on_press(Message::SokoSelectLevel(level.key.clone()));
-            list = list.push(btn);
+
+                row_w = row_w.push(card);
+            }
+            grid = grid.push(row_w);
         }
 
-        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
-        let footer = row![
-            button(text(back_label).size(13))
-                .padding([6, 14])
-                .on_press(Message::BackToHome),
-            btn_lang_button(lang, self.meta.cjk_available),
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center);
-
-        let content = column![
-            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(30).color(TEXT_CREAM),
+        let center = column![
             text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
-                .size(16)
-                .color(TEXT_MUTED),
-            scrollable(
-                container(list)
-                    .width(Length::Fill)
-                    .align_x(iced::alignment::Horizontal::Center),
-            )
-            .height(Length::Fill),
-            footer,
+                .size(ts.h1)
+                .color(p.ink_primary),
+            grid,
         ]
-        .spacing(12)
-        .padding(20)
-        .align_x(iced::Alignment::Center);
+        .spacing(16)
+        .align_x(Alignment::Center);
 
-        container(content)
+        let body = scrollable(
+            container(center)
+                .width(Length::Fill)
+                .padding([8, 12])
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .height(Length::Fill);
+
+        let page = column![top_bar, body]
+            .spacing(10)
+            .padding(16)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Center)
-            .style(dark_wood_page_style)
+            .style(theme::tabletop_page_style(mode))
             .into()
     }
 
     pub(super) fn view_sokoban_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
 
+        let level_title = format_soko_level_title(lang, self.sokoban.level_key());
         let best_part = self
             .meta
             .best_steps(self.sokoban.level_key())
-            .map(|b| format!("  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+            .map(|b| format!(" \u{00B7} {} {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
             .unwrap_or_default();
         let stats = format!(
-            "{}: {}  {}: {}{}",
+            "{} {} \u{00B7} {} {}{}",
             SokoI18n::t(lang, SokoI18nKey::Steps),
             self.sokoban.steps,
             SokoI18n::t(lang, SokoI18nKey::Par),
             self.sokoban.par().unwrap_or(0),
             best_part,
         );
-        let (hint_label, solve_label, undo_label, redo_label, reset_label, back_label) = soko_toolbar_labels(lang);
+
+        let (hint_label, solve_label, _undo_label, _redo_label, _reset_label, _back_label) = soko_toolbar_labels(lang);
         let can_hint = self.sokoban.phase == SokobanPhase::Playing;
         let can_solve =
             self.sokoban.phase == SokobanPhase::Playing && hint_cost(HintLevel::L4, self.meta.tier).is_some();
 
-        let header = row![
-            text(SokoI18n::t(lang, SokoI18nKey::Title)).size(18).color(TEXT_CREAM),
-            text(stats).size(14).color(TEXT_CREAM),
-            button(text(hint_label).size(13))
-                .padding([6, 10])
-                .on_press_maybe(if can_hint { Some(Message::SokoHint) } else { None }),
-            button(text(solve_label).size(13))
-                .padding([6, 10])
-                .on_press_maybe(if can_solve { Some(Message::SokoAutoStep) } else { None }),
-            button(text(undo_label).size(13))
-                .padding([6, 10])
-                .on_press(Message::SokoUndo),
-            button(text(redo_label).size(13))
-                .padding([6, 10])
-                .on_press(Message::SokoRedo),
-            button(text(reset_label).size(13))
-                .padding([6, 10])
-                .on_press(Message::SokoReset),
-            button(text(back_label).size(13))
-                .padding([6, 10])
-                .on_press(Message::BackToHome),
-            btn_lang_button(lang, self.meta.cjk_available),
-        ]
-        .spacing(6)
-        .align_y(iced::Alignment::Center);
+        let btn_back = button(
+            row![
+                themed_icon(UiIcon::Back, 16.0, p.ink_primary),
+                text(SokoI18n::t(lang, SokoI18nKey::BackToLevels))
+                    .size(ts.toolbar)
+                    .color(p.ink_primary),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .style(theme::secondary_button(mode))
+        .on_press(Message::SokoBackToLevels);
 
-        let cw = self.sokoban_canvas_width();
-        let ch = self.sokoban_canvas_height();
-        let game_canvas: Canvas<&PuzzleApp, Message> = canvas(self as &PuzzleApp)
-            .width(Length::Fixed(cw))
-            .height(Length::Fixed(ch));
+        let btn_hint = button(
+            row![
+                themed_icon(UiIcon::Hint, 16.0, p.accent_gold),
+                text(hint_label).size(ts.toolbar).color(p.ink_primary),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .style(theme::secondary_button(mode))
+        .on_press_maybe(if can_hint { Some(Message::SokoHint) } else { None });
 
-        let controls = text(SokoI18n::t(lang, SokoI18nKey::Controls))
-            .size(12)
-            .color(TEXT_MUTED);
+        let btn_solve = button(text(solve_label).size(ts.toolbar))
+            .padding([6, 9])
+            .style(theme::ghost_button(mode))
+            .on_press_maybe(if can_solve { Some(Message::SokoAutoStep) } else { None });
 
-        let status_banner: Element<'_, Message> = if !self.sokoban.deadlocked_boxes().is_empty() {
-            text(format_soko_deadlock_banner(lang))
-                .size(14)
-                .color(TEXT_ERROR)
-                .into()
+        let btn_undo = button(themed_icon(UiIcon::Undo, 18.0, p.ink_primary))
+            .padding([6, 8])
+            .style(theme::ghost_button(mode))
+            .on_press(Message::SokoUndo);
+
+        let btn_redo = button(themed_icon(UiIcon::Redo, 18.0, p.ink_primary))
+            .padding([6, 8])
+            .style(theme::ghost_button(mode))
+            .on_press(Message::SokoRedo);
+
+        let btn_reset = button(themed_icon(UiIcon::Reset, 18.0, p.accent_alert))
+            .padding([6, 8])
+            .style(theme::alert_button(mode))
+            .on_press(Message::SokoReset);
+
+        // Single-line playing toolbar with current level title (`入门 1/12` / `Intro 1/12`).
+        let header = container(
+            row![
+                btn_back,
+                text(level_title).size(ts.toolbar + 1.0).color(p.ink_primary),
+                text(stats).size(ts.toolbar).color(p.ink_secondary),
+                horizontal_space(),
+                btn_hint,
+                btn_solve,
+                btn_undo,
+                btn_redo,
+                btn_reset,
+                self.view_global_controls(false),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([8, 10])
+        .style(theme::toolbar_strip_style(mode));
+
+        // Centered full-viewport responsive canvas (`Length::Fill` × `Length::Fill`).
+        let game_canvas: Canvas<&PuzzleApp, Message> =
+            canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
+
+        let stage_area: Element<'_, Message> = if !self.sokoban.deadlocked_boxes().is_empty() {
+            let banner = container(
+                container(
+                    row![
+                        text(format_soko_deadlock_banner(lang))
+                            .size(ts.caption + 1.0)
+                            .color(p.ink_primary),
+                        button(
+                            row![
+                                themed_icon(UiIcon::Undo, 15.0, p.accent_alert),
+                                text(I18n::t(lang, I18nKey::Undo))
+                                    .size(ts.caption + 1.0)
+                                    .color(p.accent_alert),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([5, 12])
+                        .style(theme::alert_button(mode))
+                        .on_press(Message::SokoUndo),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
+                .padding([7, 16])
+                .style(theme::alert_banner_style(mode)),
+            )
+            .width(Length::Fill)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .align_x(iced::alignment::Horizontal::Center);
+            stack![game_canvas, banner].into()
         } else if let Some(ref msg) = self.sokoban.status_message {
-            let color = if self.sokoban.hint_level > 0 {
-                ACCENT_GOLD
+            let notice_box = if self.sokoban.hint_level > 0 {
+                container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
+                    .padding([6, 16])
+                    .style(theme::stamp_badge_style(mode))
             } else {
-                TEXT_ERROR
+                container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
+                    .padding([6, 16])
+                    .style(theme::alert_banner_style(mode))
             };
-            text(msg.as_str()).size(14).color(color).into()
+            let banner = container(notice_box)
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 8.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                })
+                .align_x(iced::alignment::Horizontal::Center);
+            stack![game_canvas, banner].into()
         } else {
-            text("").size(12).into()
+            game_canvas.into()
         };
 
-        let content = column![header, controls, status_banner, game_canvas]
+        let controls = container(
+            text(SokoI18n::t(lang, SokoI18nKey::Controls))
+                .size(ts.caption)
+                .color(p.ink_secondary),
+        )
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center);
+
+        let content = column![header, stage_area, controls]
             .spacing(8)
-            .padding(16);
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(dark_wood_page_style)
+            .style(theme::tabletop_page_style(mode))
             .into()
     }
 
     pub(super) fn view_sokoban_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
 
+        let game_canvas: Canvas<&PuzzleApp, Message> =
+            canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
+
+        let level_title = format_soko_level_title(lang, self.sokoban.level_key());
+        let par_opt = self.sokoban.par();
+        let met_par = par_opt.is_some_and(|par| self.sokoban.steps <= par);
         let best_part = self
             .meta
             .best_steps(self.sokoban.level_key())
-            .map(|b| format!("   {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+            .map(|b| format!("  \u{00B7}  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
             .unwrap_or_default();
         let steps_str = format!(
-            "{}: {}   {}: {}{}",
+            "{}: {}  \u{00B7}  {}: {}{}",
             SokoI18n::t(lang, SokoI18nKey::Steps),
             self.sokoban.steps,
             SokoI18n::t(lang, SokoI18nKey::Par),
-            self.sokoban.par().unwrap_or(0),
+            par_opt.unwrap_or(0),
             best_part,
         );
         let stars = if self.sokoban.is_won() {
@@ -407,47 +555,141 @@ impl PuzzleApp {
         } else {
             0
         };
-        let back_label = format!("\u{2190} {}", I18n::t(lang, I18nKey::BackToHome));
 
-        let card = container(
-            column![
-                text(SokoI18n::t(lang, SokoI18nKey::Won)).size(28).color(TEXT_SUCCESS),
-                text(format_stars(stars)).size(34).color(ACCENT_GOLD),
-                text(steps_str).size(16).color(TEXT_CREAM),
-                button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(16))
-                    .padding([10, 24])
-                    .on_press(Message::SokoBackToLevels),
-                button(text(back_label).size(13))
-                    .padding([6, 14])
-                    .on_press(Message::BackToHome),
-            ]
-            .spacing(16)
-            .align_x(iced::Alignment::Center),
-        )
-        .padding(28)
-        .style(dark_wood_panel_style(MODAL_BORDER));
+        let mut modal_col = column![
+            text(SokoI18n::t(lang, SokoI18nKey::Won))
+                .size(ts.h1)
+                .color(p.accent_sage),
+            text(level_title).size(ts.caption + 1.0).color(p.ink_secondary),
+            text(format_stars(stars)).size(38).color(p.accent_gold),
+            text(steps_str).size(ts.body).color(p.ink_primary),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center);
 
-        container(card)
+        if met_par {
+            let par_badge = container(
+                row![
+                    themed_icon(UiIcon::Stamp, 18.0, p.accent_sage),
+                    text(SokoI18n::t(lang, SokoI18nKey::ParMasterStamp))
+                        .size(ts.caption + 1.0)
+                        .color(p.accent_sage),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 16])
+            .style(theme::stamp_badge_style(mode));
+            modal_col = modal_col.push(par_badge);
+        }
+
+        if let Some(ceremony) = self.view_victory_ceremony_badges() {
+            modal_col = modal_col.push(ceremony);
+        }
+
+        let has_next = next_soko_level_key(self.sokoban.level_key()).is_some();
+        let replay_label = match lang {
+            Language::Chinese => "再玩一次",
+            Language::English => "Play Again",
+        };
+
+        let mut primary_row = row![].spacing(12).align_y(Alignment::Center);
+        if has_next {
+            primary_row = primary_row.push(
+                button(text(SokoI18n::t(lang, SokoI18nKey::NextLevel)).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 28])
+                    .style(theme::primary_button(mode))
+                    .on_press(Message::SokoNextLevel),
+            );
+            primary_row = primary_row.push(
+                button(text(replay_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 22])
+                    .style(theme::secondary_button(mode))
+                    .on_press(Message::SokoReset),
+            );
+        } else {
+            primary_row = primary_row.push(
+                button(text(replay_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 28])
+                    .style(theme::primary_button(mode))
+                    .on_press(Message::SokoReset),
+            );
+        }
+
+        let secondary_row = row![
+            button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(ts.caption + 1.0))
+                .padding([8, 18])
+                .style(theme::secondary_button(mode))
+                .on_press(Message::SokoBackToLevels),
+            button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
+                .padding([8, 18])
+                .style(theme::ghost_button(mode))
+                .on_press(Message::BackToHome),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+
+        modal_col = modal_col.push(primary_row).push(secondary_row);
+
+        let card = container(modal_col)
+            .padding([26, 36])
+            .style(theme::wooden_modal_style(mode));
+
+        let overlay = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(dark_wood_page_style)
-            .into()
-    }
+            .style(theme::scrim_overlay_style(mode));
 
-    fn sokoban_canvas_width(&self) -> f32 {
-        sokoban::SOKO_BOARD_OFFSET_X * 2.0 + self.sokoban.level.width as f32 * sokoban::SOKO_CELL_SIZE
-    }
+        let base = container(game_canvas)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::tabletop_page_style(mode));
 
-    fn sokoban_canvas_height(&self) -> f32 {
-        sokoban::SOKO_BOARD_OFFSET_Y * 2.0 + self.sokoban.level.height as f32 * sokoban::SOKO_CELL_SIZE
+        stack![base, overlay].into()
     }
 }
 
+fn localized_soko_difficulty(lang: &Language, diff: SokoDifficulty) -> &'static str {
+    match diff {
+        SokoDifficulty::Intro => SokoI18n::t(lang, SokoI18nKey::Intro),
+        SokoDifficulty::Beginner => SokoI18n::t(lang, SokoI18nKey::Beginner),
+        SokoDifficulty::Intermediate => match lang {
+            Language::Chinese => "中级",
+            Language::English => "Intermediate",
+        },
+        SokoDifficulty::Advanced => match lang {
+            Language::Chinese => "高级",
+            Language::English => "Advanced",
+        },
+    }
+}
+
+/// Format the current Sokoban level title for the playing toolbar (e.g. `入门 1/12` or `Intro 1/12`).
+pub(super) fn format_soko_level_title(lang: &Language, level_key: &str) -> String {
+    let levels = sokoban::level::library();
+    let total = levels.len();
+    if let Some((idx, level)) = levels.iter().enumerate().find(|(_, l)| l.key == level_key) {
+        let tier = localized_soko_difficulty(lang, level.difficulty);
+        format!("{tier} {}/{total}", idx + 1)
+    } else {
+        SokoI18n::t(lang, SokoI18nKey::Title).to_string()
+    }
+}
+
+/// Return the next level key in `sokoban::level::library()` after `current_key`, if any.
+pub(super) fn next_soko_level_key(current_key: &str) -> Option<String> {
+    let levels = sokoban::level::library();
+    let idx = levels.iter().position(|l| l.key == current_key)?;
+    levels.get(idx + 1).map(|l| l.key.clone())
+}
+
 /// Compact, single-line Sokoban playing toolbar labels
-/// `(hint, solve, undo, redo, reset, back)` with no tofu icons or redundant shortcut suffixes
-/// (the full shortcut legend renders directly below in `Controls`).
+/// `(hint, solve, undo, redo, reset, back)` with no tofu icons or redundant shortcut suffixes.
 pub(super) fn soko_toolbar_labels(
     lang: &Language,
 ) -> (
@@ -459,8 +701,8 @@ pub(super) fn soko_toolbar_labels(
     &'static str,
 ) {
     let back = match lang {
-        Language::Chinese => "\u{2190} 返回",
-        Language::English => "\u{2190} Home",
+        Language::Chinese => "\u{2190} 选关",
+        Language::English => "\u{2190} Levels",
     };
     (
         SokoI18n::t(lang, SokoI18nKey::Hint),
@@ -472,7 +714,7 @@ pub(super) fn soko_toolbar_labels(
     )
 }
 
-/// Localized Sokoban deadlock warning text (plain error-colored text, no `\u{26A0}` tofu).
+/// Localized Sokoban deadlock warning text (plain text, zero tofu glyphs).
 pub(super) fn format_soko_deadlock_banner(lang: &Language) -> &'static str {
     SokoI18n::t(lang, SokoI18nKey::DeadlockWarn)
 }
@@ -490,7 +732,8 @@ pub(super) fn sokoban_message_to_ui(msg: sokoban::SokobanMessage) -> Message {
 mod tests {
     use super::super::tests::fresh_app;
     use super::*;
-    use crate::core::GameKind;
+    use crate::core::{GameKind, Tier};
+    use crate::meta::ThemeMode;
 
     #[test]
     fn soko_select_level_loads_state_and_enters_game() {
@@ -503,34 +746,76 @@ mod tests {
     }
 
     #[test]
-    fn soko_move_wins_records_steps() {
+    fn soko_move_wins_records_steps_par_and_meta_delta() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
-        // Intro 1 solution: R, U, L(push) wins.
+        // Intro 1 solution: R, U, L(push) wins in 3 steps (<= par!).
         let _ = app.update(Message::SokoMove(Direction::Right));
         let _ = app.update(Message::SokoMove(Direction::Up));
         let _ = app.update(Message::SokoMove(Direction::Left));
         assert_eq!(app.sokoban.phase, SokobanPhase::Won);
         assert_eq!(app.meta.best_steps("sokoban_intro_1"), Some(3));
+        assert!(app.sokoban.par().is_some_and(|par| app.sokoban.steps <= par));
+        let delta = app.last_meta_delta.as_ref().expect("victory captures MetaDelta");
+        assert!(delta.is_new_stamp);
+        assert!(delta.best_stars_improved);
+        assert_eq!(delta.new_stars, 3);
+
+        // Smoke-render Victory screen with Par Efficiency Stamp & Next Level in both themes & languages.
+        for theme_mode in [ThemeMode::Sunlit, ThemeMode::Walnut] {
+            app.meta.theme = theme_mode;
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
     }
 
     #[test]
-    fn soko_back_to_levels_from_won() {
+    fn soko_next_level_advances_and_stops_cleanly_at_last_level() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        assert_eq!(app.sokoban.level_key(), "sokoban_intro_1");
+
+        let _ = app.update(Message::SokoNextLevel);
+        assert_eq!(app.sokoban.level_key(), "sokoban_intro_2");
+        assert_eq!(app.soko_phase, SokoShellPhase::InGame);
+        assert!(app.last_meta_delta.is_none());
+
+        // Last level in library has no next level; SokoNextLevel is a safe no-op.
+        let last_key = sokoban::level::library().last().unwrap().key.clone();
+        let _ = app.update(Message::SokoSelectLevel(last_key.clone()));
+        assert_eq!(next_soko_level_key(&last_key), None);
+        let _ = app.update(Message::SokoNextLevel);
+        assert_eq!(app.sokoban.level_key(), last_key);
+    }
+
+    #[test]
+    fn soko_back_to_levels_from_playing_and_won_then_home() {
+        let mut app = fresh_app();
+        app.on_home = false;
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+        let _ = app.update(Message::SokoBackToLevels);
+        assert!(!app.on_home, "Back from playing returns to Sokoban Level Selection");
+        assert_eq!(app.soko_phase, SokoShellPhase::LevelSelection);
+
         app.soko_phase = SokoShellPhase::InGame;
         app.sokoban.phase = SokobanPhase::Won;
         let _ = app.update(Message::SokoBackToLevels);
         assert_eq!(app.soko_phase, SokoShellPhase::LevelSelection);
+
+        let _ = app.update(Message::BackToHome);
+        assert!(app.on_home, "Back from Level Selection returns Home");
     }
 
     #[test]
-    fn sokoban_win_and_redo_record_progression_without_double_award() {
+    fn sokoban_win_and_redo_record_progression_without_double_stamp() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
-        let coins_before = app.meta.profile.coins;
 
         // Solve intro 1: R, U, L(push).
         let _ = app.update(Message::SokoMove(Direction::Right));
@@ -541,24 +826,22 @@ mod tests {
         assert_eq!(app.meta.best_steps("sokoban_intro_1"), Some(3));
         assert!(app.meta.profile.cleared.contains("sokoban_intro_1"));
         assert_eq!(app.meta.profile.stars.get("sokoban_intro_1"), Some(&3));
-        let coins_after_win = app.meta.profile.coins;
-        assert!(coins_after_win > coins_before, "Sokoban first clear must award coins");
+        assert!(app.last_meta_delta.as_ref().is_some_and(|d| d.is_new_stamp));
+        let stamps_after_win = app.meta.profile.total_stamps();
 
-        // Undo then Redo back into Won: anti-grind ensures no double coin award.
+        // Undo then Redo back into Won: no duplicate stamp or double award.
         let _ = app.update(Message::SokoUndo);
         assert_eq!(app.sokoban.phase, SokobanPhase::Playing);
         let _ = app.update(Message::SokoRedo);
         assert_eq!(app.sokoban.phase, SokobanPhase::Won);
-        assert_eq!(
-            app.meta.profile.coins, coins_after_win,
-            "Redo win must not double-award"
-        );
+        assert_eq!(app.meta.profile.total_stamps(), stamps_after_win);
+        assert!(app.last_meta_delta.as_ref().is_some_and(|d| !d.is_new_stamp));
     }
 
+    // Craft Meta (v0.3): free progressive hints L1→L2→L3 with zero coin deduction,
+    // still accurately tracking max_hint_used into star rating.
     #[test]
-    fn soko_hints_escalate_l1_l2_l3_and_respect_coin_economy_and_stars() {
-        use crate::core::Tier;
-
+    fn soko_hints_escalate_l1_l2_l3_freely_and_track_stars() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
@@ -572,28 +855,27 @@ mod tests {
         assert_eq!(app.sokoban.hint_dir, None);
         assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L1));
         assert_eq!(app.sokoban.hint_count, 1);
-        assert_eq!(app.meta.profile.coins, 5, "L1 is free at Artisan");
+        assert_eq!(app.meta.profile.coins, 5);
 
-        // L2 (costs 1 coin at Artisan): highlights box (2,2) + push Left.
+        // L2 (free at Artisan): highlights box (2,2) + push Left.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 2);
         assert_eq!(app.sokoban.hint_box, Some((2, 2)));
         assert_eq!(app.sokoban.hint_dir, Some(Direction::Left));
         assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L2));
         assert_eq!(app.sokoban.hint_count, 2);
-        assert_eq!(app.meta.profile.coins, 4, "L2 deducts 1 coin at Artisan");
+        assert_eq!(app.meta.profile.coins, 5, "L2 is free under Craft Meta");
 
-        // L3 (costs 3 coins at Artisan): exact next player move Right.
+        // L3 (free at Artisan): exact next player move Right.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 3);
         assert_eq!(app.sokoban.hint_dir, Some(Direction::Right));
         assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L3));
         assert_eq!(app.sokoban.hint_count, 3);
-        assert_eq!(app.meta.profile.coins, 1, "L3 deducts 3 coins at Artisan");
+        assert_eq!(app.meta.profile.coins, 5, "L3 is free under Craft Meta");
 
-        // Extra press at L3 does not re-charge coins.
+        // Extra press at L3 is a no-op.
         let _ = app.update(Message::SokoHint);
-        assert_eq!(app.meta.profile.coins, 1);
         assert_eq!(app.sokoban.hint_count, 3);
 
         // Solve intro 1 manually after using L3 -> earns 1 star (unified hint formula).
@@ -606,9 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn soko_hints_respect_master_tier_and_downgrade_without_charging() {
-        use crate::core::Tier;
-
+    fn soko_hints_respect_master_tier_disabling_l3_and_l4() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
@@ -620,15 +900,14 @@ mod tests {
         assert_eq!(app.sokoban.hint_level, 1);
         assert_eq!(app.meta.profile.coins, 10);
 
-        // L2 costs 1 coin on Master.
+        // L2 free on Master.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 2);
-        assert_eq!(app.meta.profile.coins, 9);
+        assert_eq!(app.meta.profile.coins, 10);
 
-        // L3 disabled on Master -> blocked without charging coins, status = HintDisabled.
+        // L3 disabled on Master -> HintDisabled.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 2);
-        assert_eq!(app.meta.profile.coins, 9, "disabled L3 must not deduct coins");
         assert_eq!(
             app.sokoban.status_message.as_deref(),
             Some(I18n::t(&app.meta.language, I18nKey::HintDisabled))
@@ -652,48 +931,32 @@ mod tests {
         assert_eq!(app.meta.profile.stars.get("sokoban_intro_1"), Some(&2));
     }
 
+    // Craft Meta (v0.3): zero coins never blocks or downgrades Sokoban progressive hints.
     #[test]
-    fn soko_hints_downgrade_when_insufficient_coins_without_charging() {
-        use crate::core::Tier;
-
+    fn soko_hints_work_freely_even_with_zero_coins() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
         app.meta.tier = Tier::Artisan;
-        app.meta.profile.coins = 1;
+        app.meta.profile.coins = 0;
 
-        // L1 free.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 1);
-        assert_eq!(app.meta.profile.coins, 1);
-
-        // L2 costs 1 coin -> balance becomes 0.
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 2);
-        assert_eq!(app.meta.profile.coins, 0);
-
-        // L3 needs 3 coins -> downgrades to L1 (<= current hint_level 2) -> blocked without charge.
         let _ = app.update(Message::SokoHint);
-        assert_eq!(app.sokoban.hint_level, 2);
+        assert_eq!(app.sokoban.hint_level, 3);
         assert_eq!(app.meta.profile.coins, 0);
-        assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L2));
-        assert_eq!(
-            app.sokoban.status_message.as_deref(),
-            Some(I18n::t(&app.meta.language, I18nKey::HintDowngraded))
-        );
+        assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L3));
     }
 
     #[test]
     fn soko_auto_step_solves_level_with_zero_stars_and_no_best_steps() {
-        use crate::core::Tier;
-
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
         app.meta.tier = Tier::Artisan;
-        let coins_before = app.meta.profile.coins;
 
-        // Intro 1 takes 3 steps via L4 auto-step.
         let _ = app.update(Message::SokoAutoStep);
         assert_eq!(app.sokoban.steps, 1);
         assert_eq!(app.sokoban.max_hint_used, Some(HintLevel::L4));
@@ -702,7 +965,6 @@ mod tests {
         let _ = app.update(Message::SokoAutoStep);
 
         assert_eq!(app.sokoban.phase, SokobanPhase::Won);
-        assert_eq!(app.meta.profile.coins, coins_before, "L4 is free and earns 0 coins");
         assert!(app.meta.profile.cleared.contains("sokoban_intro_1"));
         assert!(
             !app.meta.profile.stars.contains_key("sokoban_intro_1"),
@@ -716,31 +978,23 @@ mod tests {
     }
 
     #[test]
-    fn soko_hint_on_deadlocked_board_reports_dead_end_without_charging() {
-        use crate::core::Tier;
-
+    fn soko_hint_on_deadlocked_board_reports_dead_end() {
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
         app.meta.tier = Tier::Artisan;
-        app.meta.profile.coins = 5;
 
-        // Push box in intro 1 UP from (2,2) to (1,2) against top wall, then walk around?
-        // Actually in intro 1, pushing UP puts box at (1,2) with goal at (2,1): top wall prevents
-        // ever pushing it down to row 2 -> unsolvable!
         let _ = app.update(Message::SokoMove(Direction::Up));
         let _ = app.update(Message::SokoHint);
         assert_eq!(app.sokoban.hint_level, 0);
         assert_eq!(app.sokoban.hint_box, None);
         assert_eq!(app.sokoban.max_hint_used, None);
         assert_eq!(app.sokoban.hint_count, 0);
-        assert_eq!(app.meta.profile.coins, 5, "DeadEnd hint must not charge coins");
         assert_eq!(
             app.sokoban.status_message.as_deref(),
             Some(SokoI18n::t(&app.meta.language, SokoI18nKey::HintDeadEnd))
         );
 
-        // L4 auto-step on the same unsolvable board also reports DeadEnd without moving or setting L4.
         let player_before = app.sokoban.player;
         let _ = app.update(Message::SokoAutoStep);
         assert_eq!(app.sokoban.player, player_before);
@@ -752,25 +1006,30 @@ mod tests {
     }
 
     #[test]
-    fn soko_playing_toolbar_labels_are_compact_for_single_line_layout() {
+    fn soko_playing_toolbar_labels_and_level_title_are_compact_for_single_line_layout() {
         let (hint_en, solve_en, undo_en, redo_en, reset_en, back_en) = soko_toolbar_labels(&Language::English);
         assert_eq!(hint_en, "Hint");
         assert_eq!(solve_en, "Solve Step");
         assert_eq!(undo_en, "Undo");
         assert_eq!(redo_en, "Redo");
         assert_eq!(reset_en, "Reset");
-        assert_eq!(back_en, "\u{2190} Home");
-        assert!(
-            !back_en.contains("Collection"),
-            "Back label must stay short so the English toolbar fits one line at 900x600"
-        );
+        assert_eq!(back_en, "\u{2190} Levels");
         let en_total_chars: usize = [hint_en, solve_en, undo_en, redo_en, reset_en, back_en]
             .iter()
             .map(|s| s.chars().count())
             .sum();
         assert!(
-            en_total_chars <= 40,
+            en_total_chars <= 42,
             "English Sokoban toolbar button text ({en_total_chars} chars) should stay compact for 900px min width"
+        );
+
+        assert_eq!(
+            format_soko_level_title(&Language::Chinese, "sokoban_intro_1"),
+            "入门 1/12"
+        );
+        assert_eq!(
+            format_soko_level_title(&Language::English, "sokoban_intro_1"),
+            "Intro 1/12"
         );
 
         let (hint_zh, solve_zh, undo_zh, redo_zh, reset_zh, back_zh) = soko_toolbar_labels(&Language::Chinese);
@@ -779,16 +1038,22 @@ mod tests {
         assert_eq!(undo_zh, "撤销");
         assert_eq!(redo_zh, "重做");
         assert_eq!(reset_zh, "重置");
-        assert_eq!(back_zh, "\u{2190} 返回");
+        assert_eq!(back_zh, "\u{2190} 选关");
 
-        // Smoke-render Sokoban playing view in both languages with Best steps populated.
+        // Smoke-render Sokoban playing & level-select views across both themes & languages.
         let mut app = fresh_app();
         app.active_game = GameKind::Sokoban;
         app.soko_phase = SokoShellPhase::InGame;
         app.meta.record_steps(app.sokoban.level_key(), 14);
-        app.meta.language = Language::English;
-        drop(app.view());
-        app.meta.language = Language::Chinese;
-        drop(app.view());
+        for theme_mode in [ThemeMode::Sunlit, ThemeMode::Walnut] {
+            app.meta.theme = theme_mode;
+            for lang in [Language::English, Language::Chinese] {
+                app.meta.language = lang;
+                app.soko_phase = SokoShellPhase::LevelSelection;
+                drop(app.view());
+                app.soko_phase = SokoShellPhase::InGame;
+                drop(app.view());
+            }
+        }
     }
 }

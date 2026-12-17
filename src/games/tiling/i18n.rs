@@ -69,6 +69,15 @@ pub enum I18nKey {
     Levels,
     BackToHome,
     Settings,
+    Rotate,
+    Flip,
+    BackToModes,
+    NextStage,
+    ThemeSunlit,
+    ThemeWalnut,
+    NewStamp,
+    StampImproved,
+    MaterialUnlocked,
 }
 
 /// 多语言字符串表
@@ -229,6 +238,24 @@ impl I18n {
             (English, BackToHome) => "Back to Collection",
             (Chinese, Settings) => "设置",
             (English, Settings) => "Settings",
+            (Chinese, Rotate) => "旋转",
+            (English, Rotate) => "Rotate",
+            (Chinese, Flip) => "翻转",
+            (English, Flip) => "Flip",
+            (Chinese, BackToModes) => "返回",
+            (English, BackToModes) => "Back",
+            (Chinese, NextStage) => "下一关",
+            (English, NextStage) => "Next Stage",
+            (Chinese, ThemeSunlit) => "日间原木",
+            (English, ThemeSunlit) => "Sunlit",
+            (Chinese, ThemeWalnut) => "夜间胡桃",
+            (English, ThemeWalnut) => "Walnut",
+            (Chinese, NewStamp) => "获得新工坊印章!",
+            (English, NewStamp) => "New Workshop Stamp!",
+            (Chinese, StampImproved) => "星级刷新!",
+            (English, StampImproved) => "New Best Stars!",
+            (Chinese, MaterialUnlocked) => "解锁新桌面材质",
+            (English, MaterialUnlocked) => "Unlocked Material",
         }
     }
 
@@ -244,6 +271,49 @@ impl I18n {
             (Language::English, LadderLevel::Level4) => "Lv4 (6x10)",
             (Language::Chinese, LadderLevel::Level5) => "第5关 (6x11)",
             (Language::English, LadderLevel::Level5) => "Lv5 (6x11)",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v03_i18n_keys_are_bilingual_and_zero_tofu() {
+        let keys = [
+            I18nKey::Rotate,
+            I18nKey::Flip,
+            I18nKey::BackToModes,
+            I18nKey::NextStage,
+            I18nKey::ThemeSunlit,
+            I18nKey::ThemeWalnut,
+            I18nKey::NewStamp,
+            I18nKey::StampImproved,
+            I18nKey::MaterialUnlocked,
+        ];
+        for key in keys {
+            for lang in [Language::Chinese, Language::English] {
+                let s = I18n::t(&lang, key);
+                assert!(!s.is_empty(), "{key:?} ({lang:?}) must not be empty");
+                for ch in s.chars() {
+                    assert!(
+                        (ch as u32) < 0x1F000,
+                        "{key:?} ({lang:?}) contains emoji U+{:04X}",
+                        ch as u32
+                    );
+                    let crisp = ch.is_ascii()
+                        || matches!(
+                            ch as u32,
+                            0x3000..=0x303F | 0x4E00..=0x9FFF | 0xFF00..=0xFFEF
+                        );
+                    assert!(
+                        crisp,
+                        "{key:?} ({lang:?}) contains non-crisp glyph U+{:04X} ({ch})",
+                        ch as u32
+                    );
+                }
+            }
         }
     }
 }

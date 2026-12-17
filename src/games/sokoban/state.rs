@@ -45,11 +45,15 @@ enum MoveRecord {
     Walk {
         from: (usize, usize),
         to: (usize, usize),
+        dir: Direction,
+        prev_dir: Direction,
     },
     Push {
         from: (usize, usize),
         to: (usize, usize),
         box_to: (usize, usize),
+        dir: Direction,
+        prev_dir: Direction,
     },
 }
 
@@ -59,6 +63,8 @@ pub struct SokobanState {
     pub level: Level,
     pub boxes: HashSet<(usize, usize)>,
     pub player: (usize, usize),
+    /// Facing direction of the carved wooden puppet character (default `Direction::Down`).
+    pub last_dir: Direction,
     pub steps: u32,
     pub phase: SokobanPhase,
     pub hint_count: u32,
@@ -85,6 +91,7 @@ impl SokobanState {
             level,
             boxes,
             player,
+            last_dir: Direction::Down,
             steps: 0,
             phase: SokobanPhase::Playing,
             hint_count: 0,
@@ -150,7 +157,9 @@ impl SokobanState {
             self.boxes.remove(&target);
             self.boxes.insert(beyond);
             let from = self.player;
+            let prev_dir = self.last_dir;
             self.player = target;
+            self.last_dir = dir;
             self.steps += 1;
             self.redo_stack.clear();
             self.clear_active_hint();
@@ -158,6 +167,8 @@ impl SokobanState {
                 from,
                 to: target,
                 box_to: beyond,
+                dir,
+                prev_dir,
             };
             self.undo_stack.push(record);
             if self.is_won() {
@@ -168,11 +179,18 @@ impl SokobanState {
         } else {
             // Plain walk — target must be floor or goal (not wall, already checked).
             let from = self.player;
+            let prev_dir = self.last_dir;
             self.player = target;
+            self.last_dir = dir;
             self.steps += 1;
             self.redo_stack.clear();
             self.clear_active_hint();
-            self.undo_stack.push(MoveRecord::Walk { from, to: target });
+            self.undo_stack.push(MoveRecord::Walk {
+                from,
+                to: target,
+                dir,
+                prev_dir,
+            });
             MoveOutcome::Moved
         }
     }
@@ -186,11 +204,24 @@ impl SokobanState {
             self.phase = SokobanPhase::Playing;
         }
         match record {
-            MoveRecord::Walk { from, to: _ } => {
+            MoveRecord::Walk {
+                from,
+                to: _,
+                dir: _,
+                prev_dir,
+            } => {
                 self.player = from;
+                self.last_dir = prev_dir;
             }
-            MoveRecord::Push { from, to, box_to } => {
+            MoveRecord::Push {
+                from,
+                to,
+                box_to,
+                dir: _,
+                prev_dir,
+            } => {
                 self.player = from;
+                self.last_dir = prev_dir;
                 self.boxes.remove(&box_to);
                 self.boxes.insert(to);
             }
@@ -207,11 +238,24 @@ impl SokobanState {
             return false;
         };
         match record {
-            MoveRecord::Walk { from: _, to } => {
+            MoveRecord::Walk {
+                from: _,
+                to,
+                dir,
+                prev_dir: _,
+            } => {
                 self.player = to;
+                self.last_dir = dir;
             }
-            MoveRecord::Push { from: _, to, box_to } => {
+            MoveRecord::Push {
+                from: _,
+                to,
+                box_to,
+                dir,
+                prev_dir: _,
+            } => {
                 self.player = to;
+                self.last_dir = dir;
                 self.boxes.remove(&to);
                 self.boxes.insert(box_to);
             }
@@ -230,6 +274,7 @@ impl SokobanState {
     pub fn reset(&mut self) {
         self.boxes = self.level.boxes.iter().copied().collect();
         self.player = self.level.player;
+        self.last_dir = Direction::Down;
         self.steps = 0;
         self.phase = SokobanPhase::Playing;
         self.hint_count = 0;
@@ -777,5 +822,53 @@ mod tests {
         s.load_level(next_lvl);
         assert_eq!(s.max_hint_used, None);
         assert_eq!(s.hint_count, 0);
+    }
+
+    #[test]
+    fn last_dir_tracks_walks_pushes_undo_redo_and_reset() {
+        let mut s = intro1();
+        assert_eq!(s.last_dir, Direction::Down, "default facing direction is Down");
+
+        // Blocked move (Down into wall) leaves last_dir unchanged.
+        assert_eq!(s.move_player(Direction::Down), MoveOutcome::Blocked);
+        assert_eq!(s.last_dir, Direction::Down);
+
+        // Walk Right -> last_dir becomes Right.
+        assert_eq!(s.move_player(Direction::Right), MoveOutcome::Moved);
+        assert_eq!(s.last_dir, Direction::Right);
+
+        // Blocked move (Right into wall) does not overwrite last_dir.
+        assert_eq!(s.move_player(Direction::Right), MoveOutcome::Blocked);
+        assert_eq!(s.last_dir, Direction::Right);
+
+        // Walk Up -> last_dir becomes Up.
+        assert_eq!(s.move_player(Direction::Up), MoveOutcome::Moved);
+        assert_eq!(s.last_dir, Direction::Up);
+
+        // Push Left (wins) -> last_dir becomes Left.
+        assert_eq!(s.move_player(Direction::Left), MoveOutcome::Won);
+        assert_eq!(s.last_dir, Direction::Left);
+
+        // Undo push -> restores pre-push facing (Up).
+        assert!(s.undo());
+        assert_eq!(s.last_dir, Direction::Up);
+
+        // Redo push -> reapplies push facing (Left).
+        assert!(s.redo());
+        assert_eq!(s.last_dir, Direction::Left);
+
+        // Undo all 3 steps -> restores initial Down facing.
+        assert!(s.undo());
+        assert_eq!(s.last_dir, Direction::Up);
+        assert!(s.undo());
+        assert_eq!(s.last_dir, Direction::Right);
+        assert!(s.undo());
+        assert_eq!(s.last_dir, Direction::Down);
+
+        // Reset restores Down after movement.
+        s.move_player(Direction::Right);
+        assert_eq!(s.last_dir, Direction::Right);
+        s.reset();
+        assert_eq!(s.last_dir, Direction::Down);
     }
 }

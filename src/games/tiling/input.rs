@@ -10,7 +10,7 @@ use iced::{keyboard, mouse, Rectangle};
 use crate::core::Game;
 
 use super::block::Block;
-use super::state::TilingState;
+use super::state::{GamePhase, TilingState};
 use super::{
     compute_tray_layout, TilingCanvasState, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, INVALID_FLASH_FRAMES,
     TRAY_CELL_SIZE,
@@ -107,6 +107,11 @@ impl Game for TilingState {
                                 );
                             }
                         }
+                        if self.phase == GamePhase::Playing
+                            && (self.selected_block.is_some() || !self.tray_blocks.is_empty())
+                        {
+                            return (canvas::event::Status::Captured, Some(TilingInput::RotateBlock));
+                        }
                     }
                     "f" => {
                         if self.dragging.is_some() {
@@ -119,6 +124,11 @@ impl Game for TilingState {
                                     Some(TilingInput::FlipHovered(block_id)),
                                 );
                             }
+                        }
+                        if self.phase == GamePhase::Playing
+                            && (self.selected_block.is_some() || !self.tray_blocks.is_empty())
+                        {
+                            return (canvas::event::Status::Captured, Some(TilingInput::FlipBlock));
                         }
                     }
                     "h" => {
@@ -446,5 +456,60 @@ mod tests {
             }
             other => panic!("expected PickUpBlock with cursor coords, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn r_and_f_emit_rotate_and_flip_for_selected_or_tray_block_when_not_dragging() {
+        let mut s = playing_state();
+        let mut cs = TilingCanvasState::default();
+
+        // Not dragging, cursor outside canvas, tray non-empty -> emits RotateBlock / FlipBlock.
+        let (status_r, msg_r) = s.handle_event(
+            &mut cs,
+            key_event("r", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        let (status_f, msg_f) = s.handle_event(
+            &mut cs,
+            key_event("f", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status_r, canvas::event::Status::Captured);
+        assert_eq!(msg_r, Some(TilingInput::RotateBlock));
+        assert_eq!(status_f, canvas::event::Status::Captured);
+        assert_eq!(msg_f, Some(TilingInput::FlipBlock));
+
+        // Hovering a placed board block still takes priority and emits RotateHovered / FlipHovered.
+        let (bid, blk) = s.tray_blocks.remove(0);
+        assert!(s.board.try_place(bid, &blk, BoardPos { row: 0, col: 0 }));
+        let board_cursor = mouse::Cursor::Available(iced::Point::new(BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0));
+        let (_, msg_hr) = s.handle_event(
+            &mut cs,
+            key_event("r", keyboard::Modifiers::default()),
+            bounds(),
+            board_cursor,
+        );
+        let (_, msg_hf) = s.handle_event(
+            &mut cs,
+            key_event("f", keyboard::Modifiers::default()),
+            bounds(),
+            board_cursor,
+        );
+        assert_eq!(msg_hr, Some(TilingInput::RotateHovered(bid)));
+        assert_eq!(msg_hf, Some(TilingInput::FlipHovered(bid)));
+
+        // Empty tray + no selection + no drag -> ignored.
+        s.tray_blocks.clear();
+        s.selected_block = None;
+        let (status_empty, msg_empty) = s.handle_event(
+            &mut cs,
+            key_event("r", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status_empty, canvas::event::Status::Ignored);
+        assert_eq!(msg_empty, None);
     }
 }

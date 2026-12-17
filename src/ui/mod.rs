@@ -1,15 +1,19 @@
-// UI module: iced application shell, message routing, subscriptions, and shared wood styles.
-// Design: hand-carved wood material system — logo #wood gradient, grain strokes,
-// bevel + drop-shadow (see src/ui/draw.rs for material params).
+// UI module: iced application shell, message routing, subscriptions, and shared workshop helpers.
 //
 // Screen-specific views, update handlers, and tests live in sibling submodules:
-//   home.rs     — Collection Home & top-level navigation
-//   meta_hud.rs — Meta HUD, Tier switcher, global settings/meta toggles
-//   tiling.rs   — Tiling Puzzle views, tutorial, pattern picker, drag/hint/solver lifecycle
-//   memory.rs   — Memory Match views, hints, tick, and responsive click hit-testing
-//   sokoban.rs  — Sokoban views, movement/undo/redo, and input message mapping
-//   draw.rs     — Procedural 2D wood canvas renderer
+//   theme.rs      — Sunlit / Walnut dual-theme semantic tokens & custom widget styles
+//   svg_assets.rs — Embedded SVG emblems, toolbar icons, and Memory Match carved totems
+//   home.rs       — Three-card Wooden Box Collection Home & top-level navigation
+//   meta_hud.rs   — Global Workshop top bar, Stamp badge, and Craft Tier selector
+//   tiling.rs     — Tiling Puzzle views, on-screen Rotate/Flip, hints, solver, and stamp ceremony
+//   memory.rs     — Memory Match centered SVG totem grid, hints, tick, and stamp ceremony
+//   sokoban.rs    — Sokoban full-viewport diorama, movement/undo/redo, par badge, and stamp ceremony
+//   draw.rs       — Procedural 2D wood canvas renderer
 
+pub mod svg_assets;
+pub mod theme;
+
+#[allow(dead_code)] // Wave 2A kept legacy Sunlit-default draw_* wrappers in draw.rs (unowned by Wave 2B).
 mod draw;
 mod home;
 mod memory;
@@ -20,10 +24,10 @@ mod tiling;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, container, text};
-use iced::{keyboard, mouse, Color, Element, Rectangle, Renderer, Subscription, Task, Theme};
+use iced::widget::{button, canvas, column, container, row, text};
+use iced::{keyboard, mouse, Element, Rectangle, Renderer, Size, Subscription, Task, Theme};
 
-use crate::core::{Game, GameKind, Language, Tier};
+use crate::core::{Game, GameKind, Language, MetaDelta, Tier};
 use crate::games::memory::{MemoryDifficulty, MemoryPhase, MemoryState};
 use crate::games::sokoban::level::Direction;
 use crate::games::sokoban::state::SokobanPhase;
@@ -31,143 +35,45 @@ use crate::games::sokoban::{SokobanCanvasState, SokobanState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{
     Block, BoardPos, CreativePattern, GameMode, GamePhase, I18n, I18nKey, TilingCanvasState, TilingState,
-    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE,
 };
-use crate::meta::MetaState;
+use crate::meta::{MetaState, ThemeMode};
 
-// === Wood visual-system color palette (per docs/visual-tiling-reskin.md §1) ===
-pub(super) const BG_TOP: Color = Color {
-    r: 0.227, // #3A2318
-    g: 0.137,
-    b: 0.094,
-    a: 1.0,
-};
-pub(super) const BG_BOTTOM: Color = Color {
-    r: 0.165, // #2A160B
-    g: 0.086,
-    b: 0.043,
-    a: 1.0,
-};
-pub(super) const WOOD_FRAME: Color = Color {
-    r: 0.482, // #7B4B2A
-    g: 0.294,
-    b: 0.165,
-    a: 1.0,
-};
-pub(super) const WOOD_RECESS: Color = Color {
-    r: 0.361, // #5C3A22
-    g: 0.227,
-    b: 0.133,
-    a: 1.0,
-};
-pub(super) const CELL_EMPTY_COLOR: Color = Color {
-    r: 0.290, // #4A2F1E
-    g: 0.184,
-    b: 0.118,
-    a: 0.85,
-};
-pub(super) const GRID_COLOR: Color = Color {
-    r: 0.180, // #2E1A12
-    g: 0.102,
-    b: 0.071,
-    a: 0.45,
-};
-pub(super) const SHADOW_COLOR: Color = Color {
-    r: 0.165, // #2A160B
-    g: 0.086,
-    b: 0.043,
-    a: 0.24,
-};
-pub(super) const TRAY_BG: Color = Color {
-    r: 0.420, // #6B4429
-    g: 0.267,
-    b: 0.161,
-    a: 1.0,
-};
-// Text colors for dark wood backgrounds (spec §14).
-pub(super) const TEXT_CREAM: Color = Color {
-    r: 0.957, // #F4E8D5
-    g: 0.910,
-    b: 0.835,
-    a: 1.0,
-};
-pub(super) const TEXT_ERROR: Color = Color {
-    r: 0.878, // #E08A6A
-    g: 0.541,
-    b: 0.416,
-    a: 1.0,
-};
-pub(super) const TEXT_SUCCESS: Color = Color {
-    r: 0.561, // #8FC97A
-    g: 0.788,
-    b: 0.478,
-    a: 1.0,
-};
-/// Warm walnut page background so `TEXT_CREAM` has high contrast on every screen.
-const DARK_WOOD_BG: Color = Color {
-    r: 0.122, // #1F1812
-    g: 0.094,
-    b: 0.071,
-    a: 1.0,
-};
-/// Dark wood modal surface for overlays, victory cards, and the home Meta HUD.
-const MODAL_PANEL_BG: Color = Color {
-    r: 0.227, // #3A2318
-    g: 0.137,
-    b: 0.094,
-    a: 0.96,
-};
-/// Warm carved-wood accent border for modals and HUD cards.
-const MODAL_BORDER: Color = Color {
-    r: 0.722, // #B9783E
-    g: 0.471,
-    b: 0.243,
-    a: 0.85,
-};
-/// Warm honey accent for deadlock nudges, stars, and active solver status.
-const ACCENT_GOLD: Color = Color {
-    r: 0.910, // #E8C44A
-    g: 0.769,
-    b: 0.290,
-    a: 1.0,
-};
-/// Muted warm cream for secondary labels and planned/disabled badges.
-const TEXT_MUTED: Color = Color {
-    r: 0.760,
-    g: 0.690,
-    b: 0.600,
-    a: 1.0,
-};
+use svg_assets::{themed_icon, UiIcon};
 
-/// Dark-wood page container style ensuring `TEXT_CREAM` stays readable across all views.
-fn dark_wood_page_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(iced::Background::Color(DARK_WOOD_BG)),
-        text_color: Some(TEXT_CREAM),
-        ..Default::default()
-    }
+/// Responsive typography scale honoring `Tier::Sprout` accessibility (`>= 18px` body/CTA floor).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TypeScale {
+    pub display: f32,
+    pub h1: f32,
+    pub h2: f32,
+    pub body: f32,
+    pub caption: f32,
+    pub toolbar: f32,
 }
 
-/// Dark-wood modal/panel container style with warm wood border and drop shadow.
-fn dark_wood_panel_style(border_color: Color) -> impl Fn(&Theme) -> container::Style {
-    move |_theme: &Theme| container::Style {
-        background: Some(iced::Background::Color(MODAL_PANEL_BG)),
-        text_color: Some(TEXT_CREAM),
-        border: iced::Border {
-            color: border_color,
-            width: 1.5,
-            radius: 10.0.into(),
+pub(super) const fn type_scale(tier: Tier) -> TypeScale {
+    match tier {
+        Tier::Sprout => TypeScale {
+            display: 36.0,
+            h1: 28.0,
+            h2: 22.0,
+            body: 18.0,
+            caption: 14.0,
+            toolbar: 14.0,
         },
-        shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
+        Tier::Artisan | Tier::Master => TypeScale {
+            display: 34.0,
+            h1: 26.0,
+            h2: 20.0,
+            body: 16.0,
+            caption: 13.0,
+            toolbar: 13.0,
         },
     }
 }
 
 /// Format a 0..=3 star rating using verified crisp glyphs (no tofu-prone `\u{2606}`).
-fn format_stars(stars: u8) -> String {
+pub(super) fn format_stars(stars: u8) -> String {
     let filled = usize::from(stars.min(3));
     if filled == 0 {
         return "0/3 \u{2605}".to_string();
@@ -176,10 +82,26 @@ fn format_stars(stars: u8) -> String {
     format!("{}{}", "\u{2605}".repeat(filled), "\u{00B7}".repeat(empty))
 }
 
-/// Shared language-toggle button disabled when no CJK font is available.
-fn btn_lang_button(lang: &Language, cjk_available: bool) -> Element<'static, Message> {
+/// Localized display name for a tabletop craft material ID (zero tofu glyphs).
+pub(super) fn localized_material_name(lang: &Language, id: &str) -> String {
+    match (lang, id) {
+        (Language::Chinese, "sage_felt") => "鼠尾草毛毡桌面".to_string(),
+        (Language::English, "sage_felt") => "Sage Felt Tabletop".to_string(),
+        (Language::Chinese, "honey_cedar") => "蜂蜜雪松桌面".to_string(),
+        (Language::English, "honey_cedar") => "Honey Cedar Tabletop".to_string(),
+        (Language::Chinese, "sunlit_birch") => "日光桦木".to_string(),
+        (Language::English, "sunlit_birch") => "Sunlit Birch".to_string(),
+        (Language::Chinese, "warm_walnut") => "深胡桃夜色".to_string(),
+        (Language::English, "warm_walnut") => "Warm Walnut".to_string(),
+        _ => id.to_string(),
+    }
+}
+
+/// Shared themed language-toggle button disabled when no CJK font is available.
+pub(super) fn btn_lang_button(lang: &Language, cjk_available: bool, mode: ThemeMode) -> Element<'static, Message> {
     button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
-        .padding([6, 14])
+        .padding([7, 12])
+        .style(theme::secondary_button(mode))
         .on_press_maybe(if cjk_available {
             Some(Message::ToggleLanguage)
         } else {
@@ -279,6 +201,7 @@ pub enum Message {
     FlipBlock,
     Reset,
     NewGame,
+    TilingBackToModes,
     RequestHint,
     RequestSolution,
     NextLevel,
@@ -292,10 +215,12 @@ pub enum Message {
     Redo,
     ToggleLanguage,
     ToggleSound,
+    ToggleTheme,
     ToggleHelp,
     SaveGame,
     LoadGame,
     Tick,
+    WindowResized(Size),
     SelectCreativePattern(CreativePattern),
     ShowPatternSelect,
     BackFromPatternSelect,
@@ -312,9 +237,11 @@ pub enum Message {
     MemoryHint,
     MemoryAutoSolve,
     MemoryReset,
+    MemoryBackToDifficulty,
     MemoryBackToGames,
     // --- Sokoban ---
     SokoSelectLevel(String),
+    SokoNextLevel,
     SokoMove(Direction),
     SokoUndo,
     SokoRedo,
@@ -368,7 +295,7 @@ pub struct PuzzleApp {
     pub memory: MemoryState,
     /// Wall-clock timestamp of the previous Memory Match tick (drives real-time `dt`).
     pub memory_last_tick: Option<Instant>,
-    /// Transient status message shown in Memory Match (e.g. hint disabled/downgraded).
+    /// Transient status message shown in Memory Match (e.g. hint disabled/limit reached).
     pub memory_status: Option<String>,
     pub sokoban: SokobanState,
     pub soko_phase: SokoShellPhase,
@@ -377,8 +304,10 @@ pub struct PuzzleApp {
     pub active_game: GameKind,
     pub on_home: bool,
     pub meta: MetaState,
-    /// Coins awarded by today's startup check-in (0 if already checked in today).
-    pub checkin_bonus: u32,
+    /// Most recent completion delta rendered in Victory Stamp Ceremony plaques.
+    pub last_meta_delta: Option<MetaDelta>,
+    /// Current live window dimensions (drives responsive Memory Match SVG grid sizing).
+    pub window_size: Size,
     pub pattern_select: bool,
     pub ladder_select: bool,
     pub show_settings: bool,
@@ -401,11 +330,116 @@ impl PuzzleApp {
             .unwrap_or(false)
     }
 
-    /// Check whether the first-run onboarding tutorial should be displayed.
-    pub fn should_show_tutorial() -> bool {
-        dirs::data_dir()
-            .map(|d| !d.join("logic-wood-puzzle").join("tutorial_done").exists())
-            .unwrap_or(false)
+    /// Render the shared Victory Stamp Ceremony ribbons driven by `self.last_meta_delta`.
+    pub(super) fn view_victory_ceremony_badges(&self) -> Option<Element<'_, Message>> {
+        let delta = self.last_meta_delta.as_ref()?;
+        let lang = &self.meta.language;
+        let mode = self.meta.theme;
+        let p = theme::palette(mode);
+        let ts = type_scale(self.meta.tier);
+
+        let mut badges = column![].spacing(8).align_x(iced::Alignment::Center);
+
+        if delta.is_new_stamp {
+            let ribbon = container(
+                row![
+                    themed_icon(UiIcon::Stamp, 18.0, p.accent_gold),
+                    text(I18n::t(lang, I18nKey::NewStamp))
+                        .size(ts.caption + 1.0)
+                        .color(p.ink_primary),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding([6, 16])
+            .style(theme::stamp_badge_style(mode));
+            badges = badges.push(ribbon);
+        }
+
+        if delta.best_stars_improved {
+            let detail = format!(
+                "\u{2605} {} ({} \u{2192} {})",
+                I18n::t(lang, I18nKey::StampImproved),
+                delta.prev_stars,
+                delta.new_stars,
+            );
+            let ribbon = container(text(detail).size(ts.caption + 1.0).color(p.ink_primary))
+                .padding([5, 14])
+                .style(theme::stamp_badge_style(mode));
+            badges = badges.push(ribbon);
+        }
+
+        if let Some(ref material_id) = delta.unlocked_material {
+            let mat_name = localized_material_name(lang, material_id);
+            let banner = format!("{}: {mat_name}", I18n::t(lang, I18nKey::MaterialUnlocked));
+            let ribbon = container(
+                row![
+                    themed_icon(UiIcon::Stamp, 18.0, p.accent_sage),
+                    text(banner).size(ts.caption + 1.0).color(p.ink_primary),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding([7, 16])
+            .style(theme::stamp_badge_style(mode));
+            badges = badges.push(ribbon);
+        }
+
+        let summary = meta_hud::format_workshop_summary(lang, delta.total_stamps, self.meta.profile.total_stars());
+        badges = badges.push(
+            row![
+                themed_icon(UiIcon::Stamp, 15.0, p.accent_gold),
+                text(summary).size(ts.caption).color(p.ink_secondary),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
+        );
+
+        Some(badges.into())
+    }
+
+    /// Transform live centered Tiling canvas pointer coordinates into canonical Tiling
+    /// coordinate space before delegating to `TilingState::handle_event`.
+    pub(super) fn tiling_canvas_update(
+        &self,
+        tiling_state: &mut TilingCanvasState,
+        ev: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (canvas::event::Status, Option<Message>) {
+        let layout = draw::compute_tiling_scene_layout(&self.tiling.board, &self.tiling.tray_blocks, bounds.size());
+        if let Some(local_pos) = cursor.position_in(bounds) {
+            let canonical = layout.canvas_to_tiling(local_pos);
+            if matches!(ev, canvas::Event::Mouse(mouse::Event::CursorMoved { .. })) && self.tiling.dragging.is_some() {
+                if tiling_state.invalid_flash_remaining > 0 {
+                    tiling_state.invalid_flash_remaining = tiling_state.invalid_flash_remaining.saturating_sub(1);
+                    if tiling_state.invalid_flash_remaining == 0 {
+                        tiling_state.invalid_cells.clear();
+                    }
+                }
+                tiling_state.hover_pos = Some((canonical.x, canonical.y));
+                return (
+                    canvas::event::Status::Captured,
+                    Some(Message::DragMove(canonical.x, canonical.y)),
+                );
+            }
+            if canonical.x >= 0.0 && canonical.y >= 0.0 {
+                let mapped_bounds = Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    width: (canonical.x + 1024.0).max(4096.0),
+                    height: (canonical.y + 1024.0).max(4096.0),
+                };
+                let (status, tiling_input) =
+                    self.tiling
+                        .handle_event(tiling_state, ev, mapped_bounds, mouse::Cursor::Available(canonical));
+                return (status, tiling_input.map(tiling::tiling_input_to_ui));
+            }
+        }
+        let (status, tiling_input) = self
+            .tiling
+            .handle_event(tiling_state, ev, bounds, mouse::Cursor::Unavailable);
+        (status, tiling_input.map(tiling::tiling_input_to_ui))
     }
 
     /// Elm update dispatch across Collection Home, Meta HUD, Tiling, Memory Match, and Sokoban.
@@ -439,6 +473,7 @@ impl PuzzleApp {
                 | Message::SolverTick
                 | Message::SolutionAnimTick
                 | Message::InvalidFlashTick
+                | Message::WindowResized(_)
                 | Message::SolveDone { .. }
                 | Message::HintDone { .. }
         ) {
@@ -449,6 +484,7 @@ impl PuzzleApp {
             Message::SelectMode(mode) => self.handle_tiling_select_mode(mode),
             Message::Reset => self.handle_tiling_reset(),
             Message::NewGame => self.handle_tiling_new_game(),
+            Message::TilingBackToModes => self.handle_tiling_back_to_modes(),
             Message::Undo => self.handle_tiling_undo(),
             Message::Redo => self.handle_tiling_redo(),
             Message::SaveGame => self.handle_tiling_save_game(),
@@ -489,8 +525,14 @@ impl PuzzleApp {
             Message::ToggleLanguage => self.handle_toggle_language(),
             Message::SelectTier(tier) => self.handle_select_tier(tier),
             Message::ToggleSound => self.handle_toggle_sound(),
+            Message::ToggleTheme => self.handle_toggle_theme(),
             Message::ToggleHelp => self.handle_toggle_help(),
             Message::DismissBreakReminder => self.handle_dismiss_break_reminder(),
+            Message::WindowResized(size) => {
+                if size.width.is_finite() && size.height.is_finite() && size.width > 0.0 && size.height > 0.0 {
+                    self.window_size = size;
+                }
+            }
             // --- Collection home & save load ---
             Message::LoadGame => self.handle_load_game(),
             Message::SelectGame(kind) => self.handle_select_game(kind),
@@ -506,8 +548,10 @@ impl PuzzleApp {
             Message::MemoryHint => self.handle_memory_hint(),
             Message::MemoryAutoSolve => self.handle_memory_auto_solve(),
             Message::MemoryReset => self.handle_memory_reset(),
+            Message::MemoryBackToDifficulty => self.handle_memory_back_to_difficulty(),
             // --- Sokoban ---
             Message::SokoSelectLevel(key) => self.handle_soko_select_level(key),
+            Message::SokoNextLevel => self.handle_soko_next_level(),
             Message::SokoMove(dir) => self.handle_soko_move(dir),
             Message::SokoUndo => self.handle_soko_undo(),
             Message::SokoRedo => self.handle_soko_redo(),
@@ -560,10 +604,12 @@ impl PuzzleApp {
         }
     }
 
-    /// Periodic animation/timer subscriptions and global Escape-to-home shortcut.
+    /// Periodic animation/timer subscriptions, window resize tracking, and Escape-to-home shortcut.
     pub fn subscription(&self) -> Subscription<Message> {
         use std::time::Duration;
-        let need_anim = self.tiling.place_anim.is_some() || self.tiling.win_anim.is_some();
+        let need_anim = self.tiling.place_anim.is_some()
+            || self.tiling.win_anim.is_some()
+            || self.tiling.starter_guide_cells().is_some();
         let need_memory_tick = !self.on_home
             && self.active_game == GameKind::Memory
             && matches!(self.memory.phase, MemoryPhase::Preview | MemoryPhase::Playing);
@@ -571,7 +617,9 @@ impl PuzzleApp {
             !self.on_home && self.active_game == GameKind::Tiling && self.tiling.phase == GamePhase::Playing;
         let need_solver_spinner = self.solver_task.is_some();
 
-        let mut subs: Vec<Subscription<Message>> = Vec::new();
+        let mut subs: Vec<Subscription<Message>> =
+            vec![iced::window::resize_events().map(|(_id, size)| Message::WindowResized(size))];
+
         if need_anim || need_memory_tick {
             subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         } else if need_timer {
@@ -589,11 +637,7 @@ impl PuzzleApp {
                 }
             }));
         }
-        if subs.is_empty() {
-            Subscription::none()
-        } else {
-            Subscription::batch(subs)
-        }
+        Subscription::batch(subs)
     }
 }
 
@@ -614,8 +658,7 @@ impl canvas::Program<Message> for &PuzzleApp {
             let (status, soko_msg) = self.sokoban.handle_event(&mut state.sokoban, ev, bounds, cursor);
             return (status, soko_msg.map(sokoban::sokoban_message_to_ui));
         }
-        let (status, tiling_input) = self.tiling.handle_event(&mut state.tiling, ev, bounds, cursor);
-        (status, tiling_input.map(tiling::tiling_input_to_ui))
+        self.tiling_canvas_update(&mut state.tiling, ev, bounds, cursor)
     }
 
     fn mouse_interaction(
@@ -642,43 +685,35 @@ impl canvas::Program<Message> for &PuzzleApp {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
+        let mode = self.meta.theme;
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        draw::draw_wood_background(&mut frame, bounds.width, bounds.height);
+        draw::draw_wood_background_themed(&mut frame, bounds.width, bounds.height, mode);
 
         if self.active_game == GameKind::Memory {
-            draw::draw_memory_grid(&mut frame, &self.memory);
+            draw::draw_memory_grid_themed(&mut frame, &self.memory, mode);
             return vec![frame.into_geometry()];
         }
         if self.active_game == GameKind::Sokoban {
-            if let Some(hover) = state.sokoban.hover_cell {
-                draw::draw_sokoban_board_with_hover(&mut frame, &self.sokoban, Some(hover));
-            } else {
-                draw::draw_sokoban_board(&mut frame, &self.sokoban);
-            }
+            draw::draw_sokoban_board_themed(
+                &mut frame,
+                &self.sokoban,
+                state.sokoban.hover_cell,
+                Some(self.sokoban.last_dir),
+                mode,
+            );
             return vec![frame.into_geometry()];
         }
 
-        let board = &self.tiling.board;
-        let board_w = board.active_cols as f32 * CELL_SIZE;
-        let board_h = board.rows as f32 * CELL_SIZE;
-
-        draw::draw_wood_panel(&mut frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h);
-        draw::draw_board_cells(&mut frame, board);
-        draw::draw_creative_pattern(&mut frame, &self.tiling);
-        draw::draw_grid_lines(&mut frame, board);
-        draw::draw_invalid_flash(&mut frame, &state.tiling, board);
-        draw::draw_place_animation(&mut frame, &self.tiling);
-
-        if let Some(ref hint) = self.tiling.hint_highlight {
-            draw::draw_hint_highlight(&mut frame, hint);
-        }
-
-        draw::draw_drag_preview(&mut frame, &self.tiling);
-
-        let tray_x = self.tiling.tray_start_x();
-        draw::draw_tray(&mut frame, &self.tiling, &self.meta, tray_x);
-
-        draw::draw_win_feedback(&mut frame, &self.tiling);
+        let starter_guide = self.tiling.starter_guide_cells();
+        draw::draw_tiling_scene_themed(
+            &mut frame,
+            &self.tiling,
+            &state.tiling,
+            &self.meta,
+            mode,
+            starter_guide.as_deref(),
+            self.tiling.selected_block,
+        );
 
         vec![frame.into_geometry()]
     }
@@ -700,7 +735,8 @@ mod tests {
             active_game: GameKind::Tiling,
             on_home: false,
             meta: MetaState::with_data_dir(dir),
-            checkin_bonus: 0,
+            last_meta_delta: None,
+            window_size: Size::new(1000.0, 640.0),
             pattern_select: false,
             ladder_select: false,
             show_settings: false,
@@ -815,6 +851,80 @@ mod tests {
     }
 
     #[test]
+    fn sprout_tier_typography_floor_is_at_least_18px() {
+        let sprout = type_scale(Tier::Sprout);
+        assert!(sprout.body >= 18.0, "Tier::Sprout body/CTA floor must be >= 18px");
+        assert!(sprout.h2 >= sprout.body);
+        assert!(sprout.h1 >= sprout.h2);
+        assert!(sprout.display >= sprout.h1);
+
+        let artisan = type_scale(Tier::Artisan);
+        assert!(artisan.body >= 15.0);
+    }
+
+    #[test]
+    fn tiling_canvas_update_transforms_centered_coordinates_accurately() {
+        use crate::games::tiling::{compute_tray_layout, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE};
+
+        let mut app = fresh_app();
+        app.tiling
+            .start_game(GameMode::Ladder(crate::games::tiling::LadderLevel::Level1));
+        let mut cs = TilingCanvasState::default();
+
+        for (w, h) in [(1000.0, 520.0), (900.0, 480.0), (1400.0, 820.0)] {
+            let bounds = Rectangle {
+                x: 20.0,
+                y: 64.0,
+                width: w,
+                height: h,
+            };
+            let layout = draw::compute_tiling_scene_layout(&app.tiling.board, &app.tiling.tray_blocks, bounds.size());
+
+            // 1. Click center of first tray piece in canvas pixel coordinates -> hits exact tray piece!
+            let tray_x = app.tiling.tray_start_x();
+            let tray_layout = compute_tray_layout(&app.tiling.tray_blocks, tray_x);
+            let (first_id, bx, by) = tray_layout[0];
+            let canonical_pt = iced::Point::new(bx + 6.0, by + 6.0);
+            let screen_pt = layout.tiling_to_canvas(canonical_pt);
+            let global_cursor =
+                mouse::Cursor::Available(iced::Point::new(bounds.x + screen_pt.x, bounds.y + screen_pt.y));
+
+            let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+            let (status, msg) = app.tiling_canvas_update(&mut cs, ev, bounds, global_cursor);
+            assert_eq!(status, canvas::event::Status::Captured);
+            match msg {
+                Some(Message::StartDrag(id, cx, cy)) => {
+                    assert_eq!(id, first_id, "centered click must hit exact tray block at {w}x{h}");
+                    assert!((cx - canonical_pt.x).abs() < 1e-2);
+                    assert!((cy - canonical_pt.y).abs() < 1e-2);
+                }
+                other => panic!("expected StartDrag({first_id}, ...), got {other:?}"),
+            }
+
+            // 2. Place block 0 at board (0,0) and click its centered canvas coordinate -> PickUpBlock!
+            let (bid, blk) = app.tiling.tray_blocks.remove(0);
+            assert!(app.tiling.board.try_place(bid, &blk, BoardPos { row: 0, col: 0 }));
+            let layout2 = draw::compute_tiling_scene_layout(&app.tiling.board, &app.tiling.tray_blocks, bounds.size());
+            let board_canonical = iced::Point::new(BOARD_OFFSET_X + CELL_SIZE * 0.5, BOARD_OFFSET_Y + CELL_SIZE * 0.5);
+            let board_screen = layout2.tiling_to_canvas(board_canonical);
+            let board_cursor =
+                mouse::Cursor::Available(iced::Point::new(bounds.x + board_screen.x, bounds.y + board_screen.y));
+            let (status, msg) = app.tiling_canvas_update(
+                &mut cs,
+                canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                bounds,
+                board_cursor,
+            );
+            assert_eq!(status, canvas::event::Status::Captured);
+            assert!(matches!(msg, Some(Message::PickUpBlock(id, _, _)) if id == bid));
+
+            // Reset board back for next viewport size.
+            app.tiling
+                .start_game(GameMode::Ladder(crate::games::tiling::LadderLevel::Level1));
+        }
+    }
+
+    #[test]
     fn all_ui_and_i18n_strings_avoid_tofu_glyphs() {
         use crate::games::memory::{MemoryI18n, MemoryI18nKey};
         use crate::games::sokoban::i18n::{I18n as SokoI18n, I18nKey as SokoI18nKey};
@@ -912,6 +1022,15 @@ mod tests {
             I18nKey::Levels,
             I18nKey::BackToHome,
             I18nKey::Settings,
+            I18nKey::Rotate,
+            I18nKey::Flip,
+            I18nKey::BackToModes,
+            I18nKey::NextStage,
+            I18nKey::ThemeSunlit,
+            I18nKey::ThemeWalnut,
+            I18nKey::NewStamp,
+            I18nKey::StampImproved,
+            I18nKey::MaterialUnlocked,
         ];
 
         let memory_keys = [
@@ -956,6 +1075,10 @@ mod tests {
             SokoI18nKey::DirDown,
             SokoI18nKey::DirLeft,
             SokoI18nKey::DirRight,
+            SokoI18nKey::NextLevel,
+            SokoI18nKey::BackToLevels,
+            SokoI18nKey::ParMasterStamp,
+            SokoI18nKey::NewStamp,
         ];
 
         let ladder_levels = [
@@ -983,22 +1106,30 @@ mod tests {
                 assert_no_tofu_glyphs(&format!("SokoI18n({lang:?}, {key:?})"), SokoI18n::t(lang, key));
             }
 
-            // Home game titles
+            // Material names
+            for mat in ["sage_felt", "honey_cedar", "sunlit_birch", "warm_walnut"] {
+                assert_no_tofu_glyphs(
+                    &format!("material({lang:?}, {mat})"),
+                    &localized_material_name(lang, mat),
+                );
+            }
+
+            // Home game titles & subtitles
             for kind in [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku] {
                 assert_no_tofu_glyphs(
                     &format!("home::localized_game_title({lang:?}, {kind:?})"),
                     home::localized_game_title(lang, kind),
                 );
+                assert_no_tofu_glyphs(
+                    &format!("home::localized_game_subtitle({lang:?}, {kind:?})"),
+                    home::localized_game_subtitle(lang, kind),
+                );
             }
 
-            // Meta HUD strings
+            // Workshop HUD strings (zero F2P chrome!)
             assert_no_tofu_glyphs(
-                &format!("meta_hud::stats({lang:?})"),
-                &meta_hud::format_meta_stats(lang, 15, 6, 2, 120, 3),
-            );
-            assert_no_tofu_glyphs(
-                &format!("meta_hud::checkin({lang:?})"),
-                &meta_hud::format_checkin_banner(lang, 5),
+                &format!("meta_hud::summary({lang:?})"),
+                &meta_hud::format_workshop_summary(lang, 6, 18),
             );
             for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
                 for active in [false, true] {
@@ -1009,14 +1140,10 @@ mod tests {
                 }
             }
 
-            // Tiling toolbar, settings, nudge, solver indicator
+            // Tiling toolbar, nudge, solver indicator
             let (u, r, h, s) = tiling::tiling_toolbar_labels(lang);
-            for (name, val) in [("undo", u), ("redo", r), ("hint", h), ("settings", s)] {
+            for (name, val) in [("undo", u), ("redo", r), ("hint", h), ("reset", s)] {
                 assert_no_tofu_glyphs(&format!("tiling::toolbar::{name}({lang:?})"), val);
-            }
-            let (rst, ng, slv) = tiling::tiling_settings_labels(lang);
-            for (name, val) in [("reset", rst), ("new_game", ng), ("solve", slv)] {
-                assert_no_tofu_glyphs(&format!("tiling::settings::{name}({lang:?})"), val);
             }
             for tier in [Tier::Sprout, Tier::Artisan, Tier::Master] {
                 assert_no_tofu_glyphs(
@@ -1044,7 +1171,7 @@ mod tests {
             assert_no_tofu_glyphs(&format!("memory::won::play_again({lang:?})"), mpa);
             assert_no_tofu_glyphs(&format!("memory::won::back({lang:?})"), &mwb);
 
-            // Sokoban toolbar & deadlock banner
+            // Sokoban toolbar, level title, deadlock banner
             let (sh, ss, su, sr, srst, sb) = sokoban::soko_toolbar_labels(lang);
             for (name, val) in [
                 ("hint", sh),
@@ -1057,9 +1184,109 @@ mod tests {
                 assert_no_tofu_glyphs(&format!("sokoban::toolbar::{name}({lang:?})"), val);
             }
             assert_no_tofu_glyphs(
+                &format!("sokoban::level_title({lang:?})"),
+                &sokoban::format_soko_level_title(lang, "sokoban_intro_1"),
+            );
+            assert_no_tofu_glyphs(
                 &format!("sokoban::deadlock({lang:?})"),
                 sokoban::format_soko_deadlock_banner(lang),
             );
+        }
+    }
+
+    #[test]
+    fn zero_unstyled_buttons_in_ui_sources() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let files = [
+            "mod.rs",
+            "home.rs",
+            "meta_hud.rs",
+            "tiling.rs",
+            "memory.rs",
+            "sokoban.rs",
+        ];
+
+        for filename in files {
+            let path = root.join(filename);
+            let raw =
+                std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+            // Inspect only production code above `#[cfg(test)]`.
+            let prod = raw.split("#[cfg(test)]").next().unwrap_or(&raw);
+            let bytes = prod.as_bytes();
+            let mut idx = 0usize;
+            while let Some(rel) = prod[idx..].find("button(") {
+                let start = idx + rel;
+                // Ensure `button(` is a standalone identifier (not `primary_button(`, etc.).
+                let preceded_by_ident = start > 0
+                    && (bytes[start - 1].is_ascii_alphanumeric()
+                        || bytes[start - 1] == b'_'
+                        || bytes[start - 1] == b':');
+                idx = start + "button(".len();
+                if preceded_by_ident {
+                    continue;
+                }
+                // Walk forward tracking delimiter depth to capture the full method chain on `button(...)`.
+                let mut depth = 0i32;
+                let mut end = start;
+                let mut saw_open = false;
+                let mut in_str = false;
+                let mut escape = false;
+                for (off, ch) in prod[start..].char_indices() {
+                    if in_str {
+                        if escape {
+                            escape = false;
+                        } else if ch == '\\' {
+                            escape = true;
+                        } else if ch == '"' {
+                            in_str = false;
+                        }
+                        continue;
+                    }
+                    match ch {
+                        '"' => in_str = true,
+                        '(' | '[' | '{' => {
+                            depth += 1;
+                            saw_open = true;
+                        }
+                        ')' | ']' | '}' => {
+                            depth -= 1;
+                            if depth < 0 {
+                                end = start + off;
+                                break;
+                            }
+                        }
+                        ';' | ',' if saw_open && depth == 0 => {
+                            end = start + off;
+                            break;
+                        }
+                        _ => {}
+                    }
+                    end = start + off + ch.len_utf8();
+                }
+                let snippet = &prod[start..end];
+                let line = prod[..start].lines().count();
+                assert!(
+                    snippet.contains(".style("),
+                    "{filename}:{line}: found unstyled iced button(...) without explicit .style(theme::*):\n{snippet}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_f2p_chrome_in_home_or_hud_sources() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let forbidden = ["Lv.", "EXP", "木币", "Coins", "连签", "Streak", "Daily Check-in"];
+        for filename in ["home.rs", "meta_hud.rs"] {
+            let path = root.join(filename);
+            let raw = std::fs::read_to_string(&path).expect("read ui file");
+            let prod = raw.split("#[cfg(test)]").next().unwrap_or(&raw);
+            for term in forbidden {
+                assert!(
+                    !prod.contains(term),
+                    "{filename} production code must not contain F2P term {term:?}"
+                );
+            }
         }
     }
 }

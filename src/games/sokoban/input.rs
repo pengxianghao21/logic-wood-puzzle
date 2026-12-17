@@ -5,13 +5,62 @@
 // player toward it (clicking an adjacent box attempts a push in that direction).
 
 use iced::widget::canvas;
-use iced::{keyboard, mouse, Rectangle};
+use iced::{keyboard, mouse, Rectangle, Size};
 
 use crate::core::Game;
 
 use super::level::Direction;
 use super::state::SokobanState;
-use super::{SokobanCanvasState, SokobanMessage, SOKO_BOARD_OFFSET_X, SOKO_BOARD_OFFSET_Y, SOKO_CELL_SIZE};
+use super::{SokobanCanvasState, SokobanMessage};
+
+/// Resolved centered layout metrics for the Sokoban warehouse board canvas.
+/// Shared by `src/games/sokoban/input.rs` and `src/ui/draw.rs` so click-to-move
+/// hit-testing matches rendered geometry pixel-for-pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SokobanBoardLayout {
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub cell_size: f32,
+}
+
+/// Compute centered responsive Sokoban board metrics inside `bounds`.
+///
+/// Fits the board to ~82% of viewport width/height with at least 24px padding
+/// on standard viewports, caps `cell_size` so compact `5×5` maps look big and
+/// playable while larger `10×10` maps never clip, and centers horizontally and
+/// vertically inside `bounds`. Returns `None` if `rows == 0`, `cols == 0`, or
+/// `bounds` has non-positive / non-finite dimensions.
+pub fn compute_sokoban_board_layout(rows: usize, cols: usize, bounds: Size) -> Option<SokobanBoardLayout> {
+    if rows == 0
+        || cols == 0
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+        || bounds.width <= 0.0
+        || bounds.height <= 0.0
+    {
+        return None;
+    }
+
+    const PADDING: f32 = 24.0;
+    const FILL_RATIO: f32 = 0.82;
+    const MAX_CELL_SIZE: f32 = 88.0;
+
+    let avail_w = (bounds.width - PADDING * 2.0).max(1.0).min(bounds.width * FILL_RATIO);
+    let avail_h = (bounds.height - PADDING * 2.0).max(1.0).min(bounds.height * FILL_RATIO);
+    let cell_size = (avail_w / cols as f32)
+        .min(avail_h / rows as f32)
+        .clamp(1.0, MAX_CELL_SIZE);
+    let board_w = cols as f32 * cell_size;
+    let board_h = rows as f32 * cell_size;
+    let origin_x = ((bounds.width - board_w) * 0.5).max(0.0);
+    let origin_y = ((bounds.height - board_h) * 0.5).max(0.0);
+
+    Some(SokobanBoardLayout {
+        origin_x,
+        origin_y,
+        cell_size,
+    })
+}
 
 impl Game for SokobanState {
     type Message = SokobanMessage;
@@ -72,7 +121,7 @@ impl Game for SokobanState {
             }
         };
 
-        if let Some(cell) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level) {
+        if let Some(cell) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level, bounds.size()) {
             state.hover_cell = Some(cell);
         } else {
             state.hover_cell = None;
@@ -80,7 +129,7 @@ impl Game for SokobanState {
 
         match event {
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let Some(target) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level) else {
+                let Some(target) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level, bounds.size()) else {
                     return (canvas::event::Status::Ignored, None);
                 };
                 match direction_to_adjacent(self.player, target) {
@@ -93,15 +142,16 @@ impl Game for SokobanState {
     }
 }
 
-/// Convert a canvas pixel position to a grid cell, if inside the board.
-fn pixel_to_cell(x: f32, y: f32, level: &super::level::Level) -> Option<(usize, usize)> {
-    let bx = x - SOKO_BOARD_OFFSET_X;
-    let by = y - SOKO_BOARD_OFFSET_Y;
+/// Convert a canvas pixel position to a grid cell using centered board geometry, if inside the board.
+fn pixel_to_cell(x: f32, y: f32, level: &super::level::Level, bounds: Size) -> Option<(usize, usize)> {
+    let layout = compute_sokoban_board_layout(level.height, level.width, bounds)?;
+    let bx = x - layout.origin_x;
+    let by = y - layout.origin_y;
     if bx < 0.0 || by < 0.0 {
         return None;
     }
-    let col = (bx / SOKO_CELL_SIZE) as usize;
-    let row = (by / SOKO_CELL_SIZE) as usize;
+    let col = (bx / layout.cell_size).floor() as usize;
+    let row = (by / layout.cell_size).floor() as usize;
     if row < level.height && col < level.width {
         Some((row, col))
     } else {
@@ -144,23 +194,86 @@ mod tests {
         mouse::Cursor::Available(iced::Point::new(x, y))
     }
 
+    fn cell_center(layout: SokobanBoardLayout, row: usize, col: usize) -> (f32, f32) {
+        (
+            layout.origin_x + (col as f32 + 0.5) * layout.cell_size,
+            layout.origin_y + (row as f32 + 0.5) * layout.cell_size,
+        )
+    }
+
+    #[test]
+    fn board_layout_guards_invalid_dimensions() {
+        assert!(compute_sokoban_board_layout(0, 5, Size::new(800.0, 500.0)).is_none());
+        assert!(compute_sokoban_board_layout(5, 0, Size::new(800.0, 500.0)).is_none());
+        assert!(compute_sokoban_board_layout(5, 5, Size::new(0.0, 500.0)).is_none());
+        assert!(compute_sokoban_board_layout(5, 5, Size::new(800.0, -10.0)).is_none());
+        assert!(compute_sokoban_board_layout(5, 5, Size::new(f32::NAN, 500.0)).is_none());
+    }
+
+    #[test]
+    fn board_layout_centers_5x5_and_10x10_without_clipping() {
+        for bounds_size in [
+            Size::new(1000.0, 640.0),
+            Size::new(900.0, 600.0),
+            Size::new(600.0, 400.0),
+        ] {
+            for (rows, cols) in [(5usize, 5usize), (10usize, 10usize)] {
+                let layout = compute_sokoban_board_layout(rows, cols, bounds_size).expect("valid layout");
+                let board_w = cols as f32 * layout.cell_size;
+                let board_h = rows as f32 * layout.cell_size;
+
+                // Strictly centered horizontally and vertically.
+                let center_x = layout.origin_x + board_w * 0.5;
+                let center_y = layout.origin_y + board_h * 0.5;
+                assert!(
+                    (center_x - bounds_size.width * 0.5).abs() < 1e-3,
+                    "{rows}x{cols} @ {bounds_size:?}: not horizontally centered (origin_x={}, board_w={})",
+                    layout.origin_x,
+                    board_w
+                );
+                assert!(
+                    (center_y - bounds_size.height * 0.5).abs() < 1e-3,
+                    "{rows}x{cols} @ {bounds_size:?}: not vertically centered (origin_y={}, board_h={})",
+                    layout.origin_y,
+                    board_h
+                );
+
+                // Never clips viewport and keeps >= 24px margin on standard viewports.
+                assert!(layout.origin_x >= 24.0 - 1e-3);
+                assert!(layout.origin_y >= 24.0 - 1e-3);
+                assert!(layout.origin_x + board_w <= bounds_size.width - 24.0 + 1e-3);
+                assert!(layout.origin_y + board_h <= bounds_size.height - 24.0 + 1e-3);
+
+                // 5x5 maps render large and playable (well above old fixed 44px on desktop viewports).
+                if rows == 5 && cols == 5 {
+                    assert!(
+                        layout.cell_size >= 60.0,
+                        "5x5 cell_size {} should be large and playable on {bounds_size:?}",
+                        layout.cell_size
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn pixel_to_cell_maps_to_grid() {
         let lvl = super::super::level::find("sokoban_intro_1").unwrap();
-        // Intro 1 is 5 wide. Cell (2,1) center ~ offset + 1.5*cell.
-        let cell = pixel_to_cell(
-            SOKO_BOARD_OFFSET_X + 1.5 * SOKO_CELL_SIZE,
-            SOKO_BOARD_OFFSET_Y + 2.5 * SOKO_CELL_SIZE,
-            &lvl,
-        );
+        let b = bounds().size();
+        let layout = compute_sokoban_board_layout(lvl.height, lvl.width, b).expect("valid layout");
+        let (cx, cy) = cell_center(layout, 2, 1);
+        let cell = pixel_to_cell(cx, cy, &lvl, b);
         assert_eq!(cell, Some((2, 1)));
     }
 
     #[test]
     fn pixel_to_cell_returns_none_outside_board() {
         let lvl = super::super::level::find("sokoban_intro_1").unwrap();
-        assert!(pixel_to_cell(1.0, 1.0, &lvl).is_none());
-        assert!(pixel_to_cell(SOKO_BOARD_OFFSET_X + 100.0 * SOKO_CELL_SIZE, SOKO_BOARD_OFFSET_Y, &lvl).is_none());
+        let b = bounds().size();
+        let layout = compute_sokoban_board_layout(lvl.height, lvl.width, b).expect("valid layout");
+        assert!(pixel_to_cell(1.0, 1.0, &lvl, b).is_none());
+        assert!(pixel_to_cell(layout.origin_x - 1.0, layout.origin_y + 10.0, &lvl, b).is_none());
+        assert!(pixel_to_cell(layout.origin_x + 100.0 * layout.cell_size, layout.origin_y, &lvl, b).is_none());
     }
 
     #[test]
@@ -178,26 +291,89 @@ mod tests {
     fn click_adjacent_cell_emits_click_move() {
         let s = state();
         let mut cs = SokobanCanvasState::default();
+        let b = bounds();
+        let layout = compute_sokoban_board_layout(s.level.height, s.level.width, b.size()).expect("valid layout");
         // Player at (3,2). Click the cell directly above: (2,2) — that's the box
         // cell, but click-to-move only translates to a direction; the state
         // machine decides whether it's a push or a block.
-        let px = SOKO_BOARD_OFFSET_X + 2.5 * SOKO_CELL_SIZE;
-        let py = SOKO_BOARD_OFFSET_Y + 2.5 * SOKO_CELL_SIZE;
+        let (px, py) = cell_center(layout, 2, 2);
         let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-        let (status, msg) = s.handle_event(&mut cs, ev, bounds(), cursor_at(px, py));
+        let (status, msg) = s.handle_event(&mut cs, ev, b, cursor_at(px, py));
         assert_eq!(status, canvas::event::Status::Captured);
         assert_eq!(msg, Some(SokobanMessage::ClickMove(Direction::Up)));
+        assert_eq!(cs.hover_cell, Some((2, 2)));
+    }
+
+    #[test]
+    fn centered_click_hit_testing_across_5x5_and_10x10_maps() {
+        use super::super::level::{parse_xsb, Difficulty};
+
+        // 5x5 map (Intro 1): player at (3,2).
+        let s5 = state();
+        // 10x10 map: player centered at (5,5).
+        let xsb10 = [
+            "##########",
+            "#        #",
+            "#  .     #",
+            "#  $     #",
+            "#        #",
+            "#    @   #",
+            "#        #",
+            "#        #",
+            "#        #",
+            "##########",
+        ]
+        .join("\n");
+        let lvl10 = parse_xsb("test_10x10", "10x10", Difficulty::Advanced, &xsb10).expect("10x10 parses");
+        let s10 = SokobanState::new(lvl10);
+
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        for test_bounds in [
+            Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: 1000.0,
+                height: 640.0,
+            },
+            Rectangle {
+                x: 20.0,
+                y: 40.0,
+                width: 900.0,
+                height: 600.0,
+            },
+        ] {
+            for s in [&s5, &s10] {
+                let layout = compute_sokoban_board_layout(s.level.height, s.level.width, test_bounds.size())
+                    .expect("valid layout");
+                let mut cs = SokobanCanvasState::default();
+                let (pr, pc) = s.player;
+                for (dir, (nr, nc)) in [
+                    (Direction::Up, (pr - 1, pc)),
+                    (Direction::Down, (pr + 1, pc)),
+                    (Direction::Left, (pr, pc - 1)),
+                    (Direction::Right, (pr, pc + 1)),
+                ] {
+                    let (lx, ly) = cell_center(layout, nr, nc);
+                    let global = cursor_at(test_bounds.x + lx, test_bounds.y + ly);
+                    let (status, msg) = s.handle_event(&mut cs, ev.clone(), test_bounds, global);
+                    assert_eq!(status, canvas::event::Status::Captured);
+                    assert_eq!(msg, Some(SokobanMessage::ClickMove(dir)));
+                    assert_eq!(cs.hover_cell, Some((nr, nc)));
+                }
+            }
+        }
     }
 
     #[test]
     fn click_non_adjacent_cell_is_ignored() {
         let s = state();
         let mut cs = SokobanCanvasState::default();
+        let b = bounds();
+        let layout = compute_sokoban_board_layout(s.level.height, s.level.width, b.size()).expect("valid layout");
         // Player (3,2); click (0,0) — not adjacent.
-        let px = SOKO_BOARD_OFFSET_X + 0.5 * SOKO_CELL_SIZE;
-        let py = SOKO_BOARD_OFFSET_Y + 0.5 * SOKO_CELL_SIZE;
+        let (px, py) = cell_center(layout, 0, 0);
         let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
-        let (status, msg) = s.handle_event(&mut cs, ev, bounds(), cursor_at(px, py));
+        let (status, msg) = s.handle_event(&mut cs, ev, b, cursor_at(px, py));
         assert_eq!(status, canvas::event::Status::Ignored);
         assert_eq!(msg, None);
     }
