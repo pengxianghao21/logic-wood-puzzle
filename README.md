@@ -52,7 +52,7 @@ flowchart LR
 
 ## System Verification
 
-- Tests: `cargo test` (**`399`** passing tests, `0` failed, `0` ignored)
+- Tests: `cargo test` (**`404`** passing tests, `0` failed, `0` ignored)
 - Release solver perf budget: `cargo test --release -- perf_under_100ms_release` (`0.02s–0.03s`, well under `< 100ms`)
 - Lint & format: `cargo clippy --all-targets -- -D warnings` (`0` warnings, 3-OS CI matrix) and `cargo fmt -- --check`
 
@@ -196,7 +196,7 @@ cargo test
 cargo test --release -- perf_under_100ms_release
 ```
 
-**399 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s–0.03s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, Sokoban freeze-deadlock & bounded BFS hint tests, canvas renderer & input tests, profile/settings persistence & audio tests, a meta-layer economic/region-unlock regression suite, and cross-game victory & UI/no-tofu-glyph integration tests.
+**404 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s–0.03s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, Sokoban freeze-deadlock & bounded BFS hint tests, canvas renderer & input tests, profile/settings persistence & audio tests, a meta-layer economic/region-unlock regression suite, and cross-game victory & UI/no-tofu-glyph integration tests.
 
 ## Project Structure
 

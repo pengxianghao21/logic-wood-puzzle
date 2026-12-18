@@ -37,7 +37,7 @@ flowchart LR
 
 ## 验证命令
 
-- 单元测试与集成测试：`cargo test`（共 **`399`** 个测试，`0` 失败、`0` 忽略）
+- 单元测试与集成测试：`cargo test`（共 **`404`** 个测试，`0` 失败、`0` 忽略）
 - Release 求解性能预算：`cargo test --release -- perf_under_100ms_release`（实测 `0.02s–0.03s`，远低于 `< 100ms` 预算）
 - 代码检查与格式：`cargo clippy --all-targets -- -D warnings`（`0` 警告，三平台 CI 矩阵）与 `cargo fmt -- --check`
 
@@ -181,7 +181,7 @@ cargo test
 cargo test --release -- perf_under_100ms_release
 ```
 
-**399 个测试**全过（`0` 失败、`0` 忽略、三平台 CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s–0.03s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨游戏 Trait 全对齐测试、推箱子冻结死锁与有界 BFS 提示测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层经济与区域解锁回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
+**404 个测试**全过（`0` 失败、`0` 忽略、三平台 CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s–0.03s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、跨游戏 Trait 全对齐测试、推箱子冻结死锁与有界 BFS 提示测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层经济与区域解锁回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
 
 ## 项目结构
 

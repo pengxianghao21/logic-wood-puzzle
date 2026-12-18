@@ -40,7 +40,7 @@ This file is read by Claude Code, Hermes Agent, OpenCode, and other AI assistant
 - **Plugin Collection & Full Trait Parity**: `GamePlugin` + `Registry` (`src/core/traits.rs`, `src/meta/registry.rs`) hosting Tiling Puzzle, Memory Match, and Sokoban (`GameKind::Sudoku` reserved). All 3 playable games implement `core::Game`, `core::HintProvider` (L1–L4 routed through `resolve_hint`/`charge_hint` + unified `star_from_hint_max`), and `core::DifficultyScorer`, with zero `crate::ui` reverse dependencies under `src/games/`
 - **Meta Layer**: `MetaState` (`ProgressionSink`) managing Craft Meta, Workshop Stamp Album, unlocked desktop materials, tier economy (`Sprout` / `Artisan` / `Master`), `WorldMap`, atomic JSON profile/records persistence, and persisted user settings (`src/meta/settings.rs` -> `settings.json`: `language`, `sound_enabled`, `tier`, atomic writes + `.corrupt` quarantine)
 - **Concurrency & Audio**: Cancellable Tokio `spawn_blocking` Tiling solver (`CancelFlag` + token fencing); `rodio` programmatic sine-wave synthesis on a lazy persistent worker thread (`src/sound.rs`, no external audio files)
-- **Testing**: `proptest` for property-based tests + economic/region-unlock/victory/UI/glyph regression suites (`399` tests passing, 0 clippy warnings, `0.02s–0.03s` release solver perf budget)
+- **Testing**: `proptest` for property-based tests + economic/region-unlock/victory/UI/glyph regression suites (`404` tests passing, 0 clippy warnings, `0.02s–0.03s` release solver perf budget)
 - **i18n**: Type-safe per-game `I18nKey` enums (`Chinese` / `English`, auto-fallback to English when no CJK font is available) and localized Home game titles
 
 ## File Structure
