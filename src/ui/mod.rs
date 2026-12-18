@@ -1169,7 +1169,7 @@ mod tests {
             }
             let (mpa, mwb) = memory::memory_won_button_labels(lang);
             assert_no_tofu_glyphs(&format!("memory::won::play_again({lang:?})"), mpa);
-            assert_no_tofu_glyphs(&format!("memory::won::back({lang:?})"), &mwb);
+            assert_no_tofu_glyphs(&format!("memory::won::back({lang:?})"), mwb);
 
             // Sokoban toolbar, level title, deadlock banner
             let (sh, ss, su, sr, srst, sb) = sokoban::soko_toolbar_labels(lang);

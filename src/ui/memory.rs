@@ -582,7 +582,7 @@ impl PuzzleApp {
                     .height(Length::Fixed(48.0))
                     .padding([10, 22])
                     .style(theme::secondary_button(mode))
-                    .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
+                    .on_press(Message::MemoryReset),
             );
         } else {
             primary_row = primary_row.push(
@@ -590,7 +590,7 @@ impl PuzzleApp {
                     .height(Length::Fixed(48.0))
                     .padding([10, 26])
                     .style(theme::primary_button(mode))
-                    .on_press(Message::MemorySelectDifficulty(self.memory.difficulty)),
+                    .on_press(Message::MemoryReset),
             );
         }
 
@@ -671,12 +671,13 @@ pub(super) fn memory_toolbar_labels(lang: &Language) -> (&'static str, &'static 
     )
 }
 
-/// Localized Memory Match victory-card button labels `(play_again, back)` with no tofu icons.
-pub(super) fn memory_won_button_labels(lang: &Language) -> (&'static str, String) {
-    (
-        MemoryI18n::t(lang, MemoryI18nKey::Reset),
-        format!("\u{2190} {}", MemoryI18n::t(lang, MemoryI18nKey::Back)),
-    )
+/// Localized Memory Match victory-card button labels `(play_again, select_difficulty)` with no tofu icons.
+pub(super) fn memory_won_button_labels(lang: &Language) -> (&'static str, &'static str) {
+    let play_again = match lang {
+        Language::Chinese => "再玩一次",
+        Language::English => "Play Again",
+    };
+    (play_again, MemoryI18n::t(lang, MemoryI18nKey::SelectDifficulty))
 }
 
 /// Map a game-local `MemoryInput` intent into a UI `Message`.
@@ -1016,5 +1017,14 @@ mod tests {
         let _ = app.update(Message::MemoryHint);
         assert_eq!(app.memory.hint_count, 1, "DeadEnd L2 must not increment hint_count");
         assert_eq!(app.memory.hint_tier, 1);
+    }
+
+    #[test]
+    fn memory_victory_button_labels_match_collection_conventions() {
+        assert_eq!(memory_won_button_labels(&Language::Chinese), ("再玩一次", "选择难度"));
+        assert_eq!(
+            memory_won_button_labels(&Language::English),
+            ("Play Again", "Select Difficulty")
+        );
     }
 }

@@ -105,6 +105,8 @@ impl PuzzleApp {
     /// Zero coin cost across all tiers; `Tier::Master` disables L3 (no-spoiler mode);
     /// FreePlay caps at L2.
     pub(super) fn handle_request_hint(&mut self) -> Task<Message> {
+        self.tiling.show_deadlock_nudge = false;
+        self.tiling.note_input();
         if self.solver_task.is_some() {
             return Task::none();
         }
@@ -197,7 +199,10 @@ impl PuzzleApp {
     /// nudges. No-op while a solver task runs, an L4 solution animation plays,
     /// or a hint is already shown.
     pub(super) fn check_deadlock_nudge(&mut self) {
-        if self.tiling.phase != GamePhase::Playing || self.solver_task.is_some() || self.tiling.solution_anim.is_some()
+        if self.tiling.phase != GamePhase::Playing
+            || self.solver_task.is_some()
+            || self.tiling.solution_anim.is_some()
+            || self.tiling.hint_highlight.is_some()
         {
             return;
         }
@@ -213,10 +218,8 @@ impl PuzzleApp {
         self.tiling.deadlock_nudge_shown = true;
         let nudge = TilingHintProvider::l1_nudge(&self.tiling.board, &self.tiling.tray_blocks);
         if let crate::core::HintResult::Ok(cells) = nudge {
-            if self.tiling.hint_highlight.is_none() {
-                self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
-                self.tiling.hint_level = 1;
-            }
+            self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
+            self.tiling.hint_level = 1;
             self.tiling.show_deadlock_nudge = true;
         }
     }
@@ -1499,7 +1502,7 @@ impl PuzzleApp {
             button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
                 .padding([8, 18])
                 .style(theme::ghost_button(mode))
-                .on_press(Message::NewGame),
+                .on_press(tiling_won_back_to_home_message()),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
@@ -1548,6 +1551,11 @@ impl PuzzleApp {
         .align_y(Alignment::Center)
         .into()
     }
+}
+
+/// Message emitted by the `Back to Collection` button on the Tiling Victory modal.
+pub(super) fn tiling_won_back_to_home_message() -> Message {
+    Message::BackToHome
 }
 
 /// Localized Tiling toolbar button labels `(undo, redo, hint, reset)` with no tofu icons.
@@ -2269,5 +2277,68 @@ mod tests {
         app.meta.best_times.insert("ladder_Level5".into(), 185.0);
         let _ = app.update(Message::ShowLadderSelect);
         drop(app.view());
+    }
+
+    #[test]
+    fn request_hint_dismisses_deadlock_nudge_and_active_hint_suppresses_repop() {
+        use std::time::Duration;
+
+        // 1. Triggering Message::RequestHint while show_deadlock_nudge == true clears it immediately.
+        let mut app = fresh_app();
+        app.meta.tier = Tier::Sprout;
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level2));
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(20));
+        app.check_deadlock_nudge();
+        assert!(app.tiling.show_deadlock_nudge, "idle deadlock nudge should open");
+        assert_eq!(app.tiling.hint_level, 1);
+
+        let _ = app.update(Message::RequestHint);
+        assert!(
+            !app.tiling.show_deadlock_nudge,
+            "RequestHint must dismiss the deadlock nudge modal immediately"
+        );
+        assert_eq!(app.tiling.hint_level, 2, "modal Hint CTA escalates L1 -> L2");
+        assert!(matches!(
+            app.tiling.hint_highlight,
+            Some(HintHighlight::Direction { .. })
+        ));
+
+        // 2. While the L2 hint is displayed, further idle ticks must NOT re-open the modal on top of it.
+        app.tiling.last_input_time = Instant::now().checked_sub(Duration::from_secs(30));
+        app.check_deadlock_nudge();
+        assert!(
+            !app.tiling.show_deadlock_nudge,
+            "active hint must suppress deadlock nudge re-appearance"
+        );
+
+        // 3. Direct handle_request_hint() call also clears show_deadlock_nudge even at hint cap.
+        app.tiling.show_deadlock_nudge = true;
+        app.tiling.hint_level = 3;
+        let _ = app.handle_request_hint();
+        assert!(
+            !app.tiling.show_deadlock_nudge,
+            "direct handle_request_hint must clear show_deadlock_nudge even when hint cap is reached"
+        );
+    }
+
+    #[test]
+    fn tiling_victory_back_to_home_emits_back_to_home_without_saving() {
+        let dir = TempTestDir::new("tiling-won-home");
+        let mut app = fresh_app_with_dir(Some(dir.path()));
+        app.on_home = false;
+        app.tiling.start_game(GameMode::Ladder(LadderLevel::Level1));
+        app.complete_tiling_level(false);
+        assert_eq!(app.tiling.phase, GamePhase::Won);
+        assert!(app.last_meta_delta.is_some());
+
+        let msg = tiling_won_back_to_home_message();
+        assert!(
+            matches!(msg, Message::BackToHome),
+            "Tiling Victory Back to Collection button must emit Message::BackToHome"
+        );
+        let _ = app.update(msg);
+        assert!(app.on_home, "BackToHome from Tiling Victory must return to Home");
+        assert!(app.last_meta_delta.is_none());
+        assert!(!app.has_save_file(), "BackToHome from Won must not write save.json");
     }
 }

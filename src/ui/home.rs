@@ -4,28 +4,55 @@ use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::core::{GameKind, Language};
-use crate::games::memory::MemoryPhase;
-use crate::games::tiling::{GamePhase, I18n, I18nKey};
+use crate::games::memory::{MemoryDifficulty, MemoryPhase};
+use crate::games::sokoban;
+use crate::games::tiling::{GameMode, GamePhase, I18n, I18nKey, LadderLevel, TilingState};
 
 use super::svg_assets::{game_emblem_svg, themed_icon, UiIcon};
 use super::{theme, type_scale, Message, PuzzleApp, SokoShellPhase};
 
 const PLAYABLE_GAMES: [GameKind; 3] = [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban];
 
+/// Stampable Tiling challenge modes (excludes creative sandbox `FreePlay`, which never awards stamps).
+const STAMPABLE_TILING_MODES: [GameMode; 6] = [
+    GameMode::FullBoard,
+    GameMode::Ladder(LadderLevel::Level1),
+    GameMode::Ladder(LadderLevel::Level2),
+    GameMode::Ladder(LadderLevel::Level3),
+    GameMode::Ladder(LadderLevel::Level4),
+    GameMode::Ladder(LadderLevel::Level5),
+];
+
+/// Stampable Memory Match difficulties in progression order.
+const STAMPABLE_MEMORY_DIFFICULTIES: [MemoryDifficulty; 4] = [
+    MemoryDifficulty::Beginner,
+    MemoryDifficulty::Easy,
+    MemoryDifficulty::Medium,
+    MemoryDifficulty::Hard,
+];
+
 impl PuzzleApp {
-    /// Compute `(stamped_count, total_levels, earned_stars)` for a registered game kind.
+    /// Compute `(stamped_count, total_levels, earned_stars)` for a game kind
+    /// against its actual persisted profile level keys.
     fn game_stamp_progress(&self, kind: GameKind) -> (usize, usize, u32) {
-        if let Some(plugin) = self.meta.registry.get(kind) {
-            let levels = plugin.level_list();
-            let total = levels.len();
-            let stamped = levels.iter().filter(|lvl| self.meta.profile.has_stamp(lvl)).count();
-            let stars: u32 = levels
+        let keys: Vec<String> = match kind {
+            GameKind::Tiling => STAMPABLE_TILING_MODES.iter().map(TilingState::mode_key).collect(),
+            GameKind::Memory => STAMPABLE_MEMORY_DIFFICULTIES
                 .iter()
-                .map(|lvl| u32::from(self.meta.profile.stars_for(lvl)))
-                .sum();
-            return (stamped, total, stars);
-        }
-        (0, 0, 0)
+                .map(|d| d.key().to_string())
+                .collect(),
+            GameKind::Sokoban => sokoban::level::library().into_iter().map(|l| l.key).collect(),
+            _ => self
+                .meta
+                .registry
+                .get(kind)
+                .map(|plugin| plugin.level_list())
+                .unwrap_or_default(),
+        };
+        let total = keys.len();
+        let stamped = keys.iter().filter(|k| self.meta.profile.has_stamp(k)).count();
+        let stars: u32 = keys.iter().map(|k| u32::from(self.meta.profile.stars_for(k))).sum();
+        (stamped, total, stars)
     }
 
     pub(super) fn view_collection_home(&self) -> Element<'_, Message> {
@@ -84,19 +111,19 @@ impl PuzzleApp {
                 });
 
             let card_body = column![
-                game_emblem_svg(kind, 96.0),
+                game_emblem_svg(kind, 80.0),
                 text(title).size(ts.h2).color(p.ink_primary),
                 text(subtitle).size(ts.caption).color(p.ink_secondary),
                 progress_badge,
                 cta_pill,
             ]
-            .spacing(10)
+            .spacing(8)
             .align_x(Alignment::Center)
             .width(Length::Fill);
 
             let card_btn = button(card_body)
                 .width(Length::FillPortion(1))
-                .padding([16, 16])
+                .padding([12, 16])
                 .style(theme::card_button(mode))
                 .on_press(Message::SelectGame(kind));
 
@@ -115,11 +142,11 @@ impl PuzzleApp {
                     .color(p.ink_primary),
                 text(workshop_tagline).size(ts.body).color(p.ink_secondary),
             ]
-            .spacing(4)
+            .spacing(2)
             .align_x(Alignment::Center),
             cards_container,
         ]
-        .spacing(16)
+        .spacing(12)
         .align_x(Alignment::Center)
         .width(Length::Fill);
 
@@ -152,7 +179,7 @@ impl PuzzleApp {
         let body = container(scrollable(
             container(center_col)
                 .width(Length::Fill)
-                .padding([12, 24])
+                .padding([6, 24])
                 .align_x(iced::alignment::Horizontal::Center),
         ))
         .width(Length::Fill)
@@ -161,8 +188,8 @@ impl PuzzleApp {
         .align_y(iced::alignment::Vertical::Center);
 
         let page = column![top_bar, body]
-            .spacing(10)
-            .padding(16)
+            .spacing(8)
+            .padding([12, 16])
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -399,5 +426,36 @@ mod tests {
                 drop(app.view());
             }
         }
+    }
+
+    #[test]
+    fn home_card_stamp_progress_tracks_real_persisted_level_keys() {
+        let mut app = fresh_app();
+        // Initially empty across all three playable games with exact stampable totals.
+        assert_eq!(app.game_stamp_progress(GameKind::Tiling), (0, 6, 0));
+        assert_eq!(app.game_stamp_progress(GameKind::Memory), (0, 4, 0));
+        assert_eq!(app.game_stamp_progress(GameKind::Sokoban), (0, 12, 0));
+
+        // Seed completed stamps & stars using the exact persisted keys written on win.
+        app.meta.profile.cleared.insert("ladder_Level1".into());
+        app.meta.profile.stars.insert("ladder_Level1".into(), 3);
+        // FreePlay key is never counted in Tiling's 6 stampable challenge modes.
+        app.meta.profile.cleared.insert("free".into());
+        app.meta.profile.stars.insert("free".into(), 3);
+
+        app.meta.profile.cleared.insert("memory_beginner".into());
+        app.meta.profile.stars.insert("memory_beginner".into(), 2);
+
+        app.meta.profile.cleared.insert("sokoban_intro_1".into());
+        app.meta.profile.stars.insert("sokoban_intro_1".into(), 3);
+
+        assert_eq!(app.game_stamp_progress(GameKind::Tiling), (1, 6, 3));
+        assert_eq!(app.game_stamp_progress(GameKind::Memory), (1, 4, 2));
+        assert_eq!(app.game_stamp_progress(GameKind::Sokoban), (1, 12, 3));
+
+        // Completing Tiling FullBoard ("full") also counts toward Tiling's 6 stampable levels.
+        app.meta.profile.cleared.insert("full".into());
+        app.meta.profile.stars.insert("full".into(), 2);
+        assert_eq!(app.game_stamp_progress(GameKind::Tiling), (2, 6, 5));
     }
 }

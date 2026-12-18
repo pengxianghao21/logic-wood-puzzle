@@ -444,7 +444,23 @@ impl PuzzleApp {
         let game_canvas: Canvas<&PuzzleApp, Message> =
             canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
 
-        let stage_area: Element<'_, Message> = if !self.sokoban.deadlocked_boxes().is_empty() {
+        let controls = container(
+            text(SokoI18n::t(lang, SokoI18nKey::Controls))
+                .size(ts.caption)
+                .color(p.ink_secondary),
+        )
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center);
+
+        let mut content = column![header]
+            .spacing(8)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        // Render deadlock/status banners in the vertical flow above `game_canvas`
+        // so the centered responsive warehouse auto-fits underneath with zero overlap.
+        if !self.sokoban.deadlocked_boxes().is_empty() {
             let banner = container(
                 container(
                     row![
@@ -468,18 +484,12 @@ impl PuzzleApp {
                     .spacing(12)
                     .align_y(Alignment::Center),
                 )
-                .padding([7, 16])
+                .padding([6, 16])
                 .style(theme::alert_banner_style(mode)),
             )
             .width(Length::Fill)
-            .padding(iced::Padding {
-                top: 8.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-            })
             .align_x(iced::alignment::Horizontal::Center);
-            stack![game_canvas, banner].into()
+            content = content.push(banner);
         } else if let Some(ref msg) = self.sokoban.status_message {
             let notice_box = if self.sokoban.hint_level > 0 {
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
@@ -492,31 +502,11 @@ impl PuzzleApp {
             };
             let banner = container(notice_box)
                 .width(Length::Fill)
-                .padding(iced::Padding {
-                    top: 8.0,
-                    right: 0.0,
-                    bottom: 0.0,
-                    left: 0.0,
-                })
                 .align_x(iced::alignment::Horizontal::Center);
-            stack![game_canvas, banner].into()
-        } else {
-            game_canvas.into()
-        };
+            content = content.push(banner);
+        }
 
-        let controls = container(
-            text(SokoI18n::t(lang, SokoI18nKey::Controls))
-                .size(ts.caption)
-                .color(p.ink_secondary),
-        )
-        .width(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center);
-
-        let content = column![header, stage_area, controls]
-            .spacing(8)
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill);
+        content = content.push(game_canvas).push(controls);
 
         container(content)
             .width(Length::Fill)
@@ -1055,5 +1045,29 @@ mod tests {
                 drop(app.view());
             }
         }
+    }
+
+    #[test]
+    fn soko_deadlock_banner_renders_cleanly_and_clears_on_undo() {
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.soko_phase = SokoShellPhase::InGame;
+
+        // Intro 1: U, L, U, R pushes box into top-right corner deadlock.
+        for dir in [Direction::Up, Direction::Left, Direction::Up, Direction::Right] {
+            let _ = app.update(Message::SokoMove(dir));
+        }
+        assert!(!app.sokoban.deadlocked_boxes().is_empty());
+        for theme_mode in [ThemeMode::Sunlit, ThemeMode::Walnut] {
+            app.meta.theme = theme_mode;
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
+
+        let _ = app.update(Message::SokoUndo);
+        assert!(app.sokoban.deadlocked_boxes().is_empty());
+        drop(app.view());
     }
 }
