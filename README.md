@@ -28,11 +28,11 @@ flowchart LR
 - **Application Source (`src`)**: [`./src/README.md`](./src/README.md) — Binary crate entry point (`main.rs` CLI `--smoke` flag, CJK font discovery & family propagation, `Theme::Dark`, plugin registration, GUI startup check-in) and 7 embedded wooden Foley WAVs (`assets/audio/`) via `rodio` on a lazy persistent worker thread (`sound.rs`).
   - **Core Abstractions (`src/core`)**: [`./src/core/README.md`](./src/core/README.md) — Shared game-agnostic traits (`GamePlugin`, `Game`, `HintProvider`, `DifficultyScorer`, `ProgressionSink`), enums (`GameKind`, `Language`, `HintLevel`, `Tier`), and pure tier/star/hint-cost/deadlock math.
   - **Game Plugins (`src/games`)**: [`./src/games/README.md`](./src/games/README.md) — Module namespace hosting all three playable game plugins (full `GamePlugin` / `Game` / `HintProvider` / `DifficultyScorer` parity, zero `crate::ui` imports) and cross-game victory integration tests:
-    - **Tiling Puzzle (`src/games/tiling`)**: [`./src/games/tiling/README.md`](./src/games/tiling/README.md) — 11-type / 19-block polyominoes, `6x12` backing board (`active_cols` clamped to `1..=12`, playable modes `<= 11`), bitmask cancellable DFS solver with symmetry pruning, constrainedness L1–L2 + solver L3–L4 hints (`TilingHintProvider`), `TilingDifficultyScorer`, decoupled `TilingInput`, i18n, and atomic versioned save persistence.
-    - **Memory Match (`src/games/memory`)**: [`./src/games/memory/README.md`](./src/games/memory/README.md) — 4-difficulty card-flipping state machine with high-bit LCG shuffle, preview/mismatch timers, `core::Game` responsive grid layout & hit-testing (`MemoryInput`), `MemoryHintProvider` (L1–L4), `MemoryDifficultyScorer`, and `max_hint_used()` for unified star scoring.
-    - **Sokoban (`src/games/sokoban`)**: [`./src/games/sokoban/README.md`](./src/games/sokoban/README.md) — XSB parser (`boxes == goals`), 12 solvable levels with lazy BFS par solver, push/undo/redo, cycle-safe two-box / 2×2 freeze-deadlock detection, bounded BFS `SokobanHintProvider` (L1–L4), `SokobanDifficultyScorer`, keyboard/click `SokobanMessage` input, i18n, and `best_steps` helpers.
-  - **Meta Layer (`src/meta`)**: [`./src/meta/README.md`](./src/meta/README.md) — `MetaState` (`ProgressionSink`), player `Profile` atomic economy/check-in persistence with corrupt quarantine, persisted user `Settings` (`settings.json`: `language`, `sound_enabled`, `tier`, atomic writes + `.corrupt` quarantine), `WorldMap` region-unlock derivation, and `Registry`.
-  - **UI Shell & Canvas Renderer (`src/ui`)**: [`./src/ui/README.md`](./src/ui/README.md) — Screen-split `PuzzleApp` Elm shell (`mod.rs`, `home.rs`, `meta_hud.rs`, `tiling.rs`, `memory.rs`, `sokoban.rs`, `draw.rs`; `56`-variant `Message`, dark-wood theme & overlays, localized Home titles, Home Meta HUD + Tier switcher, Tiling Ladder Lv1–Lv5 picker, compact single-line Sokoban toolbar with L1–L4 hint highlights, real-`dt` Memory 16ms tick loop, zero-tofu glyph invariant, and background solver lifecycle).
+    - **Tiling Puzzle (`src/games/tiling`)**: [`./src/games/tiling/README.md`](./src/games/tiling/README.md) — 11-type / 19-block polyominoes, `6x12` backing board with permanent obstacle/cutout cells (`Board.blocked`), 24 handcrafted 4-chapter obstacle stages (`stages.rs`), 26 curated 5-category Creative blueprints (`creative.rs`), local deterministic Daily Seed (`daily.rs`, zero streak penalty), bitmask cancellable DFS solver with symmetry pruning, constrainedness L1–L2 + solver L3–L4 hints (`TilingHintProvider`), `TilingDifficultyScorer`, decoupled `TilingInput`, i18n, and atomic versioned save persistence.
+    - **Memory Match (`src/games/memory`)**: [`./src/games/memory/README.md`](./src/games/memory/README.md) — 4-difficulty card-flipping state machine with high-bit LCG shuffle, Solo timed mode + 2-Player Local Co-Play (`MemoryPlayMode`, `PlayerTurn`, bonus turn on match, P1/P2 scoring & winner ceremony), preview/mismatch timers, `core::Game` responsive grid layout & hit-testing (`MemoryInput`), `MemoryHintProvider` (L1–L4), `MemoryDifficultyScorer`, and `max_hint_used()` for unified star scoring.
+    - **Sokoban (`src/games/sokoban`)**: [`./src/games/sokoban/README.md`](./src/games/sokoban/README.md) — XSB parser (`boxes == goals`), 54 handcrafted 4-chapter levels (Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14) with lazy BFS par solver, external `.xsb`/`.txt`/`.json` level packs + bundled 4-level `assets/packs/workshop_bonus.xsb` (`pack.rs`), push/undo/redo, cycle-safe two-box / 2×2 freeze-deadlock detection, bounded BFS `SokobanHintProvider` (L1–L4), `SokobanDifficultyScorer`, keyboard/click `SokobanMessage` input, i18n, and `best_steps` helpers.
+  - **Meta Layer (`src/meta`)**: [`./src/meta/README.md`](./src/meta/README.md) — `MetaState` (`ProgressionSink`), player `Profile` atomic Workshop Stamp Album & material-unlock persistence with corrupt quarantine, persisted user `Settings` (`settings.json`: `language`, `sound_enabled`, `tier`, `theme`, `material: DesktopMaterial`, atomic writes + `.corrupt` quarantine), `WorldMap` region-unlock derivation, and `Registry`.
+  - **UI Shell & Canvas Renderer (`src/ui`)**: [`./src/ui/README.md`](./src/ui/README.md) — Screen-split `PuzzleApp` Elm shell (`mod.rs`, `theme.rs`, `svg_assets.rs`, `home.rs`, `meta_hud.rs`, `tiling.rs`, `memory.rs`, `sokoban.rs`, `draw.rs`; 71-variant `Message`, 4 live Craft Desktop Materials `SunlitBirch`/`WarmWalnut`/`SageFelt`/`HoneyCedar`, Home Material Switcher + Tier switcher, Tiling 24-stage / 26-blueprint / Daily Seed pickers & carved obstacle canvas, Memory Solo + 2P Co-Play turn plaque & winner ceremony, Sokoban 5-tab 54-level & custom-pack selector, zero-tofu glyph invariant, and background solver lifecycle).
 - **Build Scripts (`scripts`)**: [`./scripts/README.md`](./scripts/README.md) — macOS unsigned `.app` bundle builder (`build-macos-app.sh`, generating standard 10-size `assets/logo.icns` from square 1024×1024 `assets/icon.svg` with `--keep-aspect-ratio`, dynamic `Cargo.toml` version injection, and `EXIT` trap cleanup) and bundle manifest template (`Info.plist.template`).
 
 ## Global Invariants
@@ -40,7 +40,7 @@ flowchart LR
 - **Full Cross-Game Trait Parity & Unified Economy Authority** `[src/core/progression.rs:star_from_hint_max]`, `[src/core/progression.rs:resolve_hint]`, `[src/meta/state.rs:MetaState::complete_level]`, `[src/meta/profile.rs:Profile::complete_level]`, `[src/ui/tiling.rs:PuzzleApp::complete_tiling_level]`, `[src/ui/memory.rs:PuzzleApp::complete_memory_level]`, `[src/ui/sokoban.rs:PuzzleApp::complete_sokoban_level]`: All three playable games (Tiling, Memory Match, Sokoban) implement `core::GamePlugin`, `core::Game`, `core::HintProvider` (L1–L4), and `core::DifficultyScorer` with zero `crate::ui` imports under `src/games/`. Star calculations (`None => 3`, `L1|L2 => 2`, `L3 => 1`, `L4 => 0`), tier earning multipliers (`1.0` / `1.5`), and hint cost/downgrade rules are defined once in `src/core/progression.rs` and applied through `MetaState` (`ProgressionSink`). All three games route hints through `resolve_hint` + `meta.charge_hint` and report victories via `meta.complete_level(...)` (Sokoban also tracks `best_steps`). Stored stars never regress, `L4` auto-solve records `cleared` without granting stars, `first_clear`, or overwriting `best_times` / `best_steps`, and `WorldMap::check_unlocks` derives unlocked region IDs purely from `(level, stars)` (excluding Region `1`).
 - **FreePlay / Creative Isolation & Pure Pre-Resolution** `[src/ui/tiling.rs:PuzzleApp::awards_completion]`, `[src/ui/tiling.rs:PuzzleApp::handle_request_hint]`, `[src/ui/memory.rs:PuzzleApp::handle_memory_hint]`, `[src/ui/sokoban.rs:PuzzleApp::handle_soko_hint]`, `[src/ui/sokoban.rs:PuzzleApp::handle_soko_auto_step]`, `[src/ui/tiling.rs:PuzzleApp::handle_request_solution]`: `GameMode::FreePlay` (including Creative Mode) never awards coins or stars, disables L4 auto-solve, and caps hints at L2 (Creative Mode enters `Won` with particles/sound and displays `CreativeComplete` without meta rewards). `PuzzleApp` resolves hint availability/affordability via `crate::core::resolve_hint` and validates provider results before invoking `meta.charge_hint` so disabled, limit-capped, dead-end, or already-displayed hint levels never deduct coins.
 - **Async Solver Snapshot, Token Fencing & Input Safety** `[src/ui/mod.rs:PuzzleApp::update]`, `[src/ui/tiling.rs:PuzzleApp::spawn_solver_task]`, `[src/games/tiling/solver.rs:Solver::solve_cancellable]`: While a background Tiling solver task or solution playback animation is active, `PuzzleApp` clones board/tray inputs, blocks live board-mutating messages, cancels in-flight work via `CancelFlag` (`Ordering::Relaxed`, checked at entry and every `2048` DFS entries) on reset/navigation, and discards `HintDone`/`SolveDone` messages carrying stale tokens. Tiling `Undo`/`Redo` are also blocked while dragging.
-- **Startup Plugin, Persisted Settings, Locale & Zero-Tofu Guarantees** `[src/main.rs:build_initial_state]`, `[src/main.rs:main]`, `[src/meta/settings.rs:Settings::load]`, `[src/ui/mod.rs:all_ui_and_i18n_strings_avoid_tofu_glyphs]`, `[src/games/sokoban/level.rs:library]`: Startup always registers `TilingPlugin`, `MemoryPlugin`, and `SokobanPlugin` (with `GameKind::Sudoku` rendered as a disabled localized "Coming Soon" badge on Collection Home), loads persisted `settings.json` (`language`, `sound_enabled`, `tier`) with in-memory fallback to `Language::English` when `!cjk_available`, runs `run_startup_checkin()` on GUI launch (skipped under `--smoke` and unit tests), keeps tutorial mode and collection home mutually exclusive, enforces zero tofu-prone Unicode symbols/emoji across runtime UI/i18n strings via unit tests, and verifies all 12 built-in Sokoban levels parse with equal boxes/goals, zero initial freeze deadlocks, and valid BFS `par()`.
+- **Startup Plugin, Persisted Settings, Locale & Zero-Tofu Guarantees** `[src/main.rs:build_initial_state]`, `[src/main.rs:main]`, `[src/meta/settings.rs:Settings::load]`, `[src/ui/mod.rs:all_ui_and_i18n_strings_avoid_tofu_glyphs]`, `[src/games/sokoban/level.rs:library]`: Startup always registers `TilingPlugin`, `MemoryPlugin`, and `SokobanPlugin` (with `GameKind::Sudoku` reserved for v0.5), loads persisted `settings.json` (`language`, `sound_enabled`, `tier`, `theme`, `material`) with in-memory fallback to `Language::English` when `!cjk_available`, runs `run_startup_checkin()` on GUI launch (skipped under `--smoke` and unit tests), keeps tutorial mode and collection home mutually exclusive, enforces zero tofu-prone Unicode symbols/emoji across runtime UI/i18n strings via unit tests, and verifies all 54 built-in Sokoban levels + bundled bonus pack parse with equal boxes/goals, zero initial freeze deadlocks, and valid BFS `par()`.
 - **Cross-Module Geometry & Save Schema Contracts** `[src/games/tiling/board.rs:Board::new]`, `[src/games/tiling/persistence.rs:parse_and_migrate]`, `[src/games/memory/input.rs:compute_memory_grid_layout]`, `[src/ui/draw.rs:compute_memory_grid_layout]`: `Board::new` clamps `active_cols` to `1..=12` (`rows * active_cols <= 128` for `u128` solver bitmasks); `parse_and_migrate` rejects `schema_version > 1`, out-of-range `board_active_cols`, and negative/non-finite `elapsed_secs` before loading; Memory Match canvas rendering (`src/ui/draw.rs`) and `core::Game` hit-testing (`src/games/memory/input.rs`) maintain unit-tested layout parity (`MEM_CARD_SIZE = 72.0`, `MEM_CARD_GAP = 6.0`, dynamic scaling on tight bounds).
 
 ## Global Side Effects
@@ -52,8 +52,8 @@ flowchart LR
 
 ## System Verification
 
-- Tests: `cargo test` (**`404`** passing tests, `0` failed, `0` ignored)
-- Release solver perf budget: `cargo test --release -- perf_under_100ms_release` (`0.02s–0.03s`, well under `< 100ms`)
+- Tests: `cargo test` (**`447`** passing tests, `0` failed, `0` ignored)
+- Release solver perf budget: `cargo test --release -- perf_under_100ms_release` (`0.02s`, well under `< 100ms`)
 - Lint & format: `cargo clippy --all-targets -- -D warnings` (`0` warnings, 3-OS CI matrix) and `cargo fmt -- --check`
 
 ## Screenshots
@@ -67,26 +67,28 @@ flowchart LR
 ## Games
 
 ### Tiling Puzzle (铺块拼图)
-The flagship game. Drag, rotate, and flip 19 wooden blocks across 11 types (10 shapes + 1 single-cell filler) to fill a 6×11 board.
-- Three modes: Full Challenge (6×11), **Progressive Ladder Lv1–Lv5 level selector** (5 stages: `6×4` → `6×6` → `6×9` → `6×10` → `6×11`, displaying earned stars and best times per level), Free Play
-- Creative mode: 5 preset patterns (Robot, Flower, Rocket, Heart, House) with completion celebration (no meta rewards)
-- First-launch tutorial: 5-step guided introduction
-- Built-in backtracking solver (u128 bitmap + identical-block symmetry pruning, solves large boards in `0.02s–0.03s` release) with full-solution animation
-- Drag-and-drop with automatic grid snapping, rotate (R) / flip (F), right-click to remove, undo/redo (blocked during active drag), decoupled via `TilingInput`
+The flagship game. Drag, rotate, and flip 19 wooden blocks across 11 types (10 shapes + 1 single-cell filler) to fill a 6×11 board or shaped obstacle boards (`Board.blocked`).
+- **24 handcrafted 4-chapter obstacle stages** (`stages.rs`: Workshop Basics, Chamfered Frames, Pegged Boards, Master Silhouettes) alongside Full Challenge (6×11) and Free Play, displaying earned stars and best times per stage
+- **26 curated 5-category Creative blueprints** (`creative.rs`: Nature, Animals, Architecture, Vehicles, Workshop) with completion celebration (no meta rewards)
+- **Local deterministic Daily Seed** (`daily.rs`): one guaranteed-solvable daily puzzle per calendar date with zero streak counters or missed-day penalties
+- Built-in backtracking solver (u128 bitmap + obstacle masking + identical-block symmetry pruning, solves large boards in `0.02s` release) with full-solution animation
+- Drag-and-drop with automatic grid snapping, on-screen + keyboard rotate (R) / flip (F), right-click to remove, undo/redo (blocked during active drag), decoupled via `TilingInput`
 
 ### Memory Match (记忆翻牌)
 Card-flip pairing puzzle — the collection's second game, with full `core::Game` / `HintProvider` / `DifficultyScorer` trait parity.
 - Four difficulties: Beginner (4×3), Easy (4×4), Medium (6×4), Hard (6×5)
-- Responsive scaling layout (layout-parity tested between `games/memory/input.rs` and `ui/draw.rs`) with 15 pairwise-distinct wood-stain colors and carved geometric motifs (colorblind-safe)
-- Real-time preview & mismatch timers, `MemoryHintProvider` progressive L1–L3 hints (including face-revealed L2 peek) + L4 auto-solve routed through the Meta economy
+- **Solo & 2-Player Local Co-Play** (`MemoryPlayMode::CoPlay`): dedicated turn plaque (`P1`/`P2`), bonus turn on match, live per-player pair scoring, and winner/draw ceremony
+- Responsive scaling layout (layout-parity tested between `games/memory/input.rs` and `ui/draw.rs`) with 15 carved wooden nature totem SVGs (colorblind-safe)
+- Real-time preview & mismatch timers, `MemoryHintProvider` free progressive L1–L3 hints (including face-revealed L2 peek) + L4 auto-solve
 
 ### Sokoban (推箱子)
 Sequential push puzzle — the collection's third game, with full `core::Game` / `HintProvider` / `DifficultyScorer` trait parity.
-- 12 solvable hand-authored levels (`sokoban_intro_1..6`, `sokoban_beginner_1..6`) with XSB parser (`boxes == goals` validation) and lazy BFS par solver
-- Scrollable level picker showing `Par`, personal `Best` steps, and earned stars; compact single-line playing toolbar
+- **54 handcrafted 4-chapter levels** (Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14) with XSB parser (`boxes == goals` validation) and lazy BFS par solver
+- **External `.xsb`/`.txt`/`.json` level packs** (`pack.rs`) + bundled 4-level `assets/packs/workshop_bonus.xsb`, loadable live from the Custom Packs tab
+- 5-tab chaptered & custom-pack level picker showing `Par`, personal `Best` steps, and earned stars; compact single-line playing toolbar
 - Adjacent click-to-move with hover highlight or keyboard control (Arrows / WASD), undo/redo/reset
 - **Cycle-safe two-box / 2×2 freeze-deadlock detection** (single-box corners, horizontal/vertical two-box wall locks, and 2×2 box/wall clusters) rendered directly on deadlocked boxes (terracotta tint + `×` mark) plus an in-game warning banner
-- **Bounded BFS L1–L4 hints** (`Hint` progressive L1→L2→L3 with canvas honey box ring, push-direction arrow, and sage next-move target/arrow; `Solve Step` L4 optimal single step) routed through the Meta economy
+- **Bounded BFS L1–L4 hints** (`Hint` progressive L1→L2→L3 with canvas honey box ring, push-direction arrow, and sage next-move target/arrow; `Solve Step` L4 optimal single step)
 - Victory progression wired to `MetaState::complete_level` + `best_steps` recording (L4 auto-solve omits `best_steps`)
 
 ### Sudoku (Planned)
@@ -111,8 +113,11 @@ All three playable games implement `crate::core::Game`, `crate::core::HintProvid
 
 Tiling and Sokoban hints re-solve from the player's current live state and cleanly report dead ends without charging coins.
 
-## Visual System
-Hand-drawn **wood aesthetic** (LOG-6/LOG-36, spec: `docs/MASTER-SPEC.md`) on a dark walnut application theme (`iced::Theme::Dark` + `#1F1812` page background and `#3A2318` modal overlays), paired with a dedicated square `1024×1024` wooden plaque app icon (`assets/icon.svg` → standard 10-size `assets/logo.icns`). Replaced the earlier Liquid Glass skin.
+## Visual System & Craft Desktop Materials (v0.4)
+Hand-drawn **Sunlit Craft Workshop** aesthetic (spec: [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md)) with **4 live Craft Desktop Material skins** switchable from the Home Material Switcher and persisted in `settings.json`:
+- **`SunlitBirch`** (default daytime warm linen & birch wood) and **`WarmWalnut`** (evening dark walnut) — unlocked out of the box
+- **`SageFelt`** (botanical sage-linen felt, unlocks at **6 Workshop stamps**) and **`HoneyCedar`** (warm glowing honey-cedar, unlocks at **12 Workshop stamps**)
+- Paired with 30+ bespoke SVGs (`assets/svg/`), 7 wooden Foley WAVs (`assets/audio/`), and a dedicated square `1024×1024` wooden plaque app icon (`assets/icon.svg` → standard 10-size `assets/logo.icns`).
 - Single light source (upper-left, 315°): beveled wood blocks with consistent highlight/shadow
 - Wood-grain gradients and grain lines (warm + dark), knots, drop shadows — all canvas-drawn, no external raster textures
 - **Colorblind-safe texture signatures** (`TextureSig`): each of the 11 Tiling block types carries a pairwise-distinct combination of `GrainDirection`, knot count (`0..=2`), and `NotchPos`; Memory Match pairs use 15 distinct wood stains + carved geometric motifs + numbers; Sokoban deadlocked crates carry a `×` mark
@@ -196,19 +201,23 @@ cargo test
 cargo test --release -- perf_under_100ms_release
 ```
 
-**404 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s–0.03s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, Sokoban freeze-deadlock & bounded BFS hint tests, canvas renderer & input tests, profile/settings persistence & audio tests, a meta-layer economic/region-unlock regression suite, and cross-game victory & UI/no-tofu-glyph integration tests.
+**447 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full cross-game trait parity tests, v0.4 24-stage/26-blueprint/Daily Seed solver tests, 54-level Sokoban & external pack parser tests, Memory 2P Co-Play tests, Craft Desktop Material unlock/persistence tests, canvas renderer & input tests, profile/settings persistence & audio tests, meta-layer regression suites, and cross-game victory & UI/no-tofu-glyph integration tests.
 
 ## Project Structure
 
 ```text
 assets/
+├── audio/                           # 7 embedded wooden Foley WAVs
+├── packs/                           # Bundled external Sokoban level packs
+│   └── workshop_bonus.xsb           #   4-level Workshop Bonus pack (.xsb)
+├── svg/                             # 30+ bespoke SVGs (game boxes, toolbar icons, 15 nature totems)
 ├── icon.svg                         # Dedicated 1024×1024 square wooden app icon source
 ├── logo.svg                         # Vector brand artwork (preserved for README/banners)
 ├── logo.icns                        # Standard 10-size macOS app icon bundle
 ├── logic-wood-puzzle.desktop        # Linux desktop entry
 └── screenshots/                     # Verified release-build screenshots
-    ├── home.png                     #   Collection Home (Sunlit)
-    ├── home_walnut.png              #   Collection Home (Walnut)
+    ├── home.png                     #   Collection Home (v0.4 Sunlit Birch + Material Switcher)
+    ├── home_walnut.png              #   Collection Home (Warm Walnut)
     ├── tiling.png                   #   Tiling Puzzle (Rotate/Flip buttons & 19-block tray)
     ├── memory.png                   #   Memory Match (15 carved wooden nature totems)
     └── sokoban.png                  #   Sokoban (carved wooden puppet & single-line toolbar)
@@ -216,8 +225,8 @@ scripts/
 ├── build-macos-app.sh               # Unsigned macOS .app packager (icon.svg -> 10-size .icns, Cargo.toml version)
 └── Info.plist.template              # macOS bundle plist template
 src/
-├── main.rs                          # App entry, --smoke CLI, font loading, Theme::Dark, startup check-in
-├── sound.rs                         # Synthesized SFX on a lazy persistent rodio worker thread
+├── main.rs                          # App entry, --smoke CLI, font loading, material theme, startup check-in
+├── sound.rs                         # 7 embedded wooden Foley WAVs on a lazy persistent rodio worker thread
 ├── core/                            # Game-agnostic types shared across all games
 │   ├── mod.rs                       #   Module root + re-exports
 │   ├── kinds.rs                     #   GameKind enum (Tiling/Memory/Sudoku/Sokoban)
@@ -229,36 +238,33 @@ src/
 ├── games/                           # One sub-module per game + cross-game tests (zero crate::ui imports)
 │   ├── mod.rs                       #   Module root
 │   ├── victory_integration_tests.rs #   Cross-game victory & progression integration tests
-│   ├── tiling/                      #   Tiling puzzle (animation, block, board, creative, difficulty, hint, i18n, input, mod, persistence, solver, state)
-│   ├── memory/                      #   Memory match (difficulty, hint, input, mod, state)
-│   └── sokoban/                     #   Sokoban (difficulty, hint, i18n, input, level, mod, persistence, state)
+│   ├── tiling/                      #   Tiling puzzle (animation, block, board, creative, daily, difficulty, hint, i18n, input, mod, persistence, solver, stages, state)
+│   ├── memory/                      #   Memory match (difficulty, hint, input, mod, state — Solo + 2P Co-Play)
+│   └── sokoban/                     #   Sokoban (difficulty, hint, i18n, input, level, mod, pack, persistence, state — 54 levels + external packs)
 ├── meta/                            # Cross-game meta layer & persisted settings (LOG-9)
-│   ├── mod.rs                       #   Module root + regression suites
-│   ├── state.rs                     #   MetaState — coins/stars/exp/level/check-in/map/settings/best records
-│   ├── profile.rs                   #   Persisted player profile (atomic writes + corrupt quarantine)
-│   ├── settings.rs                  #   Persisted user settings (language, sound_enabled, tier; atomic + corrupt quarantine)
+│   ├── mod.rs                       #   Module root + re-exports (`MetaState`, `ThemeMode`, `DesktopMaterial`)
+│   ├── state.rs                     #   MetaState — stamps/stars/materials/map/settings/best records
+│   ├── profile.rs                   #   Persisted player profile (Workshop Stamp Album, material unlocks, atomic + quarantine)
+│   ├── settings.rs                  #   Persisted user settings (`language`, `sound_enabled`, `tier`, `theme`, `material`)
 │   ├── registry.rs                  #   GamePlugin registry (game-picker source of truth)
 │   ├── map.rs                       #   Region-progressive unlock world map
-│   ├── regression.rs                #   Economic regression tests (LOG-30)
-│   └── region_unlock_regression.rs  #   Region-unlock integration tests (LOG-34)
+│   ├── regression.rs                #   Economic/craft meta regression tests
+│   └── region_unlock_regression.rs  #   Region-unlock integration tests
 └── ui/                              # Screen-split Elm shell & procedural wood renderer
-    ├── mod.rs                       #   PuzzleApp root (56-variant Message, dispatch, subscription, canvas::Program, shared styles)
-    ├── home.rs                      #   Collection Home (localized titles, Continue save, top-level navigation)
-    ├── meta_hud.rs                  #   Home Meta HUD, Tier switcher, startup check-in, persisted settings handlers
-    ├── tiling.rs                    #   Tiling views (tutorial, mode/Ladder Lv1–Lv5/Creative pickers, gameplay), solver lifecycle, TilingInput map
-    ├── memory.rs                    #   Memory Match views, MemoryHintProvider + economy handlers, real-dt tick, MemoryInput map
-    ├── sokoban.rs                   #   Sokoban views (compact single-line toolbar, deadlock/hint banner), SokoHint/SokoAutoStep, SokobanMessage map
-    └── draw.rs                      #   Canvas rendering (wood visual system, responsive Memory grid, Sokoban freeze-deadlock/hover/hint highlights)
+    ├── mod.rs                       #   PuzzleApp root (71-variant Message, dispatch, subscription, canvas::Program, shared styles)
+    ├── theme.rs                     #   4-material Craft palettes (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`) & widget styles
+    ├── svg_assets.rs                #   30+ embedded bespoke SVGs
+    ├── home.rs                      #   Collection Home (localized titles, Material Switcher, Continue save, navigation)
+    ├── meta_hud.rs                  #   Home Meta HUD, Material Switcher, Tier switcher, persisted settings handlers
+    ├── tiling.rs                    #   Tiling views (24 stages, 26 creative blueprints, Daily Seed, gameplay), solver lifecycle
+    ├── memory.rs                    #   Memory Match views (Solo + 2P Co-Play turn plaque & winner ceremony), real-dt tick
+    ├── sokoban.rs                   #   Sokoban views (5-tab 54-level & custom-pack selector, compact toolbar, deadlock/hint banner)
+    └── draw.rs                      #   4-material Canvas renderer (carved obstacle pegs, responsive Memory grid, Sokoban diorama)
 docs/
-├── product-spec.md                  # Physical hardware product specification (V1.1)
-├── requirements.md                  # Single-game Tiling requirements (historical §1)
-├── requirements-collection.md       # Collection-level incremental requirements
-├── design.md                        # Single-game Tiling architecture (historical §1)
+├── MASTER-SPEC.md                   # Canonical product & design specification (v0.3–v1.0)
 ├── design-collection.md             # Collection-level incremental architecture
-├── meta-layer-spec.md               # Meta progression layer spec (LOG-9)
 ├── user-guide.md                    # Player user guide (zh-CN)
-├── visual-system.md                 # Master wood visual system spec (LOG-6)
-└── visual-tiling-reskin.md          # Tiling-specific reskin spec (LOG-6)
+└── archive/                         # Archived pre-v0.3 specs & historical design docs
 ```
 
 ## Tech Stack

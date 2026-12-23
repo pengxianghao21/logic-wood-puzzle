@@ -35,12 +35,12 @@ This file is read by Claude Code, Hermes Agent, OpenCode, and other AI assistant
 
 ## Architecture
 
-- **Language & GUI**: Rust + `iced 0.13 (启用 `svg` feature 渲染 30+ SVG 素材)` (with `svg` feature for 30+ bespoke SVGs) (Elm Architecture: Model-View-Update, `Theme::Dark`)
-- **Visual System**: Hand-drawn **Wood Visual System** (`docs/MASTER-SPEC.md`) — procedural wood bevel/grain/knots/shadows, dark walnut surfaces, pairwise-distinct 11-type `TextureSig` for colorblind safety, and 3-stage victory feedback (replaced earlier Liquid Glass theme)
-- **Plugin Collection & Full Trait Parity**: `GamePlugin` + `Registry` (`src/core/traits.rs`, `src/meta/registry.rs`) hosting Tiling Puzzle, Memory Match, and Sokoban (`GameKind::Sudoku` reserved). All 3 playable games implement `core::Game`, `core::HintProvider` (L1–L4 routed through `resolve_hint`/`charge_hint` + unified `star_from_hint_max`), and `core::DifficultyScorer`, with zero `crate::ui` reverse dependencies under `src/games/`
-- **Meta Layer**: `MetaState` (`ProgressionSink`) managing Craft Meta, Workshop Stamp Album, unlocked desktop materials, tier economy (`Sprout` / `Artisan` / `Master`), `WorldMap`, atomic JSON profile/records persistence, and persisted user settings (`src/meta/settings.rs` -> `settings.json`: `language`, `sound_enabled`, `tier`, atomic writes + `.corrupt` quarantine)
-- **Concurrency & Audio**: Cancellable Tokio `spawn_blocking` Tiling solver (`CancelFlag` + token fencing); `rodio` programmatic sine-wave synthesis on a lazy persistent worker thread (`src/sound.rs`, no external audio files)
-- **Testing**: `proptest` for property-based tests + economic/region-unlock/victory/UI/glyph regression suites (`404` tests passing, 0 clippy warnings, `0.02s–0.03s` release solver perf budget)
+- **Language & GUI**: Rust + `iced 0.13` (with `svg` feature for 30+ bespoke SVGs; Elm Architecture: Model-View-Update, 4 live Craft Desktop Material themes)
+- **Visual System**: **Sunlit Craft Workshop** (`docs/MASTER-SPEC.md`) — 4 live Craft Desktop Materials (`SunlitBirch`, `WarmWalnut`, `SageFelt` at 6 stamps, `HoneyCedar` at 12 stamps), procedural wood bevel/grain/knots/shadows, carved inlaid obstacle pegs (`Board.blocked`), pairwise-distinct 11-type `TextureSig` for colorblind safety, and 3-stage victory feedback
+- **Plugin Collection & Full Trait Parity**: `GamePlugin` + `Registry` (`src/core/traits.rs`, `src/meta/registry.rs`) hosting Tiling Puzzle (24 4-chapter obstacle stages, 26 5-category Creative blueprints, local deterministic Daily Seed), Memory Match (Solo + 2-Player Local Co-Play), and Sokoban (54 4-chapter levels + external `.xsb`/`.txt`/`.json` packs & bundled `assets/packs/workshop_bonus.xsb`); `GameKind::Sudoku` reserved for v0.5. All 3 playable games implement `core::Game`, `core::HintProvider` (L1–L4), and `core::DifficultyScorer`, with zero `crate::ui` reverse dependencies under `src/games/`
+- **Meta Layer**: `MetaState` (`ProgressionSink`) managing Craft Meta, Workshop Stamp Album, unlocked desktop materials (`DesktopMaterial`), tier economy (`Sprout` / `Artisan` / `Master`), `WorldMap`, atomic JSON profile/records persistence, and persisted user settings (`src/meta/settings.rs` -> `settings.json`: `language`, `sound_enabled`, `tier`, `theme`, `material`, atomic writes + `.corrupt` quarantine)
+- **Concurrency & Audio**: Cancellable Tokio `spawn_blocking` Tiling solver (`CancelFlag` + token fencing); 7 embedded wooden Foley WAVs (`assets/audio/`) decoded on a lazy persistent `rodio` worker thread (`src/sound.rs`)
+- **Testing**: `proptest` for property-based tests + economic/region-unlock/victory/UI/glyph regression suites (`447` tests passing, 0 clippy warnings, `0.02s` release solver perf budget)
 - **i18n**: Type-safe per-game `I18nKey` enums (`Chinese` / `English`, auto-fallback to English when no CJK font is available) and localized Home game titles
 
 ## File Structure
@@ -60,26 +60,28 @@ src/
 ├── games/                       # Playable game plugins + cross-game tests (zero crate::ui imports)
 │   ├── mod.rs                   #   Module root
 │   ├── victory_integration_tests.rs # Cross-game victory & progression integration tests
-│   ├── tiling/                  #   Tiling Puzzle (animation, block, board, creative, difficulty, hint, i18n, input, mod, persistence, solver, state)
-│   ├── memory/                  #   Memory Match (difficulty, hint, input, mod, state)
-│   └── sokoban/                 #   Sokoban (difficulty, hint, i18n, input, level, mod, persistence, state)
+│   ├── tiling/                  #   Tiling Puzzle (animation, block, board, creative, daily, difficulty, hint, i18n, input, mod, persistence, solver, stages, state)
+│   ├── memory/                  #   Memory Match (difficulty, hint, input, mod, state — Solo + 2P Co-Play)
+│   └── sokoban/                 #   Sokoban (difficulty, hint, i18n, input, level, mod, pack, persistence, state — 54 levels + external packs)
 ├── meta/                        # Cross-game progression, settings & plugin registry
-│   ├── mod.rs                   #   Module root
-│   ├── state.rs                 #   MetaState (ProgressionSink, check-in, hint charging, settings setters, best_times/best_steps)
-│   ├── profile.rs               #   Persisted Profile (atomic writes + corrupt quarantine)
-│   ├── settings.rs              #   Persisted Settings (language, sound_enabled, tier; atomic writes + corrupt quarantine)
+│   ├── mod.rs                   #   Module root + re-exports (`MetaState`, `ThemeMode`, `DesktopMaterial`)
+│   ├── state.rs                 #   MetaState (ProgressionSink, stamps, materials, settings setters, best_times/best_steps)
+│   ├── profile.rs               #   Persisted Profile (Workshop Stamp Album, material unlocks, atomic + quarantine)
+│   ├── settings.rs              #   Persisted Settings (`language`, `sound_enabled`, `tier`, `theme`, `material`; atomic + quarantine)
 │   ├── registry.rs              #   GamePlugin registry
 │   ├── map.rs                   #   WorldMap region-unlock derivation
-│   ├── regression.rs            #   Economic regression suite
+│   ├── regression.rs            #   Craft Meta regression suite
 │   └── region_unlock_regression.rs # Region-unlock integration tests
 └── ui/                          # Screen-split Elm UI shell & procedural wood renderer
-    ├── mod.rs                   #   PuzzleApp root (56-variant Message, dispatch, subscription, canvas::Program, CJK font hook, shared styles)
-    ├── home.rs                  #   Collection Home screen (localized game titles, Continue save, navigation)
-    ├── meta_hud.rs              #   Home Meta HUD, Tier switcher, startup check-in, persisted settings handlers
-    ├── tiling.rs                #   Tiling views (tutorial, mode select, Ladder Lv1–Lv5 picker, Creative, gameplay/overlays), drag/solver lifecycle, TilingInput mapping
-    ├── memory.rs                #   Memory Match views, MemoryHintProvider + economy handlers, real-dt tick, MemoryInput mapping
-    ├── sokoban.rs               #   Sokoban views (compact single-line toolbar, deadlock banner), move/undo/redo, SokoHint/SokoAutoStep, SokobanMessage mapping
-    └── draw.rs                  #   Canvas wood renderer (Tiling, responsive Memory Match, Sokoban freeze-deadlock/hover/hint highlights)
+    ├── mod.rs                   #   PuzzleApp root (71-variant Message, dispatch, subscription, canvas::Program, CJK font hook, shared styles)
+    ├── theme.rs                 #   4-material Craft palettes (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`) & widget styles
+    ├── svg_assets.rs            #   30+ embedded bespoke SVGs
+    ├── home.rs                  #   Collection Home screen (localized game titles, Material Switcher, Continue save, navigation)
+    ├── meta_hud.rs              #   Home Meta HUD, Material Switcher, Tier switcher, persisted settings handlers
+    ├── tiling.rs                #   Tiling views (24 stages, 26 blueprints, Daily Seed, gameplay/overlays), drag/solver lifecycle
+    ├── memory.rs                #   Memory Match views (Solo + 2P Co-Play turn plaque & winner ceremony), real-dt tick
+    ├── sokoban.rs               #   Sokoban views (5-tab 54-level & custom-pack selector, compact toolbar, deadlock banner)
+    └── draw.rs                  #   4-material Canvas wood renderer (carved obstacle pegs, responsive Memory grid, Sokoban diorama)
 ```
 
 ## Doc Update Rule
