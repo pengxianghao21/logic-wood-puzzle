@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{apply_tier_mult, star_from_hint_max, CompletionReport, HintLevel, MetaDelta};
 
+use super::settings::DesktopMaterial;
+
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Atomically write `contents` to `dir/filename` via a sibling temp file and rename.
@@ -177,21 +179,31 @@ impl Profile {
     }
 
     /// Total stars earned across all levels (`sum(self.stars.values())`).
-    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
     pub fn total_stars(&self) -> u32 {
         self.stars.values().map(|&s| u32::from(s)).sum()
     }
 
     /// Best recorded star rating for `level_id` (`0` if unplayed or only L4-cleared).
-    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
     pub fn stars_for(&self, level_id: &str) -> u8 {
         self.stars.get(level_id).copied().unwrap_or(0)
     }
 
     /// Whether `level_id` has been stamped (cleared) in the Workshop Stamp Album.
-    #[allow(dead_code)] // Consumed by Wave 2 Craft Meta UI and tests.
     pub fn has_stamp(&self, level_id: &str) -> bool {
         self.cleared.contains(level_id)
+    }
+
+    /// Whether the craft material identified by `material_id` is unlocked.
+    /// Starter materials (`required_stamps() == 0`) are always available even if
+    /// omitted from a legacy or hand-edited `profile.json`.
+    pub fn is_material_unlocked(&self, material_id: &str) -> bool {
+        self.unlocked_materials.iter().any(|m| m == material_id)
+            || DesktopMaterial::from_id(material_id).is_some_and(|m| m.required_stamps() == 0)
+    }
+
+    /// Whether `mat` is unlocked in this profile.
+    pub fn is_desktop_material_unlocked(&self, mat: DesktopMaterial) -> bool {
+        self.is_material_unlocked(mat.id())
     }
 
     /// Core completion logic: updates Workshop Stamp Album (`cleared`, `stars`,
@@ -625,6 +637,45 @@ mod tests {
                 MATERIAL_HONEY_CEDAR.to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn material_unlock_helpers_respect_starters_and_milestones() {
+        let mut p = Profile::default();
+        assert!(p.is_material_unlocked(MATERIAL_SUNLIT_BIRCH));
+        assert!(p.is_material_unlocked(MATERIAL_WARM_WALNUT));
+        assert!(!p.is_material_unlocked(MATERIAL_SAGE_FELT));
+        assert!(!p.is_material_unlocked(MATERIAL_HONEY_CEDAR));
+        assert!(!p.is_material_unlocked("nonexistent"));
+
+        assert!(p.is_desktop_material_unlocked(DesktopMaterial::SunlitBirch));
+        assert!(p.is_desktop_material_unlocked(DesktopMaterial::WarmWalnut));
+        assert!(!p.is_desktop_material_unlocked(DesktopMaterial::SageFelt));
+        assert!(!p.is_desktop_material_unlocked(DesktopMaterial::HoneyCedar));
+
+        // Even if `unlocked_materials` is cleared in a hand-edited JSON, starter
+        // materials (required_stamps == 0) remain available.
+        let empty_mats: Profile = serde_json::from_str(r#"{"version":1,"unlocked_materials":[]}"#).unwrap();
+        assert!(empty_mats.is_material_unlocked(MATERIAL_SUNLIT_BIRCH));
+        assert!(empty_mats.is_material_unlocked(MATERIAL_WARM_WALNUT));
+        assert!(empty_mats.is_desktop_material_unlocked(DesktopMaterial::SunlitBirch));
+        assert!(empty_mats.is_desktop_material_unlocked(DesktopMaterial::WarmWalnut));
+        assert!(!empty_mats.is_desktop_material_unlocked(DesktopMaterial::SageFelt));
+        assert!(!empty_mats.is_desktop_material_unlocked(DesktopMaterial::HoneyCedar));
+
+        // Unlocking 6 then 12 stamps unlocks SageFelt then HoneyCedar.
+        for i in 1..=6 {
+            p.complete_level(&report(&format!("mat_{i}"), None, Tier::Sprout));
+        }
+        assert!(p.is_material_unlocked(MATERIAL_SAGE_FELT));
+        assert!(p.is_desktop_material_unlocked(DesktopMaterial::SageFelt));
+        assert!(!p.is_desktop_material_unlocked(DesktopMaterial::HoneyCedar));
+
+        for i in 7..=12 {
+            p.complete_level(&report(&format!("mat_{i}"), None, Tier::Sprout));
+        }
+        assert!(p.is_material_unlocked(MATERIAL_HONEY_CEDAR));
+        assert!(p.is_desktop_material_unlocked(DesktopMaterial::HoneyCedar));
     }
 
     #[test]

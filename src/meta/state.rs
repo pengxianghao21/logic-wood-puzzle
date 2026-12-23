@@ -21,7 +21,7 @@ use crate::core::{hint_cost, resolve_hint, CompletionReport, HintLevel, Language
 use super::map::WorldMap;
 use super::profile::{write_atomic, Profile};
 use super::registry::Registry;
-use super::settings::{Settings, ThemeMode, SETTINGS_VERSION};
+use super::settings::{DesktopMaterial, Settings, ThemeMode, SETTINGS_VERSION};
 
 /// Game-agnostic state shared across all games.
 #[derive(Debug)]
@@ -41,6 +41,8 @@ pub struct MetaState {
     pub tier: Tier,
     /// Active tabletop visual theme mode (Sunlit daytime default, Walnut opt-in evening).
     pub theme: ThemeMode,
+    /// Active Craft Desktop Material skin (synced with `theme` and gated by `profile.unlocked_materials`).
+    pub material: DesktopMaterial,
     /// Cross-game progression (Workshop Stamp Album, stars, unlocked materials, plus legacy fields).
     pub profile: Profile,
     /// World map skeleton (multi-region; Phase A region 1 playable).
@@ -80,11 +82,21 @@ impl MetaState {
     /// `best_steps.json`. `None` disables all disk I/O.
     pub(crate) fn with_data_dir_and_cjk(dir: Option<std::path::PathBuf>, cjk_available: bool) -> Self {
         let settings = Settings::load(dir.as_deref());
+        let profile = Profile::load(dir.as_deref());
         let language = if !cjk_available && settings.language == Language::Chinese {
             Language::English
         } else {
             settings.language
         };
+        let material = if profile.is_desktop_material_unlocked(settings.material) {
+            settings.material
+        } else {
+            match settings.theme {
+                ThemeMode::Sunlit => DesktopMaterial::SunlitBirch,
+                ThemeMode::Walnut => DesktopMaterial::WarmWalnut,
+            }
+        };
+        let theme = material.theme_mode();
         MetaState {
             language,
             cjk_available,
@@ -95,8 +107,9 @@ impl MetaState {
             break_reminder_at: None,
             show_break_reminder: false,
             tier: settings.tier,
-            theme: settings.theme,
-            profile: Profile::load(dir.as_deref()),
+            theme,
+            material,
+            profile,
             map: WorldMap::default_phase_a(),
             registry: Registry::new(),
             data_dir: dir,
@@ -110,6 +123,7 @@ impl MetaState {
             sound_enabled: self.sound_enabled,
             tier: self.tier,
             theme: self.theme,
+            material: self.material,
         };
         settings.save(self.data_dir.as_deref());
     }
@@ -137,11 +151,36 @@ impl MetaState {
         self.save_settings();
     }
 
-    /// Set the active tabletop theme mode and persist settings to `settings.json`.
-    /// No-op on disk when `data_dir` is `None`.
-    #[allow(dead_code)] // Consumed by Wave 2 UI theme switcher and tests.
+    /// Set the active Craft Desktop Material and persist settings to `settings.json`.
+    /// Refuses and returns `false` (without mutating state or writing to disk) if
+    /// `material` is not unlocked in `self.profile`. Otherwise updates `self.material`,
+    /// syncs `self.theme = material.theme_mode()`, persists `settings.json`, and
+    /// returns `true`.
+    #[allow(dead_code)] // Consumed by v0.4 Wave 2 UI desktop material switcher and tests.
+    pub fn set_material(&mut self, material: DesktopMaterial) -> bool {
+        if !self.profile.is_desktop_material_unlocked(material) {
+            return false;
+        }
+        self.material = material;
+        self.theme = material.theme_mode();
+        self.save_settings();
+        true
+    }
+
+    /// Set the active tabletop theme mode, keep `self.material` synced, and persist
+    /// settings to `settings.json`. No-op on disk when `data_dir` is `None`.
     pub fn set_theme(&mut self, theme: ThemeMode) {
         self.theme = theme;
+        match theme {
+            ThemeMode::Walnut => {
+                self.material = DesktopMaterial::WarmWalnut;
+            }
+            ThemeMode::Sunlit => {
+                if self.material == DesktopMaterial::WarmWalnut {
+                    self.material = DesktopMaterial::SunlitBirch;
+                }
+            }
+        }
         self.save_settings();
     }
 
@@ -754,5 +793,149 @@ mod tests {
         assert!(reloaded.profile.has_stamp("craft_6"));
         assert_eq!(reloaded.profile.stars_for("craft_6"), 2);
         assert!(reloaded.profile.unlocked_materials.iter().any(|m| m == "sage_felt"));
+    }
+
+    #[test]
+    fn legacy_v03_settings_load_reconciles_material_in_meta_state() {
+        // Legacy v0.3 Sunlit without `material` -> SunlitBirch.
+        let dir_sunlit = TempDir::new("v03-meta-sunlit");
+        std::fs::write(
+            dir_sunlit.0.join("settings.json"),
+            r#"{"version":1,"language":"English","sound_enabled":true,"tier":"Sprout","theme":"Sunlit"}"#,
+        )
+        .unwrap();
+        let meta_sunlit = MetaState::with_data_dir(Some(dir_sunlit.0.clone()));
+        assert_eq!(meta_sunlit.theme, ThemeMode::Sunlit);
+        assert_eq!(meta_sunlit.material, DesktopMaterial::SunlitBirch);
+        assert!(!dir_sunlit.0.join("settings.json.corrupt").exists());
+
+        // Legacy v0.3 Walnut without `material` -> WarmWalnut.
+        let dir_walnut = TempDir::new("v03-meta-walnut");
+        std::fs::write(
+            dir_walnut.0.join("settings.json"),
+            r#"{"version":1,"language":"English","sound_enabled":false,"tier":"Master","theme":"Walnut"}"#,
+        )
+        .unwrap();
+        let meta_walnut = MetaState::with_data_dir(Some(dir_walnut.0.clone()));
+        assert_eq!(meta_walnut.theme, ThemeMode::Walnut);
+        assert_eq!(meta_walnut.material, DesktopMaterial::WarmWalnut);
+        assert!(!dir_walnut.0.join("settings.json.corrupt").exists());
+    }
+
+    #[test]
+    fn set_material_gates_locked_skins_unlocks_at_milestones_and_persists() {
+        let dir = TempDir::new("material-gating");
+        let mut meta = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+
+        // Locked milestone materials are refused with no state mutation or disk write.
+        assert!(!meta.set_material(DesktopMaterial::SageFelt));
+        assert!(!meta.set_material(DesktopMaterial::HoneyCedar));
+        assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert!(
+            !dir.0.join("settings.json").exists(),
+            "refused set_material must not write settings.json"
+        );
+
+        // Starter WarmWalnut succeeds and syncs theme -> Walnut.
+        assert!(meta.set_material(DesktopMaterial::WarmWalnut));
+        assert_eq!(meta.material, DesktopMaterial::WarmWalnut);
+        assert_eq!(meta.theme, ThemeMode::Walnut);
+        let reloaded_walnut = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(reloaded_walnut.material, DesktopMaterial::WarmWalnut);
+        assert_eq!(reloaded_walnut.theme, ThemeMode::Walnut);
+
+        // Earn 6 stamps -> SageFelt unlocks; selecting it syncs theme back to Sunlit and persists.
+        for i in 1..=6 {
+            meta.complete_level(report(&format!("mat_lvl_{i}"), None, Tier::Sprout));
+        }
+        assert!(meta.set_material(DesktopMaterial::SageFelt));
+        assert_eq!(meta.material, DesktopMaterial::SageFelt);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert!(!meta.set_material(DesktopMaterial::HoneyCedar));
+        assert_eq!(meta.material, DesktopMaterial::SageFelt);
+
+        let reloaded_sage = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(reloaded_sage.material, DesktopMaterial::SageFelt);
+        assert_eq!(reloaded_sage.theme, ThemeMode::Sunlit);
+
+        // Earn 6 more stamps (total 12) -> HoneyCedar unlocks and persists across reload.
+        for i in 7..=12 {
+            meta.complete_level(report(&format!("mat_lvl_{i}"), None, Tier::Sprout));
+        }
+        assert!(meta.set_material(DesktopMaterial::HoneyCedar));
+        assert_eq!(meta.material, DesktopMaterial::HoneyCedar);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+
+        let reloaded_cedar = MetaState::with_data_dir(Some(dir.0.clone()));
+        assert_eq!(reloaded_cedar.material, DesktopMaterial::HoneyCedar);
+        assert_eq!(reloaded_cedar.theme, ThemeMode::Sunlit);
+    }
+
+    #[test]
+    fn load_falls_back_when_saved_material_is_not_unlocked_in_profile() {
+        // Saved SageFelt without 6-stamp unlock -> falls back to SunlitBirch.
+        let dir_sunlit = TempDir::new("locked-saved-sunlit");
+        std::fs::write(
+            dir_sunlit.0.join("settings.json"),
+            r#"{"version":1,"theme":"Sunlit","material":"SageFelt"}"#,
+        )
+        .unwrap();
+        let meta_sunlit = MetaState::with_data_dir(Some(dir_sunlit.0.clone()));
+        assert_eq!(meta_sunlit.material, DesktopMaterial::SunlitBirch);
+        assert_eq!(meta_sunlit.theme, ThemeMode::Sunlit);
+
+        // Saved HoneyCedar with Walnut theme and no unlock -> falls back to WarmWalnut.
+        let dir_walnut = TempDir::new("locked-saved-walnut");
+        std::fs::write(
+            dir_walnut.0.join("settings.json"),
+            r#"{"version":1,"theme":"Walnut","material":"HoneyCedar"}"#,
+        )
+        .unwrap();
+        let meta_walnut = MetaState::with_data_dir(Some(dir_walnut.0.clone()));
+        assert_eq!(meta_walnut.material, DesktopMaterial::WarmWalnut);
+        assert_eq!(meta_walnut.theme, ThemeMode::Walnut);
+    }
+
+    #[test]
+    fn set_theme_syncs_material_and_preserves_sunlit_skins() {
+        let mut meta = MetaState::with_data_dir(None);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
+
+        // Sunlit <-> Walnut round-trip syncs SunlitBirch <-> WarmWalnut.
+        meta.set_theme(ThemeMode::Walnut);
+        assert_eq!(meta.theme, ThemeMode::Walnut);
+        assert_eq!(meta.material, DesktopMaterial::WarmWalnut);
+
+        meta.set_theme(ThemeMode::Sunlit);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
+
+        // Unlock SageFelt and HoneyCedar: setting Sunlit preserves sunlit skins.
+        for i in 1..=12 {
+            meta.complete_level(report(&format!("theme_sync_{i}"), None, Tier::Sprout));
+        }
+
+        assert!(meta.set_material(DesktopMaterial::SageFelt));
+        meta.set_theme(ThemeMode::Sunlit);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert_eq!(meta.material, DesktopMaterial::SageFelt);
+
+        assert!(meta.set_material(DesktopMaterial::HoneyCedar));
+        meta.set_theme(ThemeMode::Sunlit);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert_eq!(meta.material, DesktopMaterial::HoneyCedar);
+
+        // Switching to Walnut switches to WarmWalnut; switching back to Sunlit uses SunlitBirch.
+        meta.set_theme(ThemeMode::Walnut);
+        assert_eq!(meta.theme, ThemeMode::Walnut);
+        assert_eq!(meta.material, DesktopMaterial::WarmWalnut);
+
+        meta.set_theme(ThemeMode::Sunlit);
+        assert_eq!(meta.theme, ThemeMode::Sunlit);
+        assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
     }
 }

@@ -11,7 +11,8 @@ pub mod registry;
 pub mod settings;
 pub mod state;
 
-#[allow(unused_imports)] // Re-exported for Wave 2 UI theme integration.
+#[allow(unused_imports)] // Re-exported for v0.4 Wave 2 UI desktop material integration.
+pub use settings::DesktopMaterial;
 pub use settings::ThemeMode;
 pub use state::MetaState;
 

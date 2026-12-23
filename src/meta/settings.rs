@@ -1,8 +1,9 @@
 // Settings: persisted user preferences stored in `settings.json`.
 //
-// Stores cross-game user preferences (`language`, `sound_enabled`, `tier`, `theme`)
-// separately from progression (`profile.json`). Mirrors `profile.rs` atomic
-// write and corrupt-file quarantine semantics (`settings.json.corrupt`).
+// Stores cross-game user preferences (`language`, `sound_enabled`, `tier`,
+// `theme`, `material`) separately from progression (`profile.json`). Mirrors
+// `profile.rs` atomic write and corrupt-file quarantine semantics
+// (`settings.json.corrupt`).
 
 use std::path::Path;
 
@@ -10,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{Language, Tier};
 
-use super::profile::write_atomic;
+use super::profile::{
+    write_atomic, MATERIAL_HONEY_CEDAR, MATERIAL_SAGE_FELT, MATERIAL_SUNLIT_BIRCH, MATERIAL_WARM_WALNUT,
+};
 
 /// Current schema version for `settings.json`.
 pub const SETTINGS_VERSION: u32 = 1;
@@ -43,8 +46,92 @@ pub enum ThemeMode {
     #[default]
     Sunlit,
     /// Opt-in evening warm walnut workshop.
-    #[allow(dead_code)] // Consumed by Wave 2 UI theme switcher and tests.
     Walnut,
+}
+
+/// Craft Desktop Material skin persisted in `settings.json` (v0.4).
+///
+/// Starter materials (`SunlitBirch`, `WarmWalnut`) are always unlocked;
+/// milestone materials (`SageFelt`, `HoneyCedar`) unlock via the Workshop Stamp
+/// Album (`Profile::unlocked_materials`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DesktopMaterial {
+    /// Starter daytime warm linen & birch wood tabletop (default).
+    #[default]
+    SunlitBirch,
+    /// Starter evening warm walnut tabletop.
+    WarmWalnut,
+    /// Craft reward tabletop unlocked at 6 Workshop stamps.
+    SageFelt,
+    /// Craft reward tabletop unlocked at 12 Workshop stamps.
+    HoneyCedar,
+}
+
+impl DesktopMaterial {
+    /// Return all craft desktop materials in canonical display order.
+    #[allow(dead_code)] // Consumed by v0.4 Wave 2 UI material selector and tests.
+    pub const fn all() -> [DesktopMaterial; 4] {
+        [Self::SunlitBirch, Self::WarmWalnut, Self::SageFelt, Self::HoneyCedar]
+    }
+
+    /// Canonical snake_case material ID matching `Profile::unlocked_materials`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::SunlitBirch => MATERIAL_SUNLIT_BIRCH,
+            Self::WarmWalnut => MATERIAL_WARM_WALNUT,
+            Self::SageFelt => MATERIAL_SAGE_FELT,
+            Self::HoneyCedar => MATERIAL_HONEY_CEDAR,
+        }
+    }
+
+    /// Parse a canonical material ID (as stored in `Profile::unlocked_materials`).
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            MATERIAL_SUNLIT_BIRCH => Some(Self::SunlitBirch),
+            MATERIAL_WARM_WALNUT => Some(Self::WarmWalnut),
+            MATERIAL_SAGE_FELT => Some(Self::SageFelt),
+            MATERIAL_HONEY_CEDAR => Some(Self::HoneyCedar),
+            _ => None,
+        }
+    }
+
+    /// Minimum Workshop stamps required to unlock this desktop material.
+    pub const fn required_stamps(self) -> usize {
+        match self {
+            Self::SunlitBirch | Self::WarmWalnut => 0,
+            Self::SageFelt => 6,
+            Self::HoneyCedar => 12,
+        }
+    }
+
+    /// Base light/dark `ThemeMode` paired with this desktop material.
+    pub const fn theme_mode(self) -> ThemeMode {
+        match self {
+            Self::WarmWalnut => ThemeMode::Walnut,
+            Self::SunlitBirch | Self::SageFelt | Self::HoneyCedar => ThemeMode::Sunlit,
+        }
+    }
+
+    /// Whether this desktop material uses the dark evening workshop palette.
+    #[allow(dead_code)] // Consumed by v0.4 Wave 2 UI material selector and tests.
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::WarmWalnut)
+    }
+
+    /// Localized display name for UI labels (pure CJK / ASCII, zero tofu glyphs).
+    #[allow(dead_code)] // Consumed by v0.4 Wave 2 UI material selector and tests.
+    pub const fn display_name(self, lang: &Language) -> &'static str {
+        match (self, lang) {
+            (Self::SunlitBirch, Language::Chinese) => "日光桦木",
+            (Self::SunlitBirch, Language::English) => "Sunlit Birch",
+            (Self::WarmWalnut, Language::Chinese) => "深胡桃夜色",
+            (Self::WarmWalnut, Language::English) => "Warm Walnut",
+            (Self::SageFelt, Language::Chinese) => "鼠尾草毛毡",
+            (Self::SageFelt, Language::English) => "Sage Felt",
+            (Self::HoneyCedar, Language::Chinese) => "蜂蜜雪松",
+            (Self::HoneyCedar, Language::English) => "Honey Cedar",
+        }
+    }
 }
 
 /// Persisted user preferences stored in `settings.json`.
@@ -60,6 +147,8 @@ pub struct Settings {
     pub tier: Tier,
     #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub material: DesktopMaterial,
 }
 
 impl Default for Settings {
@@ -70,6 +159,7 @@ impl Default for Settings {
             sound_enabled: true,
             tier: Tier::default(),
             theme: ThemeMode::default(),
+            material: DesktopMaterial::default(),
         }
     }
 }
@@ -115,8 +205,18 @@ impl Settings {
             }
         }
 
+        // Check whether `"material"` was explicitly present before deserialization so
+        // legacy v0.3 files with `"theme": "Walnut"` and no `"material"` key reconcile
+        // seamlessly to `DesktopMaterial::WarmWalnut`.
+        let has_material = value.as_object().is_some_and(|obj| obj.contains_key("material"));
+
         match serde_json::from_value::<Self>(value) {
-            Ok(settings) => settings,
+            Ok(mut settings) => {
+                if !has_material && settings.theme == ThemeMode::Walnut {
+                    settings.material = DesktopMaterial::WarmWalnut;
+                }
+                settings
+            }
             Err(e) => {
                 eprintln!("settings.json schema error ({e}); quarantining to settings.json.corrupt");
                 quarantine_settings(&path);
@@ -168,6 +268,74 @@ mod tests {
         assert!(s.sound_enabled);
         assert_eq!(s.tier, Tier::Sprout);
         assert_eq!(s.theme, ThemeMode::Sunlit);
+        assert_eq!(s.material, DesktopMaterial::SunlitBirch);
+    }
+
+    #[test]
+    fn desktop_material_metadata_and_id_roundtrip() {
+        assert_eq!(
+            DesktopMaterial::all(),
+            [
+                DesktopMaterial::SunlitBirch,
+                DesktopMaterial::WarmWalnut,
+                DesktopMaterial::SageFelt,
+                DesktopMaterial::HoneyCedar,
+            ]
+        );
+        assert_eq!(DesktopMaterial::default(), DesktopMaterial::SunlitBirch);
+
+        let expected = [
+            (
+                DesktopMaterial::SunlitBirch,
+                "sunlit_birch",
+                0,
+                ThemeMode::Sunlit,
+                false,
+                "日光桦木",
+                "Sunlit Birch",
+            ),
+            (
+                DesktopMaterial::WarmWalnut,
+                "warm_walnut",
+                0,
+                ThemeMode::Walnut,
+                true,
+                "深胡桃夜色",
+                "Warm Walnut",
+            ),
+            (
+                DesktopMaterial::SageFelt,
+                "sage_felt",
+                6,
+                ThemeMode::Sunlit,
+                false,
+                "鼠尾草毛毡",
+                "Sage Felt",
+            ),
+            (
+                DesktopMaterial::HoneyCedar,
+                "honey_cedar",
+                12,
+                ThemeMode::Sunlit,
+                false,
+                "蜂蜜雪松",
+                "Honey Cedar",
+            ),
+        ];
+
+        for (mat, id, stamps, mode, dark, zh, en) in expected {
+            assert_eq!(mat.id(), id);
+            assert_eq!(DesktopMaterial::from_id(id), Some(mat));
+            assert_eq!(mat.required_stamps(), stamps);
+            assert_eq!(mat.theme_mode(), mode);
+            assert_eq!(mat.is_dark(), dark);
+            assert_eq!(mat.display_name(&Language::Chinese), zh);
+            assert_eq!(mat.display_name(&Language::English), en);
+        }
+
+        assert_eq!(DesktopMaterial::from_id(""), None);
+        assert_eq!(DesktopMaterial::from_id("obsidian"), None);
+        assert_eq!(DesktopMaterial::from_id("SunlitBirch"), None);
     }
 
     #[test]
@@ -211,12 +379,14 @@ mod tests {
             sound_enabled: false,
             tier: Tier::Master,
             theme: ThemeMode::Walnut,
+            material: DesktopMaterial::WarmWalnut,
         };
         saved.save(Some(&dir.0));
 
         let loaded = Settings::load(Some(&dir.0));
         assert_eq!(loaded, saved);
         assert_eq!(loaded.theme, ThemeMode::Walnut);
+        assert_eq!(loaded.material, DesktopMaterial::WarmWalnut);
 
         let entries: Vec<String> = std::fs::read_dir(&dir.0)
             .unwrap()
@@ -224,6 +394,62 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(entries, vec!["settings.json"]);
+    }
+
+    #[test]
+    fn legacy_v03_settings_without_material_reconciles_sunlit_and_walnut() {
+        // Legacy v0.3 Sunlit without `material` -> SunlitBirch, no quarantine.
+        let dir_sunlit = TempDir::new("v03-sunlit");
+        let raw_sunlit =
+            r#"{"version":1,"language":"English","sound_enabled":false,"tier":"Artisan","theme":"Sunlit"}"#;
+        std::fs::write(dir_sunlit.0.join("settings.json"), raw_sunlit).unwrap();
+        let loaded_sunlit = Settings::load(Some(&dir_sunlit.0));
+        assert!(!dir_sunlit.0.join("settings.json.corrupt").exists());
+        assert_eq!(loaded_sunlit.theme, ThemeMode::Sunlit);
+        assert_eq!(loaded_sunlit.material, DesktopMaterial::SunlitBirch);
+        assert_eq!(loaded_sunlit.language, Language::English);
+        assert!(!loaded_sunlit.sound_enabled);
+        assert_eq!(loaded_sunlit.tier, Tier::Artisan);
+
+        // Legacy v0.3 Walnut without `material` -> WarmWalnut, no quarantine.
+        let dir_walnut = TempDir::new("v03-walnut");
+        let raw_walnut = r#"{"version":1,"language":"Chinese","sound_enabled":true,"tier":"Master","theme":"Walnut"}"#;
+        std::fs::write(dir_walnut.0.join("settings.json"), raw_walnut).unwrap();
+        let loaded_walnut = Settings::load(Some(&dir_walnut.0));
+        assert!(!dir_walnut.0.join("settings.json.corrupt").exists());
+        assert_eq!(loaded_walnut.theme, ThemeMode::Walnut);
+        assert_eq!(loaded_walnut.material, DesktopMaterial::WarmWalnut);
+        assert_eq!(loaded_walnut.language, Language::Chinese);
+        assert!(loaded_walnut.sound_enabled);
+        assert_eq!(loaded_walnut.tier, Tier::Master);
+    }
+
+    #[test]
+    fn desktop_material_serde_and_disk_roundtrip() {
+        let dir = TempDir::new("material-rt");
+        for material in DesktopMaterial::all() {
+            let saved = Settings {
+                theme: material.theme_mode(),
+                material,
+                ..Settings::default()
+            };
+            saved.save(Some(&dir.0));
+            let loaded = Settings::load(Some(&dir.0));
+            assert_eq!(loaded.material, material);
+            assert_eq!(loaded.theme, material.theme_mode());
+        }
+
+        // Invalid material enum value quarantines settings.json and falls back to defaults.
+        let dir_bad = TempDir::new("material-bad");
+        let bad = r#"{"version":1,"theme":"Sunlit","material":"Obsidian"}"#;
+        std::fs::write(dir_bad.0.join("settings.json"), bad).unwrap();
+        let loaded = Settings::load(Some(&dir_bad.0));
+        assert_eq!(loaded, Settings::default());
+        assert!(!dir_bad.0.join("settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir_bad.0.join("settings.json.corrupt")).unwrap(),
+            bad
+        );
     }
 
     #[test]
