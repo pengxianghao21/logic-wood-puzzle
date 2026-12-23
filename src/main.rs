@@ -7,7 +7,7 @@ mod ui;
 use games::sokoban;
 use games::tiling;
 use meta::MetaState;
-use ui::{PuzzleApp, SokoShellPhase};
+use ui::{PuzzleApp, SokoSelectTab, SokoShellPhase};
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
@@ -22,6 +22,7 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
     meta.registry.register(Box::new(sokoban::SokobanPlugin));
+    let (soko_packs, soko_pack_errors) = ui::reload_soko_packs(meta.data_dir.as_deref());
     PuzzleApp {
         tiling,
         memory: games::memory::MemoryState::new(),
@@ -30,6 +31,10 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         sokoban: sokoban::SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
         soko_phase: SokoShellPhase::LevelSelection,
         soko_start_time: None,
+        soko_select_tab: SokoSelectTab::Chapter(sokoban::level::Difficulty::Intro),
+        soko_packs,
+        soko_pack_errors,
+        soko_active_pack: None,
         active_game: core::GameKind::Tiling,
         on_home: true,
         meta,
@@ -38,6 +43,9 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         pattern_select: false,
         ladder_select: false,
         show_settings: false,
+        show_material_picker: false,
+        tiling_stage_chapter: tiling::StageChapter::WorkshopBasics,
+        tiling_creative_category: None,
         solver_task: None,
         solver_token_seq: 0,
     }
@@ -86,7 +94,7 @@ fn main() -> Result<(), iced::Error> {
     let cjk_available = font_info.is_some();
 
     let mut app = iced::application(PuzzleApp::title, PuzzleApp::update, PuzzleApp::view)
-        .theme(|state| ui::theme::iced_theme(state.meta.theme))
+        .theme(|state| ui::theme::iced_theme_for_material(state.meta.material))
         .subscription(PuzzleApp::subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
@@ -129,7 +137,7 @@ mod tests {
             .get(core::GameKind::Sokoban)
             .expect("Sokoban plugin must be registered");
         assert_eq!(sokoban.display_name(), "推箱仓库 / Sokoban");
-        assert_eq!(sokoban.level_list().len(), 12);
+        assert_eq!(sokoban.level_list().len(), 54);
         assert_eq!(app.meta.registry.all().count(), 3, "Tiling + Memory + Sokoban");
         assert!(
             app.on_home,

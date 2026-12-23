@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas};
-use iced::{Alignment, Element, Length, Task};
+use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas, Space};
+use iced::{Alignment, Background, Border, Element, Length, Task};
 
 use crate::core::{
     deadlock_threshold, hint_cost, star_from_hint_max, CompletionReport, GameKind, HintLevel, Language,
@@ -14,23 +14,15 @@ use crate::core::{
 };
 use crate::games::tiling::solver::CancelFlag;
 use crate::games::tiling::{
-    snap_to_grid, Block, BoardPos, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey,
-    LadderLevel, PlaceAnimation, SolutionAnimation, Solver, TilingHintProvider, TilingInput, TilingState, TutorialStep,
-    UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE,
+    all_stages, daily_puzzle_for_date, snap_to_grid, stage_by_index, stages_in_chapter, Block, BoardPos,
+    CreativeCategory, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
+    PlaceAnimation, SolutionAnimation, Solver, StageChapter, TilingHintProvider, TilingInput, TilingState,
+    TutorialStep, UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, STAGE_COUNT,
 };
 use crate::sound::{self, SoundEffect};
 
 use super::svg_assets::{themed_icon, UiIcon};
 use super::{format_stars, theme, type_scale, Message, PuzzleApp, SolveResult, SolverKind, SolverTaskState};
-
-/// Ordered list of all 5 Tiling Ladder challenge levels.
-const ALL_LADDER_LEVELS: [LadderLevel; 5] = [
-    LadderLevel::Level1,
-    LadderLevel::Level2,
-    LadderLevel::Level3,
-    LadderLevel::Level4,
-    LadderLevel::Level5,
-];
 
 impl PuzzleApp {
     /// Compute the board snap position for a dragged block centered at canonical pixel `(x, y)`.
@@ -229,7 +221,21 @@ impl PuzzleApp {
         self.last_meta_delta = None;
         self.ladder_select = false;
         self.pattern_select = false;
+        if let GameMode::Stage(idx) = mode {
+            if let Some(stage) = stage_by_index(idx) {
+                self.tiling_stage_chapter = stage.chapter;
+            }
+        }
         self.tiling.start_game(mode);
+    }
+
+    pub(super) fn handle_start_daily_tiling(&mut self) {
+        self.cancel_active_solver();
+        self.last_meta_delta = None;
+        self.ladder_select = false;
+        self.pattern_select = false;
+        let today = chrono::Local::now().date_naive();
+        self.tiling.start_daily(today);
     }
 
     pub(super) fn handle_tiling_reset(&mut self) {
@@ -330,18 +336,12 @@ impl PuzzleApp {
     }
 
     pub(super) fn handle_tiling_next_level(&mut self) {
-        if let GameMode::Ladder(ref level) = self.tiling.mode {
-            let next = match level {
-                LadderLevel::Level1 => Some(LadderLevel::Level2),
-                LadderLevel::Level2 => Some(LadderLevel::Level3),
-                LadderLevel::Level3 => Some(LadderLevel::Level4),
-                LadderLevel::Level4 => Some(LadderLevel::Level5),
-                LadderLevel::Level5 => None,
-            };
-            if let Some(next_level) = next {
-                self.last_meta_delta = None;
-                self.tiling.start_game(GameMode::Ladder(next_level));
+        if let Some(next_idx) = next_tiling_stage_index(&self.tiling.mode) {
+            self.last_meta_delta = None;
+            if let Some(stage) = stage_by_index(next_idx) {
+                self.tiling_stage_chapter = stage.chapter;
             }
+            self.tiling.start_stage(next_idx);
         }
     }
 
@@ -677,12 +677,12 @@ impl PuzzleApp {
         }
     }
 
-    // === Tiling Views (Sunlit / Walnut Wooden Craft) ===
+    // === Tiling Views (Craft Material Workshop) ===
 
     pub(super) fn view_tutorial(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let step_key = match self.tiling.phase {
@@ -717,32 +717,32 @@ impl PuzzleApp {
                 button(text(next_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 28])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::TutorialNext),
                 button(text(I18n::t(lang, I18nKey::TutorialSkip)).size(ts.caption))
                     .padding([8, 16])
-                    .style(theme::ghost_button(mode))
+                    .style(theme::ghost_button_mat(mat))
                     .on_press(Message::TutorialSkip),
             ]
             .spacing(16)
             .align_x(Alignment::Center),
         )
         .padding(32)
-        .style(theme::wooden_modal_style(mode));
+        .style(theme::wooden_modal_style_mat(mat));
 
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_mode_selection(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
         let has_save = self.has_save_file();
 
@@ -761,7 +761,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([8, 14])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::BackToHome),
                 text(game_label).size(ts.h2).color(p.ink_primary),
                 horizontal_space(),
@@ -773,24 +773,111 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([10, 16])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
-        let ladder_stamps = ALL_LADDER_LEVELS
+        // Featured Daily Craft Seed card (deterministic local seed, zero streak/penalty copy).
+        let today = chrono::Local::now().date_naive();
+        let daily = daily_puzzle_for_date(today);
+        let daily_date_str = today.format("%Y-%m-%d").to_string();
+        let daily_key = daily.mode_key();
+        let daily_stamped = self.meta.profile.has_stamp(&daily_key);
+        let daily_stars = self.meta.profile.stars_for(&daily_key);
+        let daily_heading = match lang {
+            Language::Chinese => format!("每日工坊挑战 \u{00B7} {daily_date_str}"),
+            Language::English => format!("Daily Craft Seed \u{00B7} {daily_date_str}"),
+        };
+        let daily_detail = format!(
+            "{} \u{00B7} {}",
+            daily.title(lang),
+            I18n::t(lang, I18nKey::DailySubtitle)
+        );
+        let daily_cta: Element<'_, Message> = if daily_stamped {
+            let stamped_label = match lang {
+                Language::Chinese => format!("今日已盖章 \u{00B7} {}", format_stars(daily_stars)),
+                Language::English => format!("Stamped \u{00B7} {}", format_stars(daily_stars)),
+            };
+            container(
+                row![
+                    themed_icon(UiIcon::Stamp, 16.0, p.accent_gold),
+                    text(stamped_label).size(ts.caption + 1.0).color(p.ink_primary),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 16])
+            .style(theme::stamp_badge_style_mat(mat))
+            .into()
+        } else {
+            let play_daily_label = match lang {
+                Language::Chinese => "开始今日挑战",
+                Language::English => "Play Daily",
+            };
+            container(text(play_daily_label).size(ts.body).color(p.ink_on_accent))
+                .height(Length::Fixed(48.0))
+                .padding([8, 20])
+                .align_x(iced::alignment::Horizontal::Center)
+                .align_y(iced::alignment::Vertical::Center)
+                .style(move |_theme| container::Style {
+                    background: Some(Background::Color(p.btn_primary_bg)),
+                    text_color: Some(p.ink_on_accent),
+                    border: Border {
+                        color: theme::darken(p.btn_primary_bg, 0.14),
+                        width: 1.0,
+                        radius: 10.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
+        };
+
+        let daily_card = button(
+            row![
+                column![
+                    row![
+                        themed_icon(UiIcon::Stamp, 18.0, p.accent_gold),
+                        text(daily_heading).size(ts.h2).color(p.ink_primary),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text(daily_detail).size(ts.caption).color(p.ink_secondary),
+                ]
+                .spacing(4),
+                horizontal_space(),
+                daily_cta,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([12, 20])
+        .style(theme::card_button_mat(mat))
+        .on_press(Message::StartDailyTiling);
+
+        let stage_stamps = all_stages()
             .iter()
-            .filter(|lvl| {
-                self.meta
-                    .profile
-                    .has_stamp(&TilingState::mode_key(&GameMode::Ladder(**lvl)))
-            })
+            .filter(|s| self.meta.profile.has_stamp(s.key))
             .count();
         let full_stars = self
             .meta
             .profile
             .stars_for(&TilingState::mode_key(&GameMode::FullBoard));
 
+        let ladder_title = match lang {
+            Language::Chinese => "阶梯闯关 (24 关)",
+            Language::English => "24-Stage Ladder",
+        };
         let ladder_sub = match lang {
-            Language::Chinese => format!("由浅入深 5 关 · 已盖章 {ladder_stamps}/5"),
-            Language::English => format!("5 progressive stages · {ladder_stamps}/5 stamped"),
+            Language::Chinese => format!("4 大章节异形木栓 · 已盖章 {stage_stamps}/{STAGE_COUNT}"),
+            Language::English => format!("4 chapters & pegged boards · {stage_stamps}/{STAGE_COUNT} stamped"),
+        };
+        let creative_title = match lang {
+            Language::Chinese => "创意剪影 (26 款)",
+            Language::English => "26 Blueprints",
+        };
+        let creative_sub = match lang {
+            Language::Chinese => "自然、动物、建筑等 5 大主题蓝图",
+            Language::English => "Nature, Animals, Architecture & more",
         };
         let full_sub = match lang {
             Language::Chinese => {
@@ -808,10 +895,6 @@ impl PuzzleApp {
                 }
             }
         };
-        let creative_sub = match lang {
-            Language::Chinese => "拼出花朵、小屋等创意木纹图案",
-            Language::English => "Build wooden silhouette patterns",
-        };
         let free_sub = match lang {
             Language::Chinese => "无计时自由摆放，随心探索组合",
             Language::English => "Relaxed sandbox with no timer",
@@ -828,28 +911,24 @@ impl PuzzleApp {
                 .width(Length::Fill),
             )
             .width(Length::FillPortion(1))
-            .height(Length::Fixed(104.0))
-            .padding([18, 20])
-            .style(theme::card_button(mode))
+            .height(Length::Fixed(92.0))
+            .padding([14, 18])
+            .style(theme::card_button_mat(mat))
             .on_press(msg)
             .into()
         };
 
         let row_top = row![
-            mode_card(I18n::t(lang, I18nKey::Ladder), ladder_sub, Message::ShowLadderSelect,),
+            mode_card(ladder_title, ladder_sub, Message::ShowLadderSelect),
+            mode_card(creative_title, creative_sub.to_string(), Message::ShowPatternSelect),
+        ]
+        .spacing(14);
+
+        let row_bot = row![
             mode_card(
                 I18n::t(lang, I18nKey::FullBoard),
                 full_sub,
                 Message::SelectMode(GameMode::FullBoard),
-            ),
-        ]
-        .spacing(16);
-
-        let row_bot = row![
-            mode_card(
-                I18n::t(lang, I18nKey::Creative),
-                creative_sub.to_string(),
-                Message::ShowPatternSelect,
             ),
             mode_card(
                 I18n::t(lang, I18nKey::FreePlay),
@@ -857,10 +936,10 @@ impl PuzzleApp {
                 Message::SelectMode(GameMode::FreePlay),
             ),
         ]
-        .spacing(16);
+        .spacing(14);
 
-        let grid = container(column![row_top, row_bot].spacing(16))
-            .max_width(700.0)
+        let grid = container(column![daily_card, row_top, row_bot].spacing(12))
+            .max_width(760.0)
             .width(Length::Fill);
 
         let mut center = column![
@@ -869,7 +948,7 @@ impl PuzzleApp {
                 .color(p.ink_primary),
             grid,
         ]
-        .spacing(22)
+        .spacing(14)
         .align_x(Alignment::Center)
         .width(Length::Fill);
 
@@ -877,7 +956,7 @@ impl PuzzleApp {
             let btn_load = button(text(I18n::t(lang, I18nKey::Continue)).size(ts.body))
                 .height(Length::Fixed(48.0))
                 .padding([10, 28])
-                .style(theme::primary_button(mode))
+                .style(theme::primary_button_mat(mat))
                 .on_press(Message::LoadGame);
             center = center.push(btn_load);
         }
@@ -889,27 +968,31 @@ impl PuzzleApp {
             .align_y(iced::alignment::Vertical::Center);
 
         let page = column![top_bar, body]
-            .spacing(12)
-            .padding(16)
+            .spacing(10)
+            .padding([12, 16])
             .width(Length::Fill)
             .height(Length::Fill);
 
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_ladder_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
-        let subtitle = match lang {
-            Language::Chinese => "选择阶梯关卡",
-            Language::English => "Select Ladder Stage",
+        let total_stamped = all_stages()
+            .iter()
+            .filter(|s| self.meta.profile.has_stamp(s.key))
+            .count();
+        let header_title = match lang {
+            Language::Chinese => format!("{} ({total_stamped}/{STAGE_COUNT})", I18n::t(lang, I18nKey::Stages)),
+            Language::English => format!("{} ({total_stamped}/{STAGE_COUNT})", I18n::t(lang, I18nKey::Stages)),
         };
 
         let top_bar = container(
@@ -923,9 +1006,9 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([8, 14])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::BackFromLadderSelect),
-                text(I18n::t(lang, I18nKey::Ladder)).size(ts.h2).color(p.ink_primary),
+                text(header_title).size(ts.h2).color(p.ink_primary),
                 horizontal_space(),
                 self.view_global_controls(false),
             ]
@@ -935,50 +1018,94 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([10, 16])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
-        let mut list = column![].spacing(12).align_x(Alignment::Center);
-        for level in ALL_LADDER_LEVELS {
-            let key = TilingState::mode_key(&GameMode::Ladder(level));
-            let stamped = self.meta.profile.has_stamp(&key);
-            let stars = self.meta.profile.stars.get(&key).copied();
-            let best_time = self.meta.best_time(&key);
-
-            let mut label_row = row![].spacing(12).align_y(Alignment::Center);
-            if stamped {
-                label_row = label_row.push(themed_icon(UiIcon::Stamp, 18.0, p.accent_gold));
-            }
-            label_row = label_row
-                .push(text(I18n::level_name(lang, &level)).size(ts.body).color(p.ink_primary))
-                .push(horizontal_space());
-
-            if let Some(best_str) = format_ladder_best_time(lang, best_time) {
-                label_row = label_row.push(text(best_str).size(ts.caption).color(p.ink_secondary));
-            }
-            if let Some(s) = stars {
-                label_row = label_row.push(text(format_stars(s)).size(ts.body).color(p.accent_gold));
-            }
-
-            let btn = button(label_row)
-                .width(Length::Fixed(460.0))
-                .height(Length::Fixed(56.0))
-                .padding([12, 22])
-                .style(theme::card_button(mode))
-                .on_press(Message::SelectMode(GameMode::Ladder(level)));
-            list = list.push(btn);
+        // 4 Chapter tabs with per-chapter stamp counts (X/6).
+        let mut chapter_tabs = row![].spacing(8).align_y(Alignment::Center);
+        for chapter in StageChapter::all() {
+            let ch_stages = stages_in_chapter(chapter);
+            let ch_stamped = ch_stages.iter().filter(|s| self.meta.profile.has_stamp(s.key)).count();
+            let active = self.tiling_stage_chapter == chapter;
+            let tab_label = format!("{} ({ch_stamped}/{})", chapter.name(lang), ch_stages.len());
+            let tab_btn = if active {
+                button(text(tab_label).size(ts.caption + 1.0))
+                    .padding([8, 12])
+                    .style(theme::active_pill_button_mat(mat))
+                    .on_press(Message::SelectTilingStageChapter(chapter))
+            } else {
+                button(text(tab_label).size(ts.caption + 1.0))
+                    .padding([8, 12])
+                    .style(theme::secondary_button_mat(mat))
+                    .on_press(Message::SelectTilingStageChapter(chapter))
+            };
+            chapter_tabs = chapter_tabs.push(tab_btn);
         }
 
-        let center = column![
-            text(subtitle).size(ts.h1).color(p.ink_primary),
-            container(list).padding(18).style(theme::recessed_well_style(mode)),
-        ]
-        .spacing(16)
-        .align_x(Alignment::Center);
+        // 3x2 grid of the 6 stages in the active chapter.
+        let chapter_stages = stages_in_chapter(self.tiling_stage_chapter);
+        let mut stage_grid = column![].spacing(14).align_x(Alignment::Center);
+        for row_chunk in chapter_stages.chunks(3) {
+            let mut row_w = row![].spacing(14).width(Length::Fill);
+            for stage in row_chunk {
+                let stamped = self.meta.profile.has_stamp(stage.key);
+                let stars = self.meta.profile.stars.get(stage.key).copied();
+                let best_time = self.meta.best_time(stage.key);
+                let spec_str = format_stage_board_spec(lang, stage.active_cols, stage.blocked.len());
+
+                let mut top_row = row![text(format!("#{:02}", stage.index + 1))
+                    .size(ts.caption + 1.0)
+                    .color(p.ink_secondary)]
+                .spacing(6)
+                .align_y(Alignment::Center);
+                if stamped {
+                    top_row = top_row.push(themed_icon(UiIcon::Stamp, 15.0, p.accent_gold));
+                }
+                top_row = top_row.push(horizontal_space());
+                if let Some(s) = stars {
+                    top_row = top_row.push(text(format_stars(s)).size(ts.caption + 2.0).color(p.accent_gold));
+                }
+
+                let mut card_col = column![
+                    top_row,
+                    text(stage.name(lang)).size(ts.body).color(p.ink_primary),
+                    text(spec_str).size(ts.caption).color(p.ink_secondary),
+                ]
+                .spacing(6)
+                .width(Length::Fill);
+
+                if let Some(best_str) = format_ladder_best_time(lang, best_time) {
+                    card_col = card_col.push(text(best_str).size(ts.caption).color(p.accent_sage));
+                }
+
+                let card = button(card_col)
+                    .width(Length::FillPortion(1))
+                    .height(Length::Fixed(128.0))
+                    .padding([12, 16])
+                    .style(theme::card_button_mat(mat))
+                    .on_press(Message::SelectMode(GameMode::Stage(stage.index)));
+                row_w = row_w.push(card);
+            }
+            for _ in row_chunk.len()..3 {
+                row_w = row_w.push(Space::new(Length::FillPortion(1), Length::Shrink));
+            }
+            stage_grid = stage_grid.push(row_w);
+        }
+
+        let grid_well = container(stage_grid)
+            .max_width(860.0)
+            .width(Length::Fill)
+            .padding(18)
+            .style(theme::recessed_well_style_mat(mat));
+
+        let center = column![chapter_tabs, grid_well]
+            .spacing(16)
+            .align_x(Alignment::Center)
+            .width(Length::Fill);
 
         let body = container(scrollable(
             container(center)
                 .width(Length::Fill)
-                .padding(12)
+                .padding([8, 12])
                 .align_x(iced::alignment::Horizontal::Center),
         ))
         .width(Length::Fill)
@@ -988,22 +1115,25 @@ impl PuzzleApp {
 
         let page = column![top_bar, body]
             .spacing(10)
-            .padding(16)
+            .padding([12, 16])
             .width(Length::Fill)
             .height(Length::Fill);
 
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_pattern_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
+
+        let all_patterns = CreativePattern::all();
+        let total_blueprints = all_patterns.len();
 
         let top_bar = container(
             row![
@@ -1016,9 +1146,11 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([8, 14])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::BackFromPatternSelect),
-                text(I18n::t(lang, I18nKey::Creative)).size(ts.h2).color(p.ink_primary),
+                text(format!("{} ({total_blueprints})", I18n::t(lang, I18nKey::Creative)))
+                    .size(ts.h2)
+                    .color(p.ink_primary),
                 horizontal_space(),
                 self.view_global_controls(false),
             ]
@@ -1028,74 +1160,125 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([10, 16])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
-        let patterns = CreativePattern::all();
+        // 6 Category filter pills: All (26) + 5 CreativeCategory tabs.
+        let mut filter_row = row![].spacing(8).align_y(Alignment::Center);
+        let all_label = format!("{} ({total_blueprints})", I18n::t(lang, I18nKey::CategoryAll));
+        let all_btn = if self.tiling_creative_category.is_none() {
+            button(text(all_label).size(ts.caption + 1.0))
+                .padding([7, 14])
+                .style(theme::active_pill_button_mat(mat))
+                .on_press(Message::SelectCreativeCategory(None))
+        } else {
+            button(text(all_label).size(ts.caption + 1.0))
+                .padding([7, 14])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::SelectCreativeCategory(None))
+        };
+        filter_row = filter_row.push(all_btn);
+
+        for cat in CreativeCategory::all() {
+            let count = CreativePattern::by_category(cat).len();
+            let active = self.tiling_creative_category == Some(cat);
+            let cat_label = format!("{} ({count})", cat.name(lang));
+            let cat_btn = if active {
+                button(text(cat_label).size(ts.caption + 1.0))
+                    .padding([7, 14])
+                    .style(theme::active_pill_button_mat(mat))
+                    .on_press(Message::SelectCreativeCategory(Some(cat)))
+            } else {
+                button(text(cat_label).size(ts.caption + 1.0))
+                    .padding([7, 14])
+                    .style(theme::secondary_button_mat(mat))
+                    .on_press(Message::SelectCreativeCategory(Some(cat)))
+            };
+            filter_row = filter_row.push(cat_btn);
+        }
+
+        let patterns = match self.tiling_creative_category {
+            None => all_patterns,
+            Some(cat) => CreativePattern::by_category(cat),
+        };
+
         let mut grid = column![].spacing(12).align_x(Alignment::Center);
-        for pair in patterns.chunks(2) {
-            let mut r = row![].spacing(14);
-            for pattern in pair {
+        for chunk in patterns.chunks(4) {
+            let mut r = row![].spacing(12).width(Length::Fill);
+            for pattern in chunk {
                 let name = pattern.name(lang);
+                let cell_count = pattern.target_cells().len();
+                let meta_line = match lang {
+                    Language::Chinese => format!("{} \u{00B7} {cell_count} 格", pattern.category().name(lang)),
+                    Language::English => format!("{} \u{00B7} {cell_count} cells", pattern.category().name(lang)),
+                };
                 let btn = button(
-                    container(text(name).size(ts.body).color(p.ink_primary))
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .align_x(iced::alignment::Horizontal::Center)
-                        .align_y(iced::alignment::Vertical::Center),
+                    column![
+                        text(name).size(ts.body).color(p.ink_primary),
+                        text(meta_line).size(ts.caption).color(p.ink_secondary),
+                    ]
+                    .spacing(5)
+                    .align_x(Alignment::Center)
+                    .width(Length::Fill),
                 )
-                .width(Length::Fixed(240.0))
-                .height(Length::Fixed(56.0))
-                .padding([10, 18])
-                .style(theme::card_button(mode))
+                .width(Length::FillPortion(1))
+                .height(Length::Fixed(76.0))
+                .padding([10, 12])
+                .style(theme::card_button_mat(mat))
                 .on_press(Message::SelectCreativePattern(pattern.clone()));
                 r = r.push(btn);
+            }
+            for _ in chunk.len()..4 {
+                r = r.push(Space::new(Length::FillPortion(1), Length::Shrink));
             }
             grid = grid.push(r);
         }
 
-        let center = column![
-            text(I18n::t(lang, I18nKey::SelectPattern))
-                .size(ts.h1)
-                .color(p.ink_primary),
-            container(grid).padding(20).style(theme::recessed_well_style(mode)),
-        ]
-        .spacing(16)
-        .align_x(Alignment::Center);
+        let grid_well = container(grid)
+            .max_width(880.0)
+            .width(Length::Fill)
+            .padding(16)
+            .style(theme::recessed_well_style_mat(mat));
 
-        let body = container(scrollable(
-            container(center)
-                .width(Length::Fill)
-                .padding(12)
-                .align_x(iced::alignment::Horizontal::Center),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(iced::alignment::Horizontal::Center)
-        .align_y(iced::alignment::Vertical::Center);
+        let body = scrollable(
+            container(
+                column![filter_row, grid_well]
+                    .spacing(14)
+                    .align_x(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .width(Length::Fill)
+            .padding([6, 12])
+            .align_x(iced::alignment::Horizontal::Center),
+        )
+        .height(Length::Fill);
 
         let page = column![top_bar, body]
             .spacing(10)
-            .padding(16)
+            .padding([12, 16])
             .width(Length::Fill)
             .height(Length::Fill);
 
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
         let busy = self.solver_task.is_some() || self.tiling.solution_anim.is_some();
 
         let mode_label = match &self.tiling.mode {
             GameMode::FullBoard => I18n::t(lang, I18nKey::FullChallenge).to_string(),
             GameMode::Ladder(level) => I18n::level_name(lang, level).to_string(),
+            GameMode::Stage(idx) => stage_by_index(*idx)
+                .map(|s| format!("#{:02} {}", s.index + 1, s.name(lang)))
+                .unwrap_or_else(|| format!("Stage {}", idx + 1)),
+            GameMode::Daily(date) => format!("{} {}", I18n::t(lang, I18nKey::DailyChallenge), date.format("%Y-%m-%d")),
             GameMode::FreePlay => {
                 if let Some(ref pattern) = self.tiling.creative_pattern {
                     pattern.name(lang).to_string()
@@ -1127,7 +1310,7 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([7, 12])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press(Message::TilingBackToModes);
 
         let btn_undo = button(themed_icon(
@@ -1136,7 +1319,7 @@ impl PuzzleApp {
             if can_undo { p.ink_primary } else { p.btn_disabled_ink },
         ))
         .padding([7, 9])
-        .style(theme::ghost_button(mode))
+        .style(theme::ghost_button_mat(mat))
         .on_press_maybe(if can_undo { Some(Message::Undo) } else { None });
 
         let btn_redo = button(themed_icon(
@@ -1145,7 +1328,7 @@ impl PuzzleApp {
             if can_redo { p.ink_primary } else { p.btn_disabled_ink },
         ))
         .padding([7, 9])
-        .style(theme::ghost_button(mode))
+        .style(theme::ghost_button_mat(mat))
         .on_press_maybe(if can_redo { Some(Message::Redo) } else { None });
 
         let btn_hint = button(
@@ -1157,12 +1340,12 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([7, 12])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press_maybe(if busy { None } else { Some(Message::RequestHint) });
 
         let btn_solve = button(text(I18n::t(lang, I18nKey::Solution)).size(ts.toolbar))
             .padding([7, 10])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press_maybe(if can_solve {
                 Some(Message::RequestSolution)
             } else {
@@ -1171,12 +1354,12 @@ impl PuzzleApp {
 
         let btn_reset = button(themed_icon(UiIcon::Reset, 18.0, p.accent_alert))
             .padding([7, 9])
-            .style(theme::alert_button(mode))
+            .style(theme::alert_button_mat(mat))
             .on_press(Message::Reset);
 
         let btn_help = button(text("?").size(ts.toolbar))
             .padding([7, 10])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press(Message::ToggleHelp);
 
         // Clean single-line top toolbar.
@@ -1199,7 +1382,7 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([8, 12])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
         // Centered responsive Tiling Canvas filling available workspace.
         let game_canvas: Canvas<&PuzzleApp, Message> =
@@ -1209,7 +1392,7 @@ impl PuzzleApp {
             let toast = container(
                 container(self.view_solver_indicator(lang, task))
                     .padding([8, 16])
-                    .style(theme::wooden_card_style(mode)),
+                    .style(theme::wooden_card_style_mat(mat)),
             )
             .width(Length::Fill)
             .padding(iced::Padding {
@@ -1224,11 +1407,11 @@ impl PuzzleApp {
             let notice_box = if self.tiling.hint_level > 0 {
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
                     .padding([6, 16])
-                    .style(theme::stamp_badge_style(mode))
+                    .style(theme::stamp_badge_style_mat(mat))
             } else {
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
                     .padding([6, 16])
-                    .style(theme::alert_banner_style(mode))
+                    .style(theme::alert_banner_style_mat(mat))
             };
             let toast = container(notice_box)
                 .width(Length::Fill)
@@ -1273,7 +1456,7 @@ impl PuzzleApp {
         )
         .height(Length::Fixed(48.0))
         .padding([10, 22])
-        .style(theme::primary_button(mode))
+        .style(theme::primary_button_mat(mat))
         .on_press_maybe(if can_transform {
             Some(Message::RotateBlock)
         } else {
@@ -1292,7 +1475,7 @@ impl PuzzleApp {
         )
         .height(Length::Fixed(48.0))
         .padding([10, 22])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press_maybe(if can_transform { Some(Message::FlipBlock) } else { None });
 
         let compact_cue = match lang {
@@ -1315,7 +1498,7 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([8, 14])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
         let content = column![top_bar, stage_area, bottom_bar]
             .spacing(8)
@@ -1326,7 +1509,7 @@ impl PuzzleApp {
         let base_page = container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode));
+            .style(theme::tabletop_page_style_mat(mat));
 
         if self.meta.show_help {
             let close_label = match lang {
@@ -1343,20 +1526,20 @@ impl PuzzleApp {
                         button(text(close_label).size(ts.body))
                             .height(Length::Fixed(48.0))
                             .padding([10, 26])
-                            .style(theme::primary_button(mode))
+                            .style(theme::primary_button_mat(mat))
                             .on_press(Message::ToggleHelp),
                     ]
                     .spacing(14)
                     .align_x(Alignment::Center),
                 )
                 .padding(24)
-                .style(theme::wooden_modal_style(mode)),
+                .style(theme::wooden_modal_style_mat(mat)),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
             stack![base_page, help_modal].into()
         } else if self.meta.show_break_reminder {
@@ -1369,20 +1552,20 @@ impl PuzzleApp {
                         button(text(I18n::t(lang, I18nKey::BreakContinue)).size(ts.body))
                             .height(Length::Fixed(48.0))
                             .padding([10, 24])
-                            .style(theme::primary_button(mode))
+                            .style(theme::primary_button_mat(mat))
                             .on_press(Message::DismissBreakReminder),
                     ]
                     .spacing(16)
                     .align_x(Alignment::Center),
                 )
                 .padding(26)
-                .style(theme::wooden_modal_style(mode)),
+                .style(theme::wooden_modal_style_mat(mat)),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
             stack![base_page, reminder_panel].into()
         } else if self.tiling.show_deadlock_nudge {
@@ -1395,12 +1578,12 @@ impl PuzzleApp {
                             button(text(I18n::t(lang, I18nKey::Hint)).size(ts.body))
                                 .height(Length::Fixed(48.0))
                                 .padding([10, 20])
-                                .style(theme::primary_button(mode))
+                                .style(theme::primary_button_mat(mat))
                                 .on_press(Message::RequestHint),
                             button(text(I18n::t(lang, I18nKey::NudgeDismiss)).size(ts.body))
                                 .height(Length::Fixed(48.0))
                                 .padding([10, 20])
-                                .style(theme::secondary_button(mode))
+                                .style(theme::secondary_button_mat(mat))
                                 .on_press(Message::DismissDeadlockNudge),
                         ]
                         .spacing(12),
@@ -1409,13 +1592,13 @@ impl PuzzleApp {
                     .align_x(Alignment::Center),
                 )
                 .padding(22)
-                .style(theme::wooden_modal_style(mode)),
+                .style(theme::wooden_modal_style_mat(mat)),
             )
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
             stack![base_page, nudge_panel].into()
         } else {
@@ -1425,8 +1608,8 @@ impl PuzzleApp {
 
     pub(super) fn view_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let game_canvas: Canvas<&PuzzleApp, Message> =
@@ -1434,6 +1617,8 @@ impl PuzzleApp {
 
         let heading = if let Some(ref pattern) = self.tiling.creative_pattern {
             format!("{} ({})", I18n::t(lang, I18nKey::CreativeComplete), pattern.name(lang))
+        } else if matches!(self.tiling.mode, GameMode::Daily(_)) {
+            I18n::t(lang, I18nKey::DailyComplete).to_string()
         } else {
             I18n::t(lang, I18nKey::Congrats).to_string()
         };
@@ -1455,10 +1640,7 @@ impl PuzzleApp {
             modal_col = modal_col.push(ceremony);
         }
 
-        let has_next_stage = matches!(
-            self.tiling.mode,
-            GameMode::Ladder(LadderLevel::Level1 | LadderLevel::Level2 | LadderLevel::Level3 | LadderLevel::Level4)
-        );
+        let has_next_stage = next_tiling_stage_index(&self.tiling.mode).is_some();
         let replay_label = match lang {
             Language::Chinese => "再玩一次",
             Language::English => "Play Again",
@@ -1474,14 +1656,14 @@ impl PuzzleApp {
                 button(text(I18n::t(lang, I18nKey::NextStage)).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 26])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::NextLevel),
             );
             primary_row = primary_row.push(
                 button(text(replay_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 22])
-                    .style(theme::secondary_button(mode))
+                    .style(theme::secondary_button_mat(mat))
                     .on_press(Message::Reset),
             );
         } else {
@@ -1489,7 +1671,7 @@ impl PuzzleApp {
                 button(text(replay_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 26])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::Reset),
             );
         }
@@ -1497,11 +1679,11 @@ impl PuzzleApp {
         let secondary_row = row![
             button(text(modes_label).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::TilingBackToModes),
             button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::ghost_button(mode))
+                .style(theme::ghost_button_mat(mat))
                 .on_press(tiling_won_back_to_home_message()),
         ]
         .spacing(12)
@@ -1511,26 +1693,26 @@ impl PuzzleApp {
 
         let modal = container(modal_col)
             .padding([26, 36])
-            .style(theme::wooden_modal_style(mode));
+            .style(theme::wooden_modal_style_mat(mat));
 
         let overlay = container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
         let base = container(game_canvas)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode));
+            .style(theme::tabletop_page_style_mat(mat));
 
         stack![base, overlay].into()
     }
 
     fn view_solver_indicator(&self, lang: &Language, task: &SolverTaskState) -> Element<'_, Message> {
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let dots = match task.tick_count % 4 {
             0 => "",
             1 => ".",
@@ -1544,12 +1726,37 @@ impl PuzzleApp {
             text(label).size(13).color(p.accent_gold),
             button(text(cancel_label).size(12))
                 .padding([5, 12])
-                .style(theme::alert_button(mode))
+                .style(theme::alert_button_mat(mat))
                 .on_press(Message::CancelSolver),
         ]
         .spacing(12)
         .align_y(Alignment::Center)
         .into()
+    }
+}
+
+/// Return the next 0-based stage index (`1..STAGE_COUNT`) for a playable stage or legacy ladder mode.
+pub(super) fn next_tiling_stage_index(mode: &GameMode) -> Option<usize> {
+    match mode {
+        GameMode::Stage(idx) if *idx + 1 < STAGE_COUNT => Some(*idx + 1),
+        GameMode::Ladder(LadderLevel::Level1) => Some(1),
+        GameMode::Ladder(LadderLevel::Level2) => Some(2),
+        GameMode::Ladder(LadderLevel::Level3) => Some(3),
+        GameMode::Ladder(LadderLevel::Level4) => Some(4),
+        GameMode::Ladder(LadderLevel::Level5) => Some(5),
+        _ => None,
+    }
+}
+
+/// Concise board size + obstacle peg label for a stage card (zero tofu glyphs).
+pub(super) fn format_stage_board_spec(lang: &Language, active_cols: usize, obstacle_count: usize) -> String {
+    if obstacle_count == 0 {
+        format!("6\u{00D7}{active_cols}")
+    } else {
+        match lang {
+            Language::Chinese => format!("6\u{00D7}{active_cols} \u{00B7} {obstacle_count} 木栓"),
+            Language::English => format!("6\u{00D7}{active_cols} \u{00B7} {obstacle_count} pegs"),
+        }
     }
 }
 
@@ -2340,5 +2547,83 @@ mod tests {
         assert!(app.on_home, "BackToHome from Tiling Victory must return to Home");
         assert!(app.last_meta_delta.is_none());
         assert!(!app.has_save_file(), "BackToHome from Won must not write save.json");
+    }
+
+    #[test]
+    fn v04_24_stage_picker_daily_seed_and_26_blueprint_filter_flow() {
+        use crate::meta::DesktopMaterial;
+
+        let mut app = fresh_app();
+        app.active_game = GameKind::Tiling;
+        app.on_home = false;
+        app.tiling.phase = GamePhase::ModeSelection;
+
+        // 1. 24-Stage chapter picker: switch chapters, select pegged stage, advance via NextLevel.
+        let _ = app.update(Message::ShowLadderSelect);
+        assert!(app.ladder_select);
+        for chapter in StageChapter::all() {
+            let _ = app.update(Message::SelectTilingStageChapter(chapter));
+            assert_eq!(app.tiling_stage_chapter, chapter);
+            assert_eq!(stages_in_chapter(chapter).len(), 6);
+            drop(app.view());
+        }
+
+        // Select a pegged stage (stage index 12 in PeggedBoards) and verify obstacles + NextLevel.
+        let _ = app.update(Message::SelectMode(GameMode::Stage(12)));
+        assert!(!app.ladder_select);
+        assert_eq!(app.tiling.phase, GamePhase::Playing);
+        assert_eq!(app.tiling_stage_chapter, StageChapter::PeggedBoards);
+        assert!(
+            !app.tiling.board.blocked_cells().is_empty(),
+            "PeggedBoards stage must populate obstacles on board"
+        );
+        assert_eq!(next_tiling_stage_index(&app.tiling.mode), Some(13));
+        let _ = app.update(Message::NextLevel);
+        assert_eq!(app.tiling.mode, GameMode::Stage(13));
+
+        // Final stage (index 23) has no next stage.
+        let _ = app.update(Message::SelectMode(GameMode::Stage(STAGE_COUNT - 1)));
+        assert_eq!(next_tiling_stage_index(&app.tiling.mode), None);
+
+        // 2. Daily Craft Seed start & completion awards daily stamp key.
+        let _ = app.update(Message::StartDailyTiling);
+        assert_eq!(app.tiling.phase, GamePhase::Playing);
+        let daily_date = match app.tiling.mode {
+            GameMode::Daily(d) => d,
+            other => panic!("expected GameMode::Daily, got {other:?}"),
+        };
+        let expected_key = format!("tiling_daily_{}", daily_date.format("%Y-%m-%d"));
+        assert!(app.awards_completion(true), "Daily puzzle must award stamps");
+        app.complete_tiling_level(false);
+        assert_eq!(app.tiling.phase, GamePhase::Won);
+        assert!(app.meta.profile.has_stamp(&expected_key));
+        assert!(app.last_meta_delta.as_ref().is_some_and(|d| d.is_new_stamp));
+        drop(app.view());
+
+        // 3. 26-Blueprint Creative Gallery category filters & all 4 materials smoke render.
+        let _ = app.update(Message::TilingBackToModes);
+        let _ = app.update(Message::ShowPatternSelect);
+        assert!(app.pattern_select);
+        assert_eq!(app.tiling_creative_category, None);
+        assert_eq!(CreativePattern::all().len(), 26);
+
+        let mut filtered_total = 0usize;
+        for cat in CreativeCategory::all() {
+            let _ = app.update(Message::SelectCreativeCategory(Some(cat)));
+            assert_eq!(app.tiling_creative_category, Some(cat));
+            filtered_total += CreativePattern::by_category(cat).len();
+            drop(app.view());
+        }
+        assert_eq!(filtered_total, 26);
+        let _ = app.update(Message::SelectCreativeCategory(None));
+
+        for mat in DesktopMaterial::all() {
+            app.meta.material = mat;
+            app.meta.theme = mat.theme_mode();
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
     }
 }

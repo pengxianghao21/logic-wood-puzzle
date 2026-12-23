@@ -24,19 +24,22 @@ mod tiling;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, row, text};
+use iced::widget::{button, canvas, column, container, row, stack, text};
 use iced::{keyboard, mouse, Element, Rectangle, Renderer, Size, Subscription, Task, Theme};
 
 use crate::core::{Game, GameKind, Language, MetaDelta, Tier};
-use crate::games::memory::{MemoryDifficulty, MemoryPhase, MemoryState};
+use crate::games::memory::{MemoryDifficulty, MemoryPhase, MemoryPlayMode, MemoryState};
 use crate::games::sokoban::level::Direction;
 use crate::games::sokoban::state::SokobanPhase;
-use crate::games::sokoban::{SokobanCanvasState, SokobanState};
+use crate::games::sokoban::{LevelPack, SokobanCanvasState, SokobanState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{
-    Block, BoardPos, CreativePattern, GameMode, GamePhase, I18n, I18nKey, TilingCanvasState, TilingState,
+    Block, BoardPos, CreativeCategory, CreativePattern, GameMode, GamePhase, I18n, I18nKey, StageChapter,
+    TilingCanvasState, TilingState,
 };
-use crate::meta::{MetaState, ThemeMode};
+use crate::meta::{DesktopMaterial, MetaState};
+
+pub use sokoban::{reload_soko_packs, SokoSelectTab};
 
 use svg_assets::{themed_icon, UiIcon};
 
@@ -84,24 +87,16 @@ pub(super) fn format_stars(stars: u8) -> String {
 
 /// Localized display name for a tabletop craft material ID (zero tofu glyphs).
 pub(super) fn localized_material_name(lang: &Language, id: &str) -> String {
-    match (lang, id) {
-        (Language::Chinese, "sage_felt") => "鼠尾草毛毡桌面".to_string(),
-        (Language::English, "sage_felt") => "Sage Felt Tabletop".to_string(),
-        (Language::Chinese, "honey_cedar") => "蜂蜜雪松桌面".to_string(),
-        (Language::English, "honey_cedar") => "Honey Cedar Tabletop".to_string(),
-        (Language::Chinese, "sunlit_birch") => "日光桦木".to_string(),
-        (Language::English, "sunlit_birch") => "Sunlit Birch".to_string(),
-        (Language::Chinese, "warm_walnut") => "深胡桃夜色".to_string(),
-        (Language::English, "warm_walnut") => "Warm Walnut".to_string(),
-        _ => id.to_string(),
-    }
+    DesktopMaterial::from_id(id)
+        .map(|m| m.display_name(lang).to_string())
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// Shared themed language-toggle button disabled when no CJK font is available.
-pub(super) fn btn_lang_button(lang: &Language, cjk_available: bool, mode: ThemeMode) -> Element<'static, Message> {
+pub(super) fn btn_lang_button(lang: &Language, cjk_available: bool, mat: DesktopMaterial) -> Element<'static, Message> {
     button(text(I18n::t(lang, I18nKey::LangToggle)).size(13))
         .padding([7, 12])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press_maybe(if cjk_available {
             Some(Message::ToggleLanguage)
         } else {
@@ -216,22 +211,29 @@ pub enum Message {
     ToggleLanguage,
     ToggleSound,
     ToggleTheme,
+    ToggleMaterialPicker,
+    SelectMaterial(DesktopMaterial),
+    EscapeKey,
     ToggleHelp,
     SaveGame,
     LoadGame,
     Tick,
     WindowResized(Size),
     SelectCreativePattern(CreativePattern),
+    SelectCreativeCategory(Option<CreativeCategory>),
     ShowPatternSelect,
     BackFromPatternSelect,
     ShowLadderSelect,
     BackFromLadderSelect,
+    SelectTilingStageChapter(StageChapter),
+    StartDailyTiling,
     ToggleSettings,
     DismissBreakReminder,
     TutorialNext,
     TutorialSkip,
     // --- Memory Match ---
     SelectGame(GameKind),
+    MemorySetPlayMode(MemoryPlayMode),
     MemorySelectDifficulty(MemoryDifficulty),
     MemoryFlipCard(usize),
     MemoryHint,
@@ -240,7 +242,10 @@ pub enum Message {
     MemoryBackToDifficulty,
     MemoryBackToGames,
     // --- Sokoban ---
+    SokoSelectTab(SokoSelectTab),
     SokoSelectLevel(String),
+    SokoSelectPackLevel(usize, usize),
+    SokoRefreshPacks,
     SokoNextLevel,
     SokoMove(Direction),
     SokoUndo,
@@ -301,6 +306,14 @@ pub struct PuzzleApp {
     pub soko_phase: SokoShellPhase,
     /// Level start timestamp for Sokoban completion elapsed reporting.
     pub soko_start_time: Option<Instant>,
+    /// Active chapter / custom-packs tab on the Sokoban level selector.
+    pub soko_select_tab: SokoSelectTab,
+    /// Loaded Sokoban level packs (index 0 is always the bundled Workshop Bonus pack).
+    pub soko_packs: Vec<LevelPack>,
+    /// Validation error banners collected while scanning `<data_dir>/packs`.
+    pub soko_pack_errors: Vec<String>,
+    /// Currently playing `(pack_idx, level_idx)` when launched from a custom/bonus pack.
+    pub soko_active_pack: Option<(usize, usize)>,
     pub active_game: GameKind,
     pub on_home: bool,
     pub meta: MetaState,
@@ -311,6 +324,12 @@ pub struct PuzzleApp {
     pub pattern_select: bool,
     pub ladder_select: bool,
     pub show_settings: bool,
+    /// Whether the Craft Desktop Material switcher modal overlay is currently visible.
+    pub show_material_picker: bool,
+    /// Active chapter tab on the 24-stage Tiling stage selector.
+    pub tiling_stage_chapter: StageChapter,
+    /// Active blueprint category filter (`None` = All 26 blueprints).
+    pub tiling_creative_category: Option<CreativeCategory>,
     pub solver_task: Option<SolverTaskState>,
     pub solver_token_seq: u64,
 }
@@ -334,8 +353,8 @@ impl PuzzleApp {
     pub(super) fn view_victory_ceremony_badges(&self) -> Option<Element<'_, Message>> {
         let delta = self.last_meta_delta.as_ref()?;
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let mut badges = column![].spacing(8).align_x(iced::Alignment::Center);
@@ -352,7 +371,7 @@ impl PuzzleApp {
                 .align_y(iced::Alignment::Center),
             )
             .padding([6, 16])
-            .style(theme::stamp_badge_style(mode));
+            .style(theme::stamp_badge_style_mat(mat));
             badges = badges.push(ribbon);
         }
 
@@ -365,7 +384,7 @@ impl PuzzleApp {
             );
             let ribbon = container(text(detail).size(ts.caption + 1.0).color(p.ink_primary))
                 .padding([5, 14])
-                .style(theme::stamp_badge_style(mode));
+                .style(theme::stamp_badge_style_mat(mat));
             badges = badges.push(ribbon);
         }
 
@@ -381,7 +400,7 @@ impl PuzzleApp {
                 .align_y(iced::Alignment::Center),
             )
             .padding([7, 16])
-            .style(theme::stamp_badge_style(mode));
+            .style(theme::stamp_badge_style_mat(mat));
             badges = badges.push(ribbon);
         }
 
@@ -498,6 +517,9 @@ impl PuzzleApp {
                 self.pattern_select = false;
             }
             Message::BackFromLadderSelect => self.ladder_select = false,
+            Message::SelectTilingStageChapter(chapter) => self.tiling_stage_chapter = chapter,
+            Message::SelectCreativeCategory(cat) => self.tiling_creative_category = cat,
+            Message::StartDailyTiling => self.handle_start_daily_tiling(),
             Message::ToggleSettings => self.show_settings = !self.show_settings,
             Message::TutorialNext => self.handle_tutorial_next(),
             Message::TutorialSkip => self.handle_tutorial_skip(),
@@ -526,6 +548,15 @@ impl PuzzleApp {
             Message::SelectTier(tier) => self.handle_select_tier(tier),
             Message::ToggleSound => self.handle_toggle_sound(),
             Message::ToggleTheme => self.handle_toggle_theme(),
+            Message::ToggleMaterialPicker => self.handle_toggle_material_picker(),
+            Message::SelectMaterial(mat) => self.handle_select_material(mat),
+            Message::EscapeKey => {
+                if self.show_material_picker {
+                    self.show_material_picker = false;
+                } else if !self.on_home {
+                    self.handle_back_to_home();
+                }
+            }
             Message::ToggleHelp => self.handle_toggle_help(),
             Message::DismissBreakReminder => self.handle_dismiss_break_reminder(),
             Message::WindowResized(size) => {
@@ -543,6 +574,7 @@ impl PuzzleApp {
                 self.tick_memory();
             }
             // --- Memory Match ---
+            Message::MemorySetPlayMode(mode) => self.handle_memory_set_play_mode(mode),
             Message::MemorySelectDifficulty(d) => self.handle_memory_select_difficulty(d),
             Message::MemoryFlipCard(idx) => self.handle_memory_flip_card(idx),
             Message::MemoryHint => self.handle_memory_hint(),
@@ -550,7 +582,10 @@ impl PuzzleApp {
             Message::MemoryReset => self.handle_memory_reset(),
             Message::MemoryBackToDifficulty => self.handle_memory_back_to_difficulty(),
             // --- Sokoban ---
+            Message::SokoSelectTab(tab) => self.handle_soko_select_tab(tab),
             Message::SokoSelectLevel(key) => self.handle_soko_select_level(key),
+            Message::SokoSelectPackLevel(pack_idx, lvl_idx) => self.handle_soko_select_pack_level(pack_idx, lvl_idx),
+            Message::SokoRefreshPacks => self.handle_soko_refresh_packs(),
             Message::SokoNextLevel => self.handle_soko_next_level(),
             Message::SokoMove(dir) => self.handle_soko_move(dir),
             Message::SokoUndo => self.handle_soko_undo(),
@@ -563,8 +598,17 @@ impl PuzzleApp {
         Task::none()
     }
 
-    /// Elm view dispatch across screens.
+    /// Elm view dispatch across screens, optionally overlaid with the Craft Material picker modal.
     pub fn view(&self) -> Element<'_, Message> {
+        let base = self.view_active_screen();
+        if self.show_material_picker {
+            stack![base, self.view_material_picker_modal()].into()
+        } else {
+            base
+        }
+    }
+
+    fn view_active_screen(&self) -> Element<'_, Message> {
         if self.on_home {
             return self.view_collection_home();
         }
@@ -604,7 +648,8 @@ impl PuzzleApp {
         }
     }
 
-    /// Periodic animation/timer subscriptions, window resize tracking, and Escape-to-home shortcut.
+    /// Periodic animation/timer subscriptions, window resize tracking, and Escape shortcut
+    /// (dismisses open Material Switcher modal before navigating back to Home).
     pub fn subscription(&self) -> Subscription<Message> {
         use std::time::Duration;
         let need_anim = self.tiling.place_anim.is_some()
@@ -628,10 +673,10 @@ impl PuzzleApp {
         if need_solver_spinner {
             subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SolverTick));
         }
-        if !self.on_home {
+        if self.show_material_picker || !self.on_home {
             subs.push(keyboard::on_key_press(|key, _mods| {
                 if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
-                    Some(Message::BackToHome)
+                    Some(Message::EscapeKey)
                 } else {
                     None
                 }
@@ -685,32 +730,32 @@ impl canvas::Program<Message> for &PuzzleApp {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mode = self.meta.theme;
+        let mat = self.meta.material;
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        draw::draw_wood_background_themed(&mut frame, bounds.width, bounds.height, mode);
+        draw::draw_wood_background_material(&mut frame, bounds.width, bounds.height, mat);
 
         if self.active_game == GameKind::Memory {
-            draw::draw_memory_grid_themed(&mut frame, &self.memory, mode);
+            draw::draw_memory_grid_material(&mut frame, &self.memory, mat);
             return vec![frame.into_geometry()];
         }
         if self.active_game == GameKind::Sokoban {
-            draw::draw_sokoban_board_themed(
+            draw::draw_sokoban_board_material(
                 &mut frame,
                 &self.sokoban,
                 state.sokoban.hover_cell,
                 Some(self.sokoban.last_dir),
-                mode,
+                mat,
             );
             return vec![frame.into_geometry()];
         }
 
         let starter_guide = self.tiling.starter_guide_cells();
-        draw::draw_tiling_scene_themed(
+        draw::draw_tiling_scene_for_material(
             &mut frame,
             &self.tiling,
             &state.tiling,
             &self.meta,
-            mode,
+            mat,
             starter_guide.as_deref(),
             self.tiling.selected_block,
         );
@@ -724,6 +769,8 @@ mod tests {
     use super::*;
 
     pub(super) fn fresh_app_with_dir(dir: Option<std::path::PathBuf>) -> PuzzleApp {
+        let meta = MetaState::with_data_dir(dir);
+        let (soko_packs, soko_pack_errors) = reload_soko_packs(meta.data_dir.as_deref());
         let mut app = PuzzleApp {
             tiling: TilingState::new(),
             memory: MemoryState::new(),
@@ -732,14 +779,21 @@ mod tests {
             sokoban: SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists"),
             soko_phase: SokoShellPhase::LevelSelection,
             soko_start_time: None,
+            soko_select_tab: SokoSelectTab::Chapter(crate::games::sokoban::level::Difficulty::Intro),
+            soko_packs,
+            soko_pack_errors,
+            soko_active_pack: None,
             active_game: GameKind::Tiling,
             on_home: false,
-            meta: MetaState::with_data_dir(dir),
+            meta,
             last_meta_delta: None,
             window_size: Size::new(1000.0, 640.0),
             pattern_select: false,
             ladder_select: false,
             show_settings: false,
+            show_material_picker: false,
+            tiling_stage_chapter: StageChapter::WorkshopBasics,
+            tiling_creative_category: None,
             solver_task: None,
             solver_token_seq: 0,
         };
@@ -1031,6 +1085,22 @@ mod tests {
             I18nKey::NewStamp,
             I18nKey::StampImproved,
             I18nKey::MaterialUnlocked,
+            I18nKey::DailyChallenge,
+            I18nKey::DailySubtitle,
+            I18nKey::DailyComplete,
+            I18nKey::Stages,
+            I18nKey::StageProgress,
+            I18nKey::Obstacles,
+            I18nKey::ChapterBasics,
+            I18nKey::ChapterChamfered,
+            I18nKey::ChapterPegged,
+            I18nKey::ChapterMaster,
+            I18nKey::CategoryAll,
+            I18nKey::CategoryNature,
+            I18nKey::CategoryAnimals,
+            I18nKey::CategoryArchitecture,
+            I18nKey::CategoryVehicles,
+            I18nKey::CategoryWorkshop,
         ];
 
         let memory_keys = [
@@ -1047,6 +1117,16 @@ mod tests {
             MemoryI18nKey::Hint,
             MemoryI18nKey::Reset,
             MemoryI18nKey::Back,
+            MemoryI18nKey::SoloMode,
+            MemoryI18nKey::CoPlayMode,
+            MemoryI18nKey::Player1,
+            MemoryI18nKey::Player2,
+            MemoryI18nKey::TurnPrompt,
+            MemoryI18nKey::BonusTurn,
+            MemoryI18nKey::CoPlayWinP1,
+            MemoryI18nKey::CoPlayWinP2,
+            MemoryI18nKey::CoPlayDraw,
+            MemoryI18nKey::PlayAgain,
         ];
 
         let soko_keys = [
@@ -1065,6 +1145,17 @@ mod tests {
             SokoI18nKey::LevelLabel,
             SokoI18nKey::Intro,
             SokoI18nKey::Beginner,
+            SokoI18nKey::Intermediate,
+            SokoI18nKey::Advanced,
+            SokoI18nKey::CustomPacks,
+            SokoI18nKey::LoadPack,
+            SokoI18nKey::BonusPack,
+            SokoI18nKey::PackEmpty,
+            SokoI18nKey::PackError,
+            SokoI18nKey::BuiltInLevels,
+            SokoI18nKey::PackLevels,
+            SokoI18nKey::RefreshPacks,
+            SokoI18nKey::PackLoaded,
             SokoI18nKey::Hint,
             SokoI18nKey::SolveStep,
             SokoI18nKey::HintL1,
@@ -1099,6 +1190,19 @@ mod tests {
             for pattern in CreativePattern::all() {
                 assert_no_tofu_glyphs(&format!("pattern({lang:?}, {pattern:?})"), pattern.name(lang));
             }
+            for cat in CreativeCategory::all() {
+                assert_no_tofu_glyphs(&format!("creative_category({lang:?}, {cat:?})"), cat.name(lang));
+            }
+            for ch in StageChapter::all() {
+                assert_no_tofu_glyphs(&format!("stage_chapter({lang:?}, {ch:?})"), ch.name(lang));
+            }
+            for stage in crate::games::tiling::all_stages() {
+                assert_no_tofu_glyphs(&format!("stage({lang:?}, {})", stage.key), stage.name(lang));
+                assert_no_tofu_glyphs(
+                    &format!("stage_spec({lang:?}, {})", stage.key),
+                    &tiling::format_stage_board_spec(lang, stage.active_cols, stage.blocked.len()),
+                );
+            }
             for key in memory_keys {
                 assert_no_tofu_glyphs(&format!("MemoryI18n({lang:?}, {key:?})"), MemoryI18n::t(lang, key));
             }
@@ -1106,11 +1210,22 @@ mod tests {
                 assert_no_tofu_glyphs(&format!("SokoI18n({lang:?}, {key:?})"), SokoI18n::t(lang, key));
             }
 
-            // Material names
-            for mat in ["sage_felt", "honey_cedar", "sunlit_birch", "warm_walnut"] {
+            // Desktop materials & Material Switcher HUD strings
+            for mat in DesktopMaterial::all() {
+                assert_no_tofu_glyphs(&format!("DesktopMaterial({lang:?}, {mat:?})"), mat.display_name(lang));
                 assert_no_tofu_glyphs(
-                    &format!("material({lang:?}, {mat})"),
-                    &localized_material_name(lang, mat),
+                    &format!("localized_material({lang:?}, {})", mat.id()),
+                    &localized_material_name(lang, mat.id()),
+                );
+            }
+            assert_no_tofu_glyphs(
+                &format!("meta_hud::material_btn({lang:?})"),
+                meta_hud::material_picker_button_label(lang),
+            );
+            for (active, unlocked) in [(true, true), (false, true), (false, false)] {
+                assert_no_tofu_glyphs(
+                    &format!("meta_hud::material_status({lang:?}, {active}, {unlocked})"),
+                    &meta_hud::format_material_status(lang, active, unlocked, 3, 6),
                 );
             }
 

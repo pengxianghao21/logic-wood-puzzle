@@ -1,5 +1,5 @@
-// Memory Match views (centered wooden SVG totem grid), update handlers, free progressive hints,
-// and Victory Stamp Ceremony.
+// Memory Match views (centered wooden SVG totem grid, Solo & 2-Player Local Co-Play),
+// update handlers, free progressive hints, and Victory Stamp / Winner Ceremonies.
 
 use std::time::Instant;
 
@@ -12,7 +12,7 @@ use crate::core::{
 };
 use crate::games::memory::{
     CardState, MemoryCanvasState, MemoryDifficulty, MemoryHintProvider, MemoryI18n, MemoryI18nKey, MemoryInput,
-    MemoryPhase, MemoryState,
+    MemoryPhase, MemoryPlayMode, MemoryState, PlayerTurn,
 };
 use crate::games::tiling::{I18n, I18nKey};
 use crate::sound::{self, SoundEffect};
@@ -22,8 +22,12 @@ use super::theme::MemoryCardVisual;
 use super::{format_stars, theme, type_scale, Message, PuzzleApp};
 
 impl PuzzleApp {
+    pub(super) fn handle_memory_set_play_mode(&mut self, mode: MemoryPlayMode) {
+        self.memory.play_mode = mode;
+    }
+
     pub(super) fn handle_memory_select_difficulty(&mut self, d: MemoryDifficulty) {
-        self.memory.start_game(d);
+        self.memory.start_game_with_mode(d, self.memory.play_mode);
         self.memory_last_tick = Some(Instant::now());
         self.memory_status = None;
         self.last_meta_delta = None;
@@ -41,7 +45,7 @@ impl PuzzleApp {
                         sound::play(SoundEffect::Match);
                     }
                     if self.memory.is_won() {
-                        self.complete_memory_level();
+                        self.finish_memory_round();
                     }
                 } else if self.meta.sound_enabled {
                     sound::play(SoundEffect::Mismatch);
@@ -54,8 +58,7 @@ impl PuzzleApp {
     }
 
     pub(super) fn handle_memory_reset(&mut self) {
-        let diff = self.memory.difficulty;
-        self.memory.start_game(diff);
+        self.memory.restart_current();
         self.memory_last_tick = Some(Instant::now());
         self.memory_status = None;
         self.last_meta_delta = None;
@@ -152,15 +155,18 @@ impl PuzzleApp {
                 let applied = self.memory.hint_l3();
                 debug_assert_eq!(applied, Some(pair));
                 if self.memory.is_won() {
-                    self.complete_memory_level();
+                    self.finish_memory_round();
                 }
             }
         }
     }
 
     /// Execute free Memory Match L4 auto-solve via `MemoryHintProvider`
-    /// (disabled on `Tier::Master`).
+    /// (disabled in 2-Player Co-Play and on `Tier::Master`).
     pub(super) fn handle_memory_auto_solve(&mut self) {
+        if self.memory.is_coplay() {
+            return;
+        }
         let provider = MemoryHintProvider;
         let HintResult::Ok(solution) = provider.full_solution(&self.memory) else {
             return;
@@ -179,7 +185,21 @@ impl PuzzleApp {
         }
     }
 
-    /// Record a Memory level completion via `MetaState::complete_level` and capture
+    /// Finalize a won Memory Match round: Solo records Meta stamps/stars; Co-Play
+    /// celebrates locally without mutating Solo Meta progression.
+    fn finish_memory_round(&mut self) {
+        if self.memory.is_coplay() {
+            self.memory_last_tick = None;
+            self.last_meta_delta = None;
+            if self.meta.sound_enabled {
+                sound::play(SoundEffect::Win);
+            }
+        } else {
+            self.complete_memory_level();
+        }
+    }
+
+    /// Record a Solo Memory level completion via `MetaState::complete_level` and capture
     /// `MetaDelta` for the Victory Stamp Ceremony.
     fn complete_memory_level(&mut self) {
         self.memory_last_tick = None;
@@ -199,8 +219,8 @@ impl PuzzleApp {
 
     pub(super) fn view_memory_difficulty_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let top_bar = container(
@@ -216,7 +236,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([8, 14])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::MemoryBackToGames),
                 text(MemoryI18n::t(lang, MemoryI18nKey::Title))
                     .size(ts.h2)
@@ -230,7 +250,71 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([10, 16])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
+
+        // Wooden segmented Solo vs 2-Player Co-Play toggle bar (>= 48px targets).
+        let is_coplay = self.memory.is_coplay();
+        let solo_btn = if !is_coplay {
+            button(
+                text(format!("\u{2605} {}", MemoryI18n::t(lang, MemoryI18nKey::SoloMode)))
+                    .size(ts.body)
+                    .color(p.ink_primary),
+            )
+            .height(Length::Fixed(48.0))
+            .padding([10, 24])
+            .style(theme::active_pill_button_mat(mat))
+            .on_press(Message::MemorySetPlayMode(MemoryPlayMode::Solo))
+        } else {
+            button(
+                text(MemoryI18n::t(lang, MemoryI18nKey::SoloMode))
+                    .size(ts.body)
+                    .color(p.ink_primary),
+            )
+            .height(Length::Fixed(48.0))
+            .padding([10, 24])
+            .style(theme::secondary_button_mat(mat))
+            .on_press(Message::MemorySetPlayMode(MemoryPlayMode::Solo))
+        };
+
+        let coplay_btn = if is_coplay {
+            button(
+                text(format!("\u{2605} {}", MemoryI18n::t(lang, MemoryI18nKey::CoPlayMode)))
+                    .size(ts.body)
+                    .color(p.ink_primary),
+            )
+            .height(Length::Fixed(48.0))
+            .padding([10, 24])
+            .style(theme::active_pill_button_mat(mat))
+            .on_press(Message::MemorySetPlayMode(MemoryPlayMode::CoPlay))
+        } else {
+            button(
+                text(MemoryI18n::t(lang, MemoryI18nKey::CoPlayMode))
+                    .size(ts.body)
+                    .color(p.ink_primary),
+            )
+            .height(Length::Fixed(48.0))
+            .padding([10, 24])
+            .style(theme::secondary_button_mat(mat))
+            .on_press(Message::MemorySetPlayMode(MemoryPlayMode::CoPlay))
+        };
+
+        let mode_note = match (lang, is_coplay) {
+            (Language::Chinese, false) => "单人计时专注翻牌 · 赢取工坊印章与星级",
+            (Language::English, false) => "Timed solo focus · Earn Workshop Stamps & stars",
+            (Language::Chinese, true) => "双人轮流翻牌 · 配对成功奖励连续翻牌，互不影响单人印章",
+            (Language::English, true) => "Local 2-player turns · Matches grant a bonus turn",
+        };
+
+        let mode_switcher = container(
+            column![
+                row![solo_btn, coplay_btn].spacing(12).align_y(Alignment::Center),
+                text(mode_note).size(ts.caption).color(p.ink_secondary),
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center),
+        )
+        .padding([10, 20])
+        .style(theme::wooden_card_style_mat(mat));
 
         let diffs = [
             MemoryDifficulty::Beginner,
@@ -258,11 +342,15 @@ impl PuzzleApp {
             let stars = self.meta.profile.stars.get(key).copied();
 
             let mut badge_row = row![].spacing(8).align_y(Alignment::Center);
-            if stamped {
-                badge_row = badge_row.push(themed_icon(UiIcon::Stamp, 16.0, p.accent_gold));
-            }
-            if let Some(s) = stars {
-                badge_row = badge_row.push(text(format_stars(s)).size(ts.caption + 2.0).color(p.accent_gold));
+            if !is_coplay {
+                if stamped {
+                    badge_row = badge_row.push(themed_icon(UiIcon::Stamp, 16.0, p.accent_gold));
+                }
+                if let Some(s) = stars {
+                    badge_row = badge_row.push(text(format_stars(s)).size(ts.caption + 2.0).color(p.accent_gold));
+                } else {
+                    badge_row = badge_row.push(text(pairs_text).size(ts.caption).color(p.ink_secondary));
+                }
             } else {
                 badge_row = badge_row.push(text(pairs_text).size(ts.caption).color(p.ink_secondary));
             }
@@ -274,9 +362,9 @@ impl PuzzleApp {
                     .width(Length::Fill),
             )
             .width(Length::FillPortion(1))
-            .height(Length::Fixed(108.0))
-            .padding([18, 20])
-            .style(theme::card_button(mode))
+            .height(Length::Fixed(104.0))
+            .padding([16, 20])
+            .style(theme::card_button_mat(mat))
             .on_press(Message::MemorySelectDifficulty(d))
             .into()
         };
@@ -295,9 +383,10 @@ impl PuzzleApp {
             text(MemoryI18n::t(lang, MemoryI18nKey::SelectDifficulty))
                 .size(ts.h1)
                 .color(p.ink_primary),
+            mode_switcher,
             grid,
         ]
-        .spacing(22)
+        .spacing(16)
         .align_x(Alignment::Center)
         .width(Length::Fill);
 
@@ -308,7 +397,7 @@ impl PuzzleApp {
             .align_y(iced::alignment::Vertical::Center);
 
         let page = column![top_bar, body]
-            .spacing(12)
+            .spacing(10)
             .padding(16)
             .width(Length::Fill)
             .height(Length::Fill);
@@ -316,15 +405,16 @@ impl PuzzleApp {
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_memory_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
+        let is_coplay = self.memory.is_coplay();
 
         let pairs = self.memory.difficulty.pairs();
         let timer_str = if self.memory.phase == MemoryPhase::Preview {
@@ -335,19 +425,29 @@ impl PuzzleApp {
         } else {
             format!("{:.0}s", self.memory.elapsed_secs)
         };
-        let stats = format!(
-            "{}: {}/{}  \u{00B7}  {}: {}",
-            MemoryI18n::t(lang, MemoryI18nKey::Pairs),
-            self.memory.matched_pairs,
-            pairs,
-            MemoryI18n::t(lang, MemoryI18nKey::Time),
-            timer_str,
-        );
+        let stats = if is_coplay {
+            format!(
+                "{}: {}/{}",
+                MemoryI18n::t(lang, MemoryI18nKey::Pairs),
+                self.memory.matched_pairs,
+                pairs,
+            )
+        } else {
+            format!(
+                "{}: {}/{}  \u{00B7}  {}: {}",
+                MemoryI18n::t(lang, MemoryI18nKey::Pairs),
+                self.memory.matched_pairs,
+                pairs,
+                MemoryI18n::t(lang, MemoryI18nKey::Time),
+                timer_str,
+            )
+        };
         let (hint_label, solve_label, reset_label, _back_label) = memory_toolbar_labels(lang);
         let can_hint =
             self.memory.phase == MemoryPhase::Playing && self.memory.hint_count < self.memory.difficulty.hint_limit();
-        let can_auto_solve =
-            self.memory.phase == MemoryPhase::Playing && hint_cost(HintLevel::L4, self.meta.tier).is_some();
+        let can_auto_solve = !is_coplay
+            && self.memory.phase == MemoryPhase::Playing
+            && hint_cost(HintLevel::L4, self.meta.tier).is_some();
 
         let btn_back = button(
             row![
@@ -360,7 +460,7 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([7, 12])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press(Message::MemoryBackToDifficulty);
 
         let btn_hint = button(
@@ -372,12 +472,12 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([7, 12])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press_maybe(if can_hint { Some(Message::MemoryHint) } else { None });
 
         let btn_solve = button(text(solve_label).size(ts.toolbar))
             .padding([7, 10])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press_maybe(if can_auto_solve {
                 Some(Message::MemoryAutoSolve)
             } else {
@@ -393,7 +493,7 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([7, 10])
-        .style(theme::alert_button(mode))
+        .style(theme::alert_button_mat(mat))
         .on_press(Message::MemoryReset);
 
         let header = container(
@@ -415,10 +515,13 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([8, 12])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
-        let (card_size, gap, icon_size) =
-            compute_memory_widget_sizes(self.memory.rows, self.memory.cols, self.window_size);
+        let (card_size, gap, icon_size) = if is_coplay {
+            compute_memory_widget_sizes_with_chrome(self.memory.rows, self.memory.cols, self.window_size, 54.0)
+        } else {
+            compute_memory_widget_sizes(self.memory.rows, self.memory.cols, self.window_size)
+        };
         let back_emblem_size = (card_size * 0.34).clamp(18.0, 42.0);
         let can_click_board = self.memory.phase == MemoryPhase::Playing && !self.memory.input_locked;
 
@@ -436,6 +539,15 @@ impl PuzzleApp {
 
                 let (visual, card_content, clickable): (MemoryCardVisual, Element<'_, Message>, bool) = match card.state
                 {
+                    CardState::Matched if is_coplay => {
+                        let is_p1 = card.matched_by != Some(PlayerTurn::Player2);
+                        let tint = if is_p1 { p.btn_primary_bg } else { p.accent_sage };
+                        (
+                            MemoryCardVisual::MatchedByPlayer(is_p1),
+                            memory_totem_svg(card.pattern_id, icon_size * 0.85, Some(theme::with_alpha(tint, 0.78))),
+                            false,
+                        )
+                    }
                     CardState::Matched => (
                         MemoryCardVisual::Matched,
                         memory_totem_svg(
@@ -466,9 +578,10 @@ impl PuzzleApp {
                         can_click_board,
                     ),
                     CardState::FaceDown => {
-                        let back_tint = match mode {
-                            crate::meta::ThemeMode::Sunlit => theme::with_alpha(p.ink_secondary, 0.52),
-                            crate::meta::ThemeMode::Walnut => theme::with_alpha(p.accent_gold, 0.48),
+                        let back_tint = if mat.is_dark() {
+                            theme::with_alpha(p.accent_gold, 0.48)
+                        } else {
+                            theme::with_alpha(p.ink_secondary, 0.52)
                         };
                         (
                             MemoryCardVisual::FaceDown,
@@ -488,7 +601,7 @@ impl PuzzleApp {
                 .width(Length::Fixed(card_size))
                 .height(Length::Fixed(card_size))
                 .padding(4)
-                .style(theme::memory_card_button(mode, visual))
+                .style(theme::memory_card_button_mat(mat, visual))
                 .on_press_maybe(if clickable {
                     Some(Message::MemoryFlipCard(idx))
                 } else {
@@ -500,7 +613,9 @@ impl PuzzleApp {
             grid_col = grid_col.push(row_w);
         }
 
-        let well = container(grid_col).padding(14).style(theme::recessed_well_style(mode));
+        let well = container(grid_col)
+            .padding(14)
+            .style(theme::recessed_well_style_mat(mat));
 
         let centered_stage = container(well).center_x(Length::Fill).center_y(Length::Fill);
 
@@ -510,11 +625,76 @@ impl PuzzleApp {
             .width(Length::Fill)
             .height(Length::Fill);
 
+        if is_coplay {
+            let p1_active = self.memory.current_turn == PlayerTurn::Player1;
+            let p2_active = self.memory.current_turn == PlayerTurn::Player2;
+            let p1_name = MemoryI18n::t(lang, MemoryI18nKey::Player1);
+            let p2_name = MemoryI18n::t(lang, MemoryI18nKey::Player2);
+            let p1_text = if p1_active {
+                format!("\u{2605} {p1_name} \u{00B7} {}", self.memory.player_scores[0])
+            } else {
+                format!("{p1_name} \u{00B7} {}", self.memory.player_scores[0])
+            };
+            let p2_text = if p2_active {
+                format!("\u{2605} {p2_name} \u{00B7} {}", self.memory.player_scores[1])
+            } else {
+                format!("{p2_name} \u{00B7} {}", self.memory.player_scores[1])
+            };
+
+            let p1_pill = container(text(p1_text).size(ts.caption + 2.0).color(if p1_active {
+                p.ink_primary
+            } else {
+                p.ink_secondary
+            }))
+            .padding([6, 16])
+            .style(theme::coplay_player_pill_style(mat, true, p1_active));
+
+            let p2_pill = container(text(p2_text).size(ts.caption + 2.0).color(if p2_active {
+                p.ink_primary
+            } else {
+                p.ink_secondary
+            }))
+            .padding([6, 16])
+            .style(theme::coplay_player_pill_style(mat, false, p2_active));
+
+            let center_cue: Element<'_, Message> = if self.memory.last_turn_bonus {
+                container(
+                    text(MemoryI18n::t(lang, MemoryI18nKey::BonusTurn))
+                        .size(ts.caption + 1.0)
+                        .color(p.ink_primary),
+                )
+                .padding([5, 14])
+                .style(theme::stamp_badge_style_mat(mat))
+                .into()
+            } else {
+                let active_name = if p1_active { p1_name } else { p2_name };
+                let cue = format!("{}: {active_name}", MemoryI18n::t(lang, MemoryI18nKey::TurnPrompt));
+                text(cue).size(ts.caption + 1.0).color(p.ink_secondary).into()
+            };
+
+            let turn_plaque = container(
+                row![p1_pill, horizontal_space(), center_cue, horizontal_space(), p2_pill]
+                    .spacing(12)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .max_width(760.0)
+            .width(Length::Fill)
+            .padding([6, 14])
+            .style(theme::wooden_card_style_mat(mat));
+
+            page_col = page_col.push(
+                container(turn_plaque)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            );
+        }
+
         if let Some(ref msg) = self.memory_status {
             let notice = container(
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
                     .padding([5, 14])
-                    .style(theme::alert_banner_style(mode)),
+                    .style(theme::alert_banner_style_mat(mat)),
             )
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center);
@@ -526,15 +706,107 @@ impl PuzzleApp {
         container(page_col)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_memory_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
+
+        if self.memory.is_coplay() {
+            let winner = self.memory.coplay_winner().flatten();
+            let (headline, headline_color) = match winner {
+                Some(PlayerTurn::Player1) => (MemoryI18n::t(lang, MemoryI18nKey::CoPlayWinP1), p.btn_primary_bg),
+                Some(PlayerTurn::Player2) => (MemoryI18n::t(lang, MemoryI18nKey::CoPlayWinP2), p.accent_sage),
+                None => (MemoryI18n::t(lang, MemoryI18nKey::CoPlayDraw), p.accent_gold),
+            };
+            let p1_score = self.memory.player_scores[0];
+            let p2_score = self.memory.player_scores[1];
+            let p1_highlight = winner != Some(PlayerTurn::Player2);
+            let p2_highlight = winner != Some(PlayerTurn::Player1);
+
+            let pair_unit = |n: usize| -> String {
+                match lang {
+                    Language::Chinese => format!("{n} 对"),
+                    Language::English => format!("{n} pairs"),
+                }
+            };
+
+            let p1_card = container(
+                column![
+                    text(MemoryI18n::t(lang, MemoryI18nKey::Player1))
+                        .size(ts.body)
+                        .color(p.ink_primary),
+                    text(pair_unit(p1_score)).size(ts.h1).color(p.btn_primary_bg),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(156.0))
+            .padding([14, 18])
+            .style(theme::coplay_player_pill_style(mat, true, p1_highlight));
+
+            let p2_card = container(
+                column![
+                    text(MemoryI18n::t(lang, MemoryI18nKey::Player2))
+                        .size(ts.body)
+                        .color(p.ink_primary),
+                    text(pair_unit(p2_score)).size(ts.h1).color(p.accent_sage),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fixed(156.0))
+            .padding([14, 18])
+            .style(theme::coplay_player_pill_style(mat, false, p2_highlight));
+
+            let (play_again, back_label) = memory_won_button_labels(lang);
+            let primary_row = row![
+                button(text(play_again).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 26])
+                    .style(theme::primary_button_mat(mat))
+                    .on_press(Message::MemoryReset),
+                button(text(back_label).size(ts.body))
+                    .height(Length::Fixed(48.0))
+                    .padding([10, 22])
+                    .style(theme::secondary_button_mat(mat))
+                    .on_press(Message::MemoryBackToDifficulty),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+
+            let home_btn = button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
+                .height(Length::Fixed(48.0))
+                .padding([10, 22])
+                .style(theme::ghost_button_mat(mat))
+                .on_press(Message::MemoryBackToGames);
+
+            let modal_col = column![
+                text(headline).size(ts.h1).color(headline_color),
+                row![p1_card, p2_card].spacing(18).align_y(Alignment::Center),
+                primary_row,
+                home_btn,
+            ]
+            .spacing(16)
+            .align_x(Alignment::Center);
+
+            let card = container(modal_col)
+                .padding([28, 38])
+                .style(theme::wooden_modal_style_mat(mat));
+
+            let overlay = container(card)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Center)
+                .align_y(iced::alignment::Vertical::Center)
+                .style(theme::scrim_overlay_style_mat(mat));
+
+            return iced::widget::stack![self.view_memory_playing(), overlay].into();
+        }
 
         let stars = if self.memory.is_won() {
             star_from_hint_max(self.memory.max_hint_used())
@@ -574,14 +846,14 @@ impl PuzzleApp {
                 button(text(next_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 26])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::MemorySelectDifficulty(next_d)),
             );
             primary_row = primary_row.push(
                 button(text(play_again).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 22])
-                    .style(theme::secondary_button(mode))
+                    .style(theme::secondary_button_mat(mat))
                     .on_press(Message::MemoryReset),
             );
         } else {
@@ -589,7 +861,7 @@ impl PuzzleApp {
                 button(text(play_again).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 26])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::MemoryReset),
             );
         }
@@ -597,11 +869,11 @@ impl PuzzleApp {
         let secondary_row = row![
             button(text(back_label).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::MemoryBackToDifficulty),
             button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::ghost_button(mode))
+                .style(theme::ghost_button_mat(mat))
                 .on_press(Message::MemoryBackToGames),
         ]
         .spacing(12)
@@ -611,14 +883,14 @@ impl PuzzleApp {
 
         let card = container(modal_col)
             .padding([28, 38])
-            .style(theme::wooden_modal_style(mode));
+            .style(theme::wooden_modal_style_mat(mat));
 
         let overlay = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
         iced::widget::stack![self.view_memory_playing(), overlay].into()
     }
@@ -638,18 +910,29 @@ impl PuzzleApp {
 }
 
 /// Compute `(card_size, gap, icon_size)` for the centered SVG Memory Match widget grid
-/// so `4×3` / `4×4` / `6×4` fill ~75–85% of the stage and `6×5` Hard fits cleanly at `900×600` without clipping.
-pub(super) fn compute_memory_widget_sizes(rows: usize, cols: usize, window: Size) -> (f32, f32, f32) {
+/// with optional extra vertical chrome (e.g. the 2-Player Co-Play Turn Plaque).
+pub(super) fn compute_memory_widget_sizes_with_chrome(
+    rows: usize,
+    cols: usize,
+    window: Size,
+    extra_vertical_chrome: f32,
+) -> (f32, f32, f32) {
     let safe_rows = rows.max(1);
     let safe_cols = cols.max(1);
     let avail_w = (window.width - 72.0).max(240.0);
-    let avail_h = (window.height - 160.0).max(200.0);
+    let avail_h = (window.height - 160.0 - extra_vertical_chrome).max(200.0);
     let gap = if safe_rows >= 5 { 9.0 } else { 12.0 };
     let max_w = (avail_w - gap * (safe_cols - 1) as f32) / safe_cols as f32;
     let max_h = (avail_h - gap * (safe_rows - 1) as f32) / safe_rows as f32;
     let card_size = max_w.min(max_h).clamp(48.0, 132.0);
     let icon_size = (card_size * 0.62).clamp(28.0, 82.0);
     (card_size, gap, icon_size)
+}
+
+/// Compute `(card_size, gap, icon_size)` for the centered SVG Memory Match widget grid
+/// so `4×3` / `4×4` / `6×4` fill ~75–85% of the stage and `6×5` Hard fits cleanly at `900×600` without clipping.
+pub(super) fn compute_memory_widget_sizes(rows: usize, cols: usize, window: Size) -> (f32, f32, f32) {
+    compute_memory_widget_sizes_with_chrome(rows, cols, window, 0.0)
 }
 
 fn next_memory_difficulty(d: MemoryDifficulty) -> Option<MemoryDifficulty> {
@@ -1025,6 +1308,140 @@ mod tests {
         assert_eq!(
             memory_won_button_labels(&Language::English),
             ("Play Again", "Select Difficulty")
+        );
+    }
+
+    #[test]
+    fn memory_coplay_mode_turns_bonus_winner_ceremony_and_solo_isolation() {
+        use crate::meta::DesktopMaterial;
+        use std::time::Duration;
+
+        let mut app = fresh_app();
+        app.active_game = GameKind::Memory;
+        app.on_home = false;
+        app.memory.phase = MemoryPhase::DifficultySelection;
+
+        // 1. Toggle Solo -> CoPlay on difficulty select screen.
+        assert_eq!(app.memory.play_mode, MemoryPlayMode::Solo);
+        let _ = app.update(Message::MemorySetPlayMode(MemoryPlayMode::CoPlay));
+        assert!(app.memory.is_coplay());
+        drop(app.view());
+
+        // Start a deterministic Co-Play Beginner board.
+        app.memory
+            .start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 99);
+        app.memory.tick(app.memory.difficulty.preview_secs() + 0.01);
+        assert_eq!(app.memory.phase, MemoryPhase::Playing);
+        assert_eq!(app.memory.current_turn, PlayerTurn::Player1);
+
+        // L4 auto-solve must be a no-op in Co-Play.
+        let _ = app.update(Message::MemoryAutoSolve);
+        assert_eq!(app.memory.phase, MemoryPhase::Playing);
+        assert_eq!(app.memory.matched_pairs, 0);
+
+        // 2. P1 flips a matching pair -> P1 scores 1, keeps turn, last_turn_bonus == true.
+        let (m0, m1) = (0..app.memory.cards.len())
+            .find_map(|i| {
+                ((i + 1)..app.memory.cards.len())
+                    .find(|&j| app.memory.cards[i].pattern_id == app.memory.cards[j].pattern_id)
+                    .map(|j| (i, j))
+            })
+            .expect("matching pair exists");
+        let _ = app.update(Message::MemoryFlipCard(m0));
+        let _ = app.update(Message::MemoryFlipCard(m1));
+        assert_eq!(app.memory.current_turn, PlayerTurn::Player1);
+        assert_eq!(app.memory.player_scores, [1, 0]);
+        assert!(app.memory.last_turn_bonus);
+        assert_eq!(app.memory.cards[m0].matched_by, Some(PlayerTurn::Player1));
+        drop(app.view()); // Renders Turn Plaque with Bonus Turn cue + MatchedByPlayer(true)
+
+        // 3. P1 flips a mismatch -> locks input; after tick cooldown, switches to Player 2.
+        let (x0, x1) = (0..app.memory.cards.len())
+            .find_map(|i| {
+                if app.memory.cards[i].state != CardState::FaceDown {
+                    return None;
+                }
+                ((i + 1)..app.memory.cards.len())
+                    .find(|&j| {
+                        app.memory.cards[j].state == CardState::FaceDown
+                            && app.memory.cards[i].pattern_id != app.memory.cards[j].pattern_id
+                    })
+                    .map(|j| (i, j))
+            })
+            .expect("mismatch pair exists");
+        let _ = app.update(Message::MemoryFlipCard(x0));
+        let _ = app.update(Message::MemoryFlipCard(x1));
+        assert!(app.memory.input_locked);
+        for _ in 0..40 {
+            app.memory_last_tick = Instant::now().checked_sub(Duration::from_millis(50));
+            let _ = app.update(Message::Tick);
+            if !app.memory.input_locked {
+                break;
+            }
+        }
+        assert!(!app.memory.input_locked);
+        assert_eq!(app.memory.current_turn, PlayerTurn::Player2);
+        assert!(!app.memory.last_turn_bonus);
+
+        // 4. P2 finishes all remaining pairs -> P2 wins (5 vs 1), ZERO Solo stamps/stars mutated!
+        while app.memory.phase == MemoryPhase::Playing {
+            let (a, b) = (0..app.memory.cards.len())
+                .find_map(|i| {
+                    if app.memory.cards[i].state != CardState::FaceDown {
+                        return None;
+                    }
+                    ((i + 1)..app.memory.cards.len())
+                        .find(|&j| {
+                            app.memory.cards[j].state == CardState::FaceDown
+                                && app.memory.cards[i].pattern_id == app.memory.cards[j].pattern_id
+                        })
+                        .map(|j| (i, j))
+                })
+                .expect("unmatched pair exists");
+            let _ = app.update(Message::MemoryFlipCard(a));
+            let _ = app.update(Message::MemoryFlipCard(b));
+        }
+
+        assert_eq!(app.memory.phase, MemoryPhase::Won);
+        assert_eq!(app.memory.player_scores, [1, 5]);
+        assert_eq!(app.memory.coplay_winner(), Some(Some(PlayerTurn::Player2)));
+        assert!(
+            app.meta.profile.cleared.is_empty(),
+            "Co-Play win must NEVER pollute Solo Workshop Stamps"
+        );
+        assert!(
+            app.meta.profile.stars.is_empty(),
+            "Co-Play win must NEVER pollute Solo stars"
+        );
+        assert!(app.last_meta_delta.is_none());
+
+        // 5. Render Co-Play winner ceremony across all 4 materials, both languages, and P1/P2/Draw outcomes.
+        for scores in [[1, 5], [4, 2], [3, 3]] {
+            app.memory.player_scores = scores;
+            for mat in DesktopMaterial::all() {
+                app.meta.material = mat;
+                app.meta.theme = mat.theme_mode();
+                for lang in [Language::Chinese, Language::English] {
+                    app.meta.language = lang;
+                    drop(app.view());
+                }
+            }
+        }
+
+        // 6. Reset in Co-Play keeps Co-Play mode cleanly.
+        let _ = app.update(Message::MemoryReset);
+        assert!(app.memory.is_coplay());
+        assert_eq!(app.memory.player_scores, [0, 0]);
+        assert_eq!(app.memory.current_turn, PlayerTurn::Player1);
+
+        // 7. Co-Play Hard 6x5 fits cleanly inside 900x600 min window with Turn Plaque.
+        let (rows, cols) = MemoryDifficulty::Hard.grid();
+        let (card_size, gap, _) = compute_memory_widget_sizes_with_chrome(rows, cols, Size::new(900.0, 600.0), 54.0);
+        assert!(card_size >= 48.0);
+        let total_h = rows as f32 * card_size + (rows - 1) as f32 * gap + 28.0;
+        assert!(
+            total_h <= 600.0 - 160.0,
+            "Co-Play Hard 6x5 height {total_h} must fit cleanly with Turn Plaque"
         );
     }
 }

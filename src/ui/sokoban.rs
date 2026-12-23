@@ -1,9 +1,10 @@
-// Sokoban views (centered full-viewport diorama), movement/Foley/hint handlers,
-// Par Efficiency Stamp badge, and Victory Stamp Ceremony.
+// Sokoban views (5-tab 54-level chaptered & custom-pack selector, centered full-viewport diorama),
+// movement/Foley/hint handlers, Par Efficiency Stamp badge, and Victory Stamp Ceremony.
 
+use std::path::Path;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas};
+use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas, Space};
 use iced::{Alignment, Element, Length};
 
 use crate::core::{
@@ -13,6 +14,7 @@ use crate::core::{
 use crate::games::sokoban::i18n::I18n as SokoI18n;
 use crate::games::sokoban::i18n::I18nKey as SokoI18nKey;
 use crate::games::sokoban::level::{Difficulty as SokoDifficulty, Direction};
+use crate::games::sokoban::pack::{bundled_bonus_pack, discover_packs_in_dir, LevelPack};
 use crate::games::sokoban::state::{MoveOutcome, SokobanPhase};
 use crate::games::sokoban::{self, SokobanHintProvider, SokobanState};
 use crate::games::tiling::{I18n, I18nKey};
@@ -21,20 +23,121 @@ use crate::sound::{self, SoundEffect};
 use super::svg_assets::{themed_icon, UiIcon};
 use super::{format_stars, theme, type_scale, Message, PuzzleApp, SokoShellPhase};
 
+/// Active tab on the Sokoban v0.4 5-tab level selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SokoSelectTab {
+    Chapter(SokoDifficulty),
+    CustomPacks,
+}
+
+/// Reload playable Sokoban level packs.
+///
+/// Always includes the embedded Workshop Bonus pack at index 0; if `data_dir` is
+/// `Some(dir)`, scans `dir.join("packs")` for `.xsb`/`.txt`/`.json` packs and returns
+/// any per-file validation errors separately without touching real user directories
+/// when `data_dir` is `None`.
+pub fn reload_soko_packs(data_dir: Option<&Path>) -> (Vec<LevelPack>, Vec<String>) {
+    let mut packs = vec![bundled_bonus_pack()];
+    let mut errors = Vec::new();
+    if let Some(dir) = data_dir {
+        let packs_dir = dir.join("packs");
+        for result in discover_packs_in_dir(&packs_dir) {
+            match result {
+                Ok(pack) => packs.push(pack),
+                Err(err) => errors.push(err.to_string()),
+            }
+        }
+    }
+    (packs, errors)
+}
+
 impl PuzzleApp {
+    pub(super) fn handle_soko_select_tab(&mut self, tab: SokoSelectTab) {
+        self.soko_select_tab = tab;
+    }
+
     pub(super) fn handle_soko_select_level(&mut self, key: String) {
         if let Some(state) = SokobanState::from_key(&key) {
+            self.soko_select_tab = SokoSelectTab::Chapter(state.level.difficulty);
             self.sokoban = state;
+            self.soko_active_pack = None;
             self.soko_phase = SokoShellPhase::InGame;
             self.soko_start_time = Some(Instant::now());
             self.last_meta_delta = None;
         }
     }
 
+    pub(super) fn handle_soko_select_pack_level(&mut self, pack_idx: usize, level_idx: usize) {
+        let Some(level) = self
+            .soko_packs
+            .get(pack_idx)
+            .and_then(|pack| pack.levels.get(level_idx))
+            .cloned()
+        else {
+            return;
+        };
+        self.soko_select_tab = SokoSelectTab::CustomPacks;
+        self.sokoban = SokobanState::from_level(level);
+        self.soko_active_pack = Some((pack_idx, level_idx));
+        self.soko_phase = SokoShellPhase::InGame;
+        self.soko_start_time = Some(Instant::now());
+        self.last_meta_delta = None;
+    }
+
+    pub(super) fn handle_soko_refresh_packs(&mut self) {
+        let (packs, errors) = reload_soko_packs(self.meta.data_dir.as_deref());
+        self.soko_packs = packs;
+        self.soko_pack_errors = errors;
+        if let Some((p_idx, l_idx)) = self.soko_active_pack {
+            let still_valid = self.soko_packs.get(p_idx).is_some_and(|pack| l_idx < pack.levels.len());
+            if !still_valid {
+                self.soko_active_pack = None;
+            }
+        }
+    }
+
     pub(super) fn handle_soko_next_level(&mut self) {
+        if let Some((pack_idx, lvl_idx)) = self.soko_active_pack {
+            if self
+                .soko_packs
+                .get(pack_idx)
+                .is_some_and(|pack| lvl_idx + 1 < pack.levels.len())
+            {
+                self.handle_soko_select_pack_level(pack_idx, lvl_idx + 1);
+            }
+            return;
+        }
         if let Some(next_key) = next_soko_level_key(self.sokoban.level_key()) {
             self.handle_soko_select_level(next_key);
         }
+    }
+
+    fn has_soko_next_level(&self) -> bool {
+        if let Some((pack_idx, lvl_idx)) = self.soko_active_pack {
+            self.soko_packs
+                .get(pack_idx)
+                .is_some_and(|pack| lvl_idx + 1 < pack.levels.len())
+        } else {
+            next_soko_level_key(self.sokoban.level_key()).is_some()
+        }
+    }
+
+    fn current_soko_level_title(&self) -> String {
+        let lang = &self.meta.language;
+        if let Some((pack_idx, lvl_idx)) = self.soko_active_pack {
+            if let Some(pack) = self.soko_packs.get(pack_idx) {
+                let pack_label = if pack_idx == 0 && pack.source_path.is_none() {
+                    match lang {
+                        Language::Chinese => "工坊附赠",
+                        Language::English => "Bonus",
+                    }
+                } else {
+                    pack.name.as_str()
+                };
+                return format!("{pack_label} {}/{}", lvl_idx + 1, pack.levels.len());
+            }
+        }
+        format_soko_level_title(lang, self.sokoban.level_key())
     }
 
     pub(super) fn handle_soko_move(&mut self, dir: Direction) {
@@ -223,8 +326,8 @@ impl PuzzleApp {
 
     pub(super) fn view_sokoban_level_select(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let top_bar = container(
@@ -240,7 +343,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([8, 14])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::BackToHome),
                 text(SokoI18n::t(lang, SokoI18nKey::Title))
                     .size(ts.h2)
@@ -254,105 +357,290 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([10, 16])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
-        let levels = sokoban::level::library();
-        let total = levels.len();
-        let mut grid = column![].spacing(12).align_x(Alignment::Center);
-
-        for chunk in levels.chunks(2) {
-            let mut row_w = row![].spacing(14);
-            for level in chunk {
-                let idx = levels.iter().position(|l| l.key == level.key).unwrap_or(0) + 1;
-                let tier_name = localized_soko_difficulty(lang, level.difficulty);
-                let title = format!("{tier_name} {idx}/{total}");
-                let par_opt = level.par();
-                let best_opt = self.meta.best_steps(&level.key);
-                let stamped = self.meta.profile.has_stamp(&level.key);
-                let stars = self.meta.profile.stars.get(&level.key).copied();
-                let met_par = matches!((par_opt, best_opt), (Some(par), Some(best)) if best <= par);
-
-                let par_str = par_opt
-                    .map(|par| format!("{}: {par}", SokoI18n::t(lang, SokoI18nKey::Par)))
-                    .unwrap_or_default();
-                let best_str = best_opt
-                    .map(|b| format!("  \u{00B7}  {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
-                    .unwrap_or_default();
-                let detail = format!("{par_str}{best_str}");
-
-                let mut top_line = row![].spacing(8).align_y(Alignment::Center);
-                if stamped {
-                    top_line = top_line.push(themed_icon(
-                        UiIcon::Stamp,
-                        16.0,
-                        if met_par { p.accent_sage } else { p.accent_gold },
-                    ));
-                }
-                top_line = top_line
-                    .push(text(title).size(ts.body).color(p.ink_primary))
-                    .push(horizontal_space());
-                if let Some(s) = stars {
-                    top_line = top_line.push(text(format_stars(s)).size(ts.caption + 2.0).color(p.accent_gold));
-                }
-
-                let card = button(
-                    column![
-                        top_line,
-                        text(detail)
-                            .size(ts.caption)
-                            .color(if met_par { p.accent_sage } else { p.ink_secondary }),
-                    ]
-                    .spacing(4)
-                    .width(Length::Fill),
-                )
-                .width(Length::Fixed(370.0))
-                .height(Length::Fixed(68.0))
-                .padding([10, 18])
-                .style(theme::card_button(mode))
-                .on_press(Message::SokoSelectLevel(level.key.clone()));
-
-                row_w = row_w.push(card);
-            }
-            grid = grid.push(row_w);
+        // 5-Tab Bar: 4 built-in chapters with stamp progress + Custom Packs tab.
+        let mut tab_row = row![].spacing(8).align_y(Alignment::Center);
+        for diff in SokoDifficulty::all() {
+            let ch_levels = diff.levels_in();
+            let ch_stamped = ch_levels.iter().filter(|l| self.meta.profile.has_stamp(&l.key)).count();
+            let active = self.soko_select_tab == SokoSelectTab::Chapter(diff);
+            let label = format!(
+                "{} ({ch_stamped}/{})",
+                localized_soko_difficulty(lang, diff),
+                ch_levels.len()
+            );
+            let btn = if active {
+                button(text(label).size(ts.caption + 1.0))
+                    .padding([8, 14])
+                    .style(theme::active_pill_button_mat(mat))
+                    .on_press(Message::SokoSelectTab(SokoSelectTab::Chapter(diff)))
+            } else {
+                button(text(label).size(ts.caption + 1.0))
+                    .padding([8, 14])
+                    .style(theme::secondary_button_mat(mat))
+                    .on_press(Message::SokoSelectTab(SokoSelectTab::Chapter(diff)))
+            };
+            tab_row = tab_row.push(btn);
         }
 
-        let center = column![
-            text(SokoI18n::t(lang, SokoI18nKey::SelectLevel))
-                .size(ts.h1)
-                .color(p.ink_primary),
-            grid,
-        ]
-        .spacing(16)
-        .align_x(Alignment::Center);
+        let pack_level_count: usize = self.soko_packs.iter().map(|pk| pk.levels.len()).sum();
+        let packs_tab_label = format!("{} ({pack_level_count})", SokoI18n::t(lang, SokoI18nKey::CustomPacks));
+        let packs_active = self.soko_select_tab == SokoSelectTab::CustomPacks;
+        let packs_tab_btn = if packs_active {
+            button(text(packs_tab_label).size(ts.caption + 1.0))
+                .padding([8, 14])
+                .style(theme::active_pill_button_mat(mat))
+                .on_press(Message::SokoSelectTab(SokoSelectTab::CustomPacks))
+        } else {
+            button(text(packs_tab_label).size(ts.caption + 1.0))
+                .padding([8, 14])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::SokoSelectTab(SokoSelectTab::CustomPacks))
+        };
+        tab_row = tab_row.push(packs_tab_btn);
+
+        let tab_body: Element<'_, Message> = match self.soko_select_tab {
+            SokoSelectTab::Chapter(diff) => {
+                let levels = diff.levels_in();
+                let chapter_total = levels.len();
+                let tier_name = localized_soko_difficulty(lang, diff);
+                let mut grid = column![].spacing(12).align_x(Alignment::Center);
+
+                for (chunk_idx, chunk) in levels.chunks(3).enumerate() {
+                    let mut row_w = row![].spacing(12).width(Length::Fill);
+                    for (offset, level) in chunk.iter().enumerate() {
+                        let idx = chunk_idx * 3 + offset + 1;
+                        let title = format!("{tier_name} {idx}/{chapter_total}");
+                        let par_opt = level.par();
+                        let best_opt = self.meta.best_steps(&level.key);
+                        let stamped = self.meta.profile.has_stamp(&level.key);
+                        let stars = self.meta.profile.stars.get(&level.key).copied();
+                        let met_par = matches!((par_opt, best_opt), (Some(par), Some(best)) if best <= par);
+
+                        let par_str = par_opt
+                            .map(|par| format!("{}: {par}", SokoI18n::t(lang, SokoI18nKey::Par)))
+                            .unwrap_or_default();
+                        let best_str = best_opt
+                            .map(|b| format!(" \u{00B7} {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+                            .unwrap_or_default();
+                        let detail = format!("{par_str}{best_str}");
+
+                        let mut top_line = row![].spacing(6).align_y(Alignment::Center);
+                        if stamped {
+                            top_line = top_line.push(themed_icon(
+                                UiIcon::Stamp,
+                                15.0,
+                                if met_par { p.accent_sage } else { p.accent_gold },
+                            ));
+                        }
+                        top_line = top_line
+                            .push(text(title).size(ts.body).color(p.ink_primary))
+                            .push(horizontal_space());
+                        if let Some(s) = stars {
+                            top_line = top_line.push(text(format_stars(s)).size(ts.caption + 1.0).color(p.accent_gold));
+                        }
+
+                        let card = button(
+                            column![
+                                top_line,
+                                text(detail).size(ts.caption).color(if met_par {
+                                    p.accent_sage
+                                } else {
+                                    p.ink_secondary
+                                }),
+                            ]
+                            .spacing(5)
+                            .width(Length::Fill),
+                        )
+                        .width(Length::FillPortion(1))
+                        .height(Length::Fixed(74.0))
+                        .padding([10, 14])
+                        .style(theme::card_button_mat(mat))
+                        .on_press(Message::SokoSelectLevel(level.key.clone()));
+
+                        row_w = row_w.push(card);
+                    }
+                    for _ in chunk.len()..3 {
+                        row_w = row_w.push(Space::new(Length::FillPortion(1), Length::Shrink));
+                    }
+                    grid = grid.push(row_w);
+                }
+
+                container(grid)
+                    .max_width(880.0)
+                    .width(Length::Fill)
+                    .padding(16)
+                    .style(theme::recessed_well_style_mat(mat))
+                    .into()
+            }
+            SokoSelectTab::CustomPacks => {
+                let hint_text = match (lang, self.meta.data_dir.as_deref()) {
+                    (Language::Chinese, Some(dir)) => {
+                        format!(
+                            "关卡包目录: {}  \u{00B7}  支持 .xsb / .txt / .json",
+                            dir.join("packs").display()
+                        )
+                    }
+                    (Language::English, Some(dir)) => {
+                        format!(
+                            "Packs folder: {}  \u{00B7}  Supports .xsb / .txt / .json",
+                            dir.join("packs").display()
+                        )
+                    }
+                    (Language::Chinese, None) => "将 .xsb / .txt / .json 关卡包放入 packs 目录即可加载".to_string(),
+                    (Language::English, None) => "Place .xsb / .txt / .json packs in the packs/ folder".to_string(),
+                };
+
+                let refresh_bar = row![
+                    button(text(SokoI18n::t(lang, SokoI18nKey::RefreshPacks)).size(ts.caption + 1.0))
+                        .padding([7, 16])
+                        .style(theme::secondary_button_mat(mat))
+                        .on_press(Message::SokoRefreshPacks),
+                    text(hint_text).size(ts.caption).color(p.ink_secondary),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .width(Length::Fill);
+
+                let mut packs_col = column![refresh_bar].spacing(14).width(Length::Fill);
+
+                for err in &self.soko_pack_errors {
+                    let banner = container(
+                        text(format!("{}: {err}", SokoI18n::t(lang, SokoI18nKey::PackError)))
+                            .size(ts.caption)
+                            .color(p.ink_primary),
+                    )
+                    .width(Length::Fill)
+                    .padding([8, 14])
+                    .style(theme::alert_banner_style_mat(mat));
+                    packs_col = packs_col.push(banner);
+                }
+
+                for (pack_idx, pack) in self.soko_packs.iter().enumerate() {
+                    let pack_heading = if pack_idx == 0 && pack.source_path.is_none() {
+                        format!(
+                            "{} ({} {})",
+                            SokoI18n::t(lang, SokoI18nKey::BonusPack),
+                            pack.levels.len(),
+                            I18n::t(lang, I18nKey::Levels)
+                        )
+                    } else {
+                        format!(
+                            "{} ({} {})",
+                            pack.name,
+                            pack.levels.len(),
+                            I18n::t(lang, I18nKey::Levels)
+                        )
+                    };
+
+                    let mut pack_grid = column![text(pack_heading).size(ts.h2).color(p.ink_primary)].spacing(10);
+
+                    for (chunk_idx, chunk) in pack.levels.chunks(2).enumerate() {
+                        let mut r = row![].spacing(12).width(Length::Fill);
+                        for (offset, level) in chunk.iter().enumerate() {
+                            let lvl_idx = chunk_idx * 2 + offset;
+                            let par_opt = level.par();
+                            let best_opt = self.meta.best_steps(&level.key);
+                            let stamped = self.meta.profile.has_stamp(&level.key);
+                            let stars = self.meta.profile.stars.get(&level.key).copied();
+                            let met_par = matches!((par_opt, best_opt), (Some(par), Some(best)) if best <= par);
+
+                            let title = format!("{}/{} \u{00B7} {}", lvl_idx + 1, pack.levels.len(), level.name);
+                            let par_str = par_opt
+                                .map(|par| format!("{}: {par}", SokoI18n::t(lang, SokoI18nKey::Par)))
+                                .unwrap_or_default();
+                            let best_str = best_opt
+                                .map(|b| format!(" \u{00B7} {}: {b}", SokoI18n::t(lang, SokoI18nKey::Best)))
+                                .unwrap_or_default();
+
+                            let mut top_line = row![].spacing(6).align_y(Alignment::Center);
+                            if stamped {
+                                top_line = top_line.push(themed_icon(
+                                    UiIcon::Stamp,
+                                    15.0,
+                                    if met_par { p.accent_sage } else { p.accent_gold },
+                                ));
+                            }
+                            top_line = top_line
+                                .push(text(title).size(ts.body).color(p.ink_primary))
+                                .push(horizontal_space());
+                            if let Some(s) = stars {
+                                top_line =
+                                    top_line.push(text(format_stars(s)).size(ts.caption + 1.0).color(p.accent_gold));
+                            }
+
+                            let card = button(
+                                column![
+                                    top_line,
+                                    text(format!("{par_str}{best_str}")).size(ts.caption).color(if met_par {
+                                        p.accent_sage
+                                    } else {
+                                        p.ink_secondary
+                                    }),
+                                ]
+                                .spacing(4)
+                                .width(Length::Fill),
+                            )
+                            .width(Length::FillPortion(1))
+                            .height(Length::Fixed(72.0))
+                            .padding([10, 16])
+                            .style(theme::card_button_mat(mat))
+                            .on_press(Message::SokoSelectPackLevel(pack_idx, lvl_idx));
+
+                            r = r.push(card);
+                        }
+                        if chunk.len() == 1 {
+                            r = r.push(Space::new(Length::FillPortion(1), Length::Shrink));
+                        }
+                        pack_grid = pack_grid.push(r);
+                    }
+
+                    packs_col = packs_col.push(
+                        container(pack_grid)
+                            .width(Length::Fill)
+                            .padding(14)
+                            .style(theme::recessed_well_style_mat(mat)),
+                    );
+                }
+
+                container(packs_col).max_width(880.0).width(Length::Fill).into()
+            }
+        };
+
+        let center = column![tab_row, tab_body]
+            .spacing(14)
+            .align_x(Alignment::Center)
+            .width(Length::Fill);
 
         let body = scrollable(
             container(center)
                 .width(Length::Fill)
-                .padding([8, 12])
+                .padding([6, 12])
                 .align_x(iced::alignment::Horizontal::Center),
         )
         .height(Length::Fill);
 
         let page = column![top_bar, body]
             .spacing(10)
-            .padding(16)
+            .padding([12, 16])
             .width(Length::Fill)
             .height(Length::Fill);
 
         container(page)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_sokoban_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
-        let level_title = format_soko_level_title(lang, self.sokoban.level_key());
+        let level_title = self.current_soko_level_title();
         let best_part = self
             .meta
             .best_steps(self.sokoban.level_key())
@@ -383,7 +671,7 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([6, 10])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press(Message::SokoBackToLevels);
 
         let btn_hint = button(
@@ -395,30 +683,30 @@ impl PuzzleApp {
             .align_y(Alignment::Center),
         )
         .padding([6, 10])
-        .style(theme::secondary_button(mode))
+        .style(theme::secondary_button_mat(mat))
         .on_press_maybe(if can_hint { Some(Message::SokoHint) } else { None });
 
         let btn_solve = button(text(solve_label).size(ts.toolbar))
             .padding([6, 9])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press_maybe(if can_solve { Some(Message::SokoAutoStep) } else { None });
 
         let btn_undo = button(themed_icon(UiIcon::Undo, 18.0, p.ink_primary))
             .padding([6, 8])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press(Message::SokoUndo);
 
         let btn_redo = button(themed_icon(UiIcon::Redo, 18.0, p.ink_primary))
             .padding([6, 8])
-            .style(theme::ghost_button(mode))
+            .style(theme::ghost_button_mat(mat))
             .on_press(Message::SokoRedo);
 
         let btn_reset = button(themed_icon(UiIcon::Reset, 18.0, p.accent_alert))
             .padding([6, 8])
-            .style(theme::alert_button(mode))
+            .style(theme::alert_button_mat(mat))
             .on_press(Message::SokoReset);
 
-        // Single-line playing toolbar with current level title (`入门 1/12` / `Intro 1/12`).
+        // Single-line playing toolbar with current chapter/pack level title (`入门 1/12` / `Intro 1/12`).
         let header = container(
             row![
                 btn_back,
@@ -438,7 +726,7 @@ impl PuzzleApp {
         )
         .width(Length::Fill)
         .padding([8, 10])
-        .style(theme::toolbar_strip_style(mode));
+        .style(theme::toolbar_strip_style_mat(mat));
 
         // Centered full-viewport responsive canvas (`Length::Fill` × `Length::Fill`).
         let game_canvas: Canvas<&PuzzleApp, Message> =
@@ -478,14 +766,14 @@ impl PuzzleApp {
                             .align_y(Alignment::Center),
                         )
                         .padding([5, 12])
-                        .style(theme::alert_button(mode))
+                        .style(theme::alert_button_mat(mat))
                         .on_press(Message::SokoUndo),
                     ]
                     .spacing(12)
                     .align_y(Alignment::Center),
                 )
                 .padding([6, 16])
-                .style(theme::alert_banner_style(mode)),
+                .style(theme::alert_banner_style_mat(mat)),
             )
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center);
@@ -494,11 +782,11 @@ impl PuzzleApp {
             let notice_box = if self.sokoban.hint_level > 0 {
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
                     .padding([6, 16])
-                    .style(theme::stamp_badge_style(mode))
+                    .style(theme::stamp_badge_style_mat(mat))
             } else {
                 container(text(msg.as_str()).size(ts.caption + 1.0).color(p.ink_primary))
                     .padding([6, 16])
-                    .style(theme::alert_banner_style(mode))
+                    .style(theme::alert_banner_style_mat(mat))
             };
             let banner = container(notice_box)
                 .width(Length::Fill)
@@ -511,20 +799,20 @@ impl PuzzleApp {
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode))
+            .style(theme::tabletop_page_style_mat(mat))
             .into()
     }
 
     pub(super) fn view_sokoban_won(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
-        let mode = self.meta.theme;
-        let p = theme::palette(mode);
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
         let ts = type_scale(self.meta.tier);
 
         let game_canvas: Canvas<&PuzzleApp, Message> =
             canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
 
-        let level_title = format_soko_level_title(lang, self.sokoban.level_key());
+        let level_title = self.current_soko_level_title();
         let par_opt = self.sokoban.par();
         let met_par = par_opt.is_some_and(|par| self.sokoban.steps <= par);
         let best_part = self
@@ -569,7 +857,7 @@ impl PuzzleApp {
                 .align_y(Alignment::Center),
             )
             .padding([6, 16])
-            .style(theme::stamp_badge_style(mode));
+            .style(theme::stamp_badge_style_mat(mat));
             modal_col = modal_col.push(par_badge);
         }
 
@@ -577,7 +865,7 @@ impl PuzzleApp {
             modal_col = modal_col.push(ceremony);
         }
 
-        let has_next = next_soko_level_key(self.sokoban.level_key()).is_some();
+        let has_next = self.has_soko_next_level();
         let replay_label = match lang {
             Language::Chinese => "再玩一次",
             Language::English => "Play Again",
@@ -589,14 +877,14 @@ impl PuzzleApp {
                 button(text(SokoI18n::t(lang, SokoI18nKey::NextLevel)).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 28])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::SokoNextLevel),
             );
             primary_row = primary_row.push(
                 button(text(replay_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 22])
-                    .style(theme::secondary_button(mode))
+                    .style(theme::secondary_button_mat(mat))
                     .on_press(Message::SokoReset),
             );
         } else {
@@ -604,7 +892,7 @@ impl PuzzleApp {
                 button(text(replay_label).size(ts.body))
                     .height(Length::Fixed(48.0))
                     .padding([10, 28])
-                    .style(theme::primary_button(mode))
+                    .style(theme::primary_button_mat(mat))
                     .on_press(Message::SokoReset),
             );
         }
@@ -612,11 +900,11 @@ impl PuzzleApp {
         let secondary_row = row![
             button(text(SokoI18n::t(lang, SokoI18nKey::SelectLevel)).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::secondary_button(mode))
+                .style(theme::secondary_button_mat(mat))
                 .on_press(Message::SokoBackToLevels),
             button(text(I18n::t(lang, I18nKey::BackToHome)).size(ts.caption + 1.0))
                 .padding([8, 18])
-                .style(theme::ghost_button(mode))
+                .style(theme::ghost_button_mat(mat))
                 .on_press(Message::BackToHome),
         ]
         .spacing(12)
@@ -626,46 +914,38 @@ impl PuzzleApp {
 
         let card = container(modal_col)
             .padding([26, 36])
-            .style(theme::wooden_modal_style(mode));
+            .style(theme::wooden_modal_style_mat(mat));
 
         let overlay = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
-            .style(theme::scrim_overlay_style(mode));
+            .style(theme::scrim_overlay_style_mat(mat));
 
         let base = container(game_canvas)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::tabletop_page_style(mode));
+            .style(theme::tabletop_page_style_mat(mat));
 
         stack![base, overlay].into()
     }
 }
 
 fn localized_soko_difficulty(lang: &Language, diff: SokoDifficulty) -> &'static str {
-    match diff {
-        SokoDifficulty::Intro => SokoI18n::t(lang, SokoI18nKey::Intro),
-        SokoDifficulty::Beginner => SokoI18n::t(lang, SokoI18nKey::Beginner),
-        SokoDifficulty::Intermediate => match lang {
-            Language::Chinese => "中级",
-            Language::English => "Intermediate",
-        },
-        SokoDifficulty::Advanced => match lang {
-            Language::Chinese => "高级",
-            Language::English => "Advanced",
-        },
-    }
+    SokoI18n::difficulty(lang, diff)
 }
 
-/// Format the current Sokoban level title for the playing toolbar (e.g. `入门 1/12` or `Intro 1/12`).
+/// Format the current built-in Sokoban level title per chapter
+/// (e.g. `入门 1/12`, `初级 3/14`, `中级 1/14`, `高级 14/14` or `Intro 1/12`).
 pub(super) fn format_soko_level_title(lang: &Language, level_key: &str) -> String {
     let levels = sokoban::level::library();
-    let total = levels.len();
-    if let Some((idx, level)) = levels.iter().enumerate().find(|(_, l)| l.key == level_key) {
+    if let Some(level) = levels.iter().find(|l| l.key == level_key) {
+        let chapter_levels = level.difficulty.levels_in();
+        let chapter_total = chapter_levels.len();
+        let chapter_idx = chapter_levels.iter().position(|l| l.key == level_key).unwrap_or(0) + 1;
         let tier = localized_soko_difficulty(lang, level.difficulty);
-        format!("{tier} {}/{total}", idx + 1)
+        format!("{tier} {chapter_idx}/{chapter_total}")
     } else {
         SokoI18n::t(lang, SokoI18nKey::Title).to_string()
     }
@@ -1069,5 +1349,101 @@ mod tests {
         let _ = app.update(Message::SokoUndo);
         assert!(app.sokoban.deadlocked_boxes().is_empty());
         drop(app.view());
+    }
+
+    #[test]
+    fn v04_sokoban_54_chapter_tabs_and_bonus_pack_progression() {
+        use super::super::tests::TempTestDir;
+        use crate::meta::DesktopMaterial;
+
+        // Per-chapter title formatting across all 4 chapters (54 levels total).
+        assert_eq!(sokoban::level::library().len(), 54);
+        assert_eq!(
+            format_soko_level_title(&Language::Chinese, "sokoban_intro_12"),
+            "入门 12/12"
+        );
+        assert_eq!(
+            format_soko_level_title(&Language::Chinese, "sokoban_beginner_3"),
+            "初级 3/14"
+        );
+        assert_eq!(
+            format_soko_level_title(&Language::English, "sokoban_intermediate_1"),
+            "Intermediate 1/14"
+        );
+        assert_eq!(
+            format_soko_level_title(&Language::English, "sokoban_advanced_14"),
+            "Advanced 14/14"
+        );
+
+        let mut app = fresh_app();
+        app.active_game = GameKind::Sokoban;
+        app.on_home = false;
+        app.soko_phase = SokoShellPhase::LevelSelection;
+
+        // Bundled bonus pack is always loaded at index 0 with 4 levels, even when data_dir is None.
+        assert_eq!(app.soko_packs.len(), 1);
+        assert_eq!(app.soko_packs[0].levels.len(), 4);
+        assert!(app.soko_pack_errors.is_empty());
+
+        // Switch across all 5 tabs and render cleanly across all 4 materials.
+        let tabs = [
+            SokoSelectTab::Chapter(SokoDifficulty::Intro),
+            SokoSelectTab::Chapter(SokoDifficulty::Beginner),
+            SokoSelectTab::Chapter(SokoDifficulty::Intermediate),
+            SokoSelectTab::Chapter(SokoDifficulty::Advanced),
+            SokoSelectTab::CustomPacks,
+        ];
+        for tab in tabs {
+            let _ = app.update(Message::SokoSelectTab(tab));
+            assert_eq!(app.soko_select_tab, tab);
+            drop(app.view());
+        }
+
+        // Launch bundled bonus pack level 0 and verify next-level advances within pack and stops at end.
+        let _ = app.update(Message::SokoSelectPackLevel(0, 0));
+        assert_eq!(app.soko_phase, SokoShellPhase::InGame);
+        assert_eq!(app.soko_active_pack, Some((0, 0)));
+        assert_eq!(app.sokoban.level_key(), "pack_workshop_bonus_1");
+        assert!(app.has_soko_next_level());
+
+        let _ = app.update(Message::SokoNextLevel);
+        assert_eq!(app.soko_active_pack, Some((0, 1)));
+        assert_eq!(app.sokoban.level_key(), "pack_workshop_bonus_2");
+
+        let _ = app.update(Message::SokoSelectPackLevel(0, 3));
+        assert!(!app.has_soko_next_level());
+        let _ = app.update(Message::SokoNextLevel);
+        assert_eq!(app.soko_active_pack, Some((0, 3)));
+
+        // Selecting a built-in level clears soko_active_pack.
+        let _ = app.update(Message::SokoSelectLevel("sokoban_advanced_1".into()));
+        assert_eq!(app.soko_active_pack, None);
+        assert_eq!(app.soko_select_tab, SokoSelectTab::Chapter(SokoDifficulty::Advanced));
+
+        // Temp-dir pack discovery loads valid custom packs and surfaces invalid ones as error banners.
+        let dir = TempTestDir::new("soko-packs-ui");
+        let packs_dir = dir.path().join("packs");
+        std::fs::create_dir_all(&packs_dir).unwrap();
+        std::fs::write(packs_dir.join("mini.xsb"), "; Title: Mini Push\n#####\n#@$.#\n#####\n").unwrap();
+        std::fs::write(packs_dir.join("broken.json"), "{ not valid json").unwrap();
+
+        let (packs, errors) = reload_soko_packs(Some(&dir.path()));
+        assert_eq!(packs.len(), 2, "bundled bonus + valid mini.xsb");
+        assert_eq!(errors.len(), 1, "broken.json must report a clean error");
+
+        app.meta.data_dir = Some(dir.path());
+        let _ = app.update(Message::SokoRefreshPacks);
+        assert_eq!(app.soko_packs.len(), 2);
+        assert_eq!(app.soko_pack_errors.len(), 1);
+        let _ = app.update(Message::SokoSelectTab(SokoSelectTab::CustomPacks));
+        app.soko_phase = SokoShellPhase::LevelSelection;
+        for mat in DesktopMaterial::all() {
+            app.meta.material = mat;
+            app.meta.theme = mat.theme_mode();
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
     }
 }

@@ -1,14 +1,15 @@
-// UI draw submodule: v0.3 "Sunlit Craft Workshop" procedural 2D wood canvas renderer.
+// UI draw submodule: v0.4 "Sunlit Craft Workshop" procedural 2D wood & felt canvas renderer.
 //
-// Driven by `src/ui/theme.rs` tokens for both `ThemeMode::Sunlit` (default) and
-// `ThemeMode::Walnut` (night). Uses a consistent top-left 315° natural light model,
-// true Bezier-rounded carved panels, matte Morandi water-based wood stains, recessed
-// tray slots, centered adaptive layouts, and an illustrated carved wooden Sokoban artisan.
+// Driven by `src/ui/theme.rs` tokens for all four craft desktop materials (`SunlitBirch`,
+// `WarmWalnut`, `SageFelt`, `HoneyCedar`) with full legacy `ThemeMode` delegation.
+// Uses a consistent top-left 315° natural light model, true Bezier-rounded carved panels,
+// matte Morandi water-based wood stains, carved inlaid wooden obstacle pegs (`Board.blocked`),
+// recessed tray slots, centered adaptive layouts, and an illustrated carved wooden Sokoban artisan.
 
 use iced::widget::canvas;
 use iced::{Color, Point, Size, Vector};
 
-use crate::games::memory::{Card, CardState, MemoryState};
+use crate::games::memory::{Card, CardState, MemoryState, PlayerTurn};
 use crate::games::sokoban::input as soko_input;
 use crate::games::sokoban::level::{Cell, Direction};
 use crate::games::sokoban::state::SokobanState;
@@ -17,16 +18,77 @@ use crate::games::tiling::animation::{
 };
 use crate::games::tiling::compute_tray_layout;
 use crate::games::tiling::{
-    Block, Board, GrainDirection, HintHighlight, I18n, I18nKey, NotchPos, TextureSig, TilingCanvasState, TilingState,
+    Block, Board, CreativePattern, DragState, GrainDirection, HintHighlight, I18n, I18nKey, NotchPos, PlaceAnimation,
+    TextureSig, TilingCanvasState, TilingState,
 };
 use crate::games::tiling::{
     BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, INVALID_FLASH_FRAMES, TRAY_CELL_SIZE, TRAY_COLUMNS, TRAY_COL_WIDTH,
     TRAY_OFFSET_X,
 };
-use crate::meta::{MetaState, ThemeMode};
+use crate::meta::{DesktopMaterial, MetaState, ThemeMode};
 
 use super::cjk_font;
-use super::theme::{blend_color, darken, lighten, morandi_block_color, palette, shadow_tint, with_alpha};
+use super::theme::{
+    blend_color, darken, lighten, material_for_theme_mode, morandi_block_color, palette_for_material,
+    shadow_tint_for_material, with_alpha,
+};
+
+// === Internal Zero-Overhead Canvas Abstraction (Enables Headless Render Tests) ===
+
+/// Minimal drawing surface trait statically monomorphized over `canvas::Frame` in production
+/// and an in-memory recording frame in headless unit tests.
+trait CanvasTarget {
+    fn size(&self) -> Size;
+    fn fill(&mut self, path: &canvas::Path, fill: impl Into<canvas::Fill>);
+    fn fill_rectangle(&mut self, top_left: Point, size: Size, fill: impl Into<canvas::Fill>);
+    fn stroke<'a>(&mut self, path: &canvas::Path, stroke: impl Into<canvas::Stroke<'a>>);
+    fn fill_text(&mut self, text: impl Into<canvas::Text>);
+    fn translate(&mut self, translation: Vector);
+    fn scale(&mut self, scale: f32);
+    fn with_save(&mut self, f: impl FnOnce(&mut Self));
+}
+
+impl CanvasTarget for canvas::Frame {
+    #[inline]
+    fn size(&self) -> Size {
+        canvas::Frame::size(self)
+    }
+
+    #[inline]
+    fn fill(&mut self, path: &canvas::Path, fill: impl Into<canvas::Fill>) {
+        canvas::Frame::fill(self, path, fill);
+    }
+
+    #[inline]
+    fn fill_rectangle(&mut self, top_left: Point, size: Size, fill: impl Into<canvas::Fill>) {
+        canvas::Frame::fill_rectangle(self, top_left, size, fill);
+    }
+
+    #[inline]
+    fn stroke<'a>(&mut self, path: &canvas::Path, stroke: impl Into<canvas::Stroke<'a>>) {
+        canvas::Frame::stroke(self, path, stroke);
+    }
+
+    #[inline]
+    fn fill_text(&mut self, text: impl Into<canvas::Text>) {
+        canvas::Frame::fill_text(self, text);
+    }
+
+    #[inline]
+    fn translate(&mut self, translation: Vector) {
+        canvas::Frame::translate(self, translation);
+    }
+
+    #[inline]
+    fn scale(&mut self, scale: f32) {
+        canvas::Frame::scale(self, scale);
+    }
+
+    #[inline]
+    fn with_save(&mut self, f: impl FnOnce(&mut Self)) {
+        canvas::Frame::with_save(self, f);
+    }
+}
 
 // === Geometric Helpers ===
 
@@ -98,77 +160,21 @@ fn ellipse_path(cx: f32, cy: f32, rx: f32, ry: f32) -> canvas::Path {
 
 // === Tabletop Background & Carved Wood Panels ===
 
-/// Draw the sunlit linen or warm walnut tabletop background with subtle horizontal plank seams
-/// and gentle ambient edge vignette (zero dust/dead-pixel specks).
-pub fn draw_wood_background_themed(frame: &mut canvas::Frame, width: f32, height: f32, mode: ThemeMode) {
-    let p = palette(mode);
-
-    // Subtle top-left-lit tabletop gradient across 24 smooth bands.
-    let top_color = match mode {
-        ThemeMode::Sunlit => lighten(p.tabletop_bg, 0.025),
-        ThemeMode::Walnut => lighten(p.tabletop_bg, 0.04),
-    };
-    let bottom_color = match mode {
-        ThemeMode::Sunlit => darken(p.tabletop_bg, 0.035),
-        ThemeMode::Walnut => darken(p.tabletop_bg, 0.06),
-    };
-    let bands = 24;
-    let band_h = height.max(1.0) / bands as f32;
-    for i in 0..bands {
-        let t = i as f32 / (bands - 1) as f32;
-        let col = blend_color(top_color, bottom_color, t);
-        frame.fill_rectangle(Point::new(0.0, i as f32 * band_h), Size::new(width, band_h + 1.0), col);
-    }
-
-    // Subtle horizontal tabletop wood plank seams with staggered joinery.
-    let plank_h = 88.0_f32;
-    let seam_stroke = canvas::Stroke::default()
-        .with_color(with_alpha(p.tabletop_seam, 0.72))
-        .with_width(1.1);
-    let highlight_stroke = canvas::Stroke::default()
-        .with_color(with_alpha(lighten(p.tabletop_bg, 0.12), 0.35))
-        .with_width(0.9);
-
-    let mut row_idx = 0usize;
-    let mut y = plank_h;
-    while y < height {
-        frame.stroke(
-            &canvas::Path::line(Point::new(0.0, y), Point::new(width, y)),
-            seam_stroke,
-        );
-        frame.stroke(
-            &canvas::Path::line(Point::new(0.0, y + 1.1), Point::new(width, y + 1.1)),
-            highlight_stroke,
-        );
-
-        // Staggered delicate end-joint seam every ~340px.
-        let joint_offset = ((row_idx * 137 + 90) % 280) as f32 + 70.0;
-        let mut x = joint_offset;
-        while x < width - 40.0 {
-            frame.stroke(
-                &canvas::Path::line(Point::new(x, y - plank_h), Point::new(x, y)),
-                canvas::Stroke::default()
-                    .with_color(with_alpha(p.tabletop_seam, 0.42))
-                    .with_width(1.0),
-            );
-            x += 340.0;
-        }
-        row_idx += 1;
-        y += plank_h;
-    }
-
-    // Gentle ambient edge vignette (soft warm depth around borders).
+/// Draw the ambient edge vignette around the tabletop viewport.
+fn draw_tabletop_vignette<F: CanvasTarget>(
+    frame: &mut F,
+    width: f32,
+    height: f32,
+    mat: DesktopMaterial,
+    base_alpha: f32,
+) {
     let vig_size = (width.min(height) * 0.08).clamp(18.0, 48.0);
     let vig_steps = 4;
-    let base_alpha = match mode {
-        ThemeMode::Sunlit => 0.032,
-        ThemeMode::Walnut => 0.14,
-    };
     for s in 0..vig_steps {
         let frac = 1.0 - (s as f32 / vig_steps as f32);
         let strip = vig_size * frac / vig_steps as f32;
         let offset = (s as f32 / vig_steps as f32) * vig_size;
-        let col = shadow_tint(mode, base_alpha * frac);
+        let col = shadow_tint_for_material(mat, base_alpha * frac);
         frame.fill_rectangle(Point::new(0.0, offset), Size::new(width, strip + 1.0), col);
         frame.fill_rectangle(
             Point::new(0.0, (height - offset - strip).max(0.0)),
@@ -184,14 +190,270 @@ pub fn draw_wood_background_themed(frame: &mut canvas::Frame, width: f32, height
     }
 }
 
+/// Internal material-aware tabletop background renderer (zero dust/dead-pixel specks).
+fn draw_wood_background_impl<F: CanvasTarget>(frame: &mut F, width: f32, height: f32, mat: DesktopMaterial) {
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let p = palette_for_material(mat);
+
+    // Subtle top-left-lit tabletop gradient across 24 smooth bands.
+    let (top_color, bottom_color) = match mat {
+        DesktopMaterial::SunlitBirch => (lighten(p.tabletop_bg, 0.025), darken(p.tabletop_bg, 0.035)),
+        DesktopMaterial::WarmWalnut => (lighten(p.tabletop_bg, 0.04), darken(p.tabletop_bg, 0.06)),
+        DesktopMaterial::SageFelt => (lighten(p.tabletop_bg, 0.024), darken(p.tabletop_bg, 0.032)),
+        DesktopMaterial::HoneyCedar => (lighten(p.tabletop_bg, 0.030), darken(p.tabletop_bg, 0.045)),
+    };
+    let bands = 24;
+    let band_h = height.max(1.0) / bands as f32;
+    for i in 0..bands {
+        let t = i as f32 / (bands - 1) as f32;
+        let col = blend_color(top_color, bottom_color, t);
+        frame.fill_rectangle(Point::new(0.0, i as f32 * band_h), Size::new(width, band_h + 1.0), col);
+    }
+
+    match mat {
+        DesktopMaterial::SunlitBirch | DesktopMaterial::WarmWalnut => {
+            // Subtle horizontal tabletop wood plank seams with staggered joinery.
+            let plank_h = 88.0_f32;
+            let seam_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(p.tabletop_seam, 0.72))
+                .with_width(1.1);
+            let highlight_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(lighten(p.tabletop_bg, 0.12), 0.35))
+                .with_width(0.9);
+            let joint_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(p.tabletop_seam, 0.42))
+                .with_width(1.0);
+
+            let mut row_idx = 0usize;
+            let mut y = plank_h;
+            while y < height {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(0.0, y), Point::new(width, y)),
+                    seam_stroke,
+                );
+                frame.stroke(
+                    &canvas::Path::line(Point::new(0.0, y + 1.1), Point::new(width, y + 1.1)),
+                    highlight_stroke,
+                );
+
+                // Staggered delicate end-joint seam every ~340px.
+                let joint_offset = ((row_idx * 137 + 90) % 280) as f32 + 70.0;
+                let mut x = joint_offset;
+                while x < width - 40.0 {
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(x, y - plank_h), Point::new(x, y)),
+                        joint_stroke,
+                    );
+                    x += 340.0;
+                }
+                row_idx += 1;
+                y += plank_h;
+            }
+
+            let base_alpha = if mat.is_dark() { 0.14 } else { 0.032 };
+            draw_tabletop_vignette(frame, width, height, mat, base_alpha);
+        }
+
+        DesktopMaterial::SageFelt => {
+            // Botanical woven baize felt tabletop: subtle orthogonal micro-weave grid +
+            // soft twill diagonals at low opacity + warm birch desk edge trim (ZERO specks).
+            let weave_step = 16.0_f32;
+            let ortho_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(p.tabletop_seam, 0.30))
+                .with_width(0.75);
+
+            let mut y = weave_step;
+            while y < height {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(0.0, y), Point::new(width, y)),
+                    ortho_stroke,
+                );
+                y += weave_step;
+            }
+            let mut x = weave_step;
+            while x < width {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(x, 0.0), Point::new(x, height)),
+                    ortho_stroke,
+                );
+                x += weave_step;
+            }
+
+            // Soft botanical twill diagonal sheen lines.
+            let diag_light = canvas::Stroke::default()
+                .with_color(with_alpha(lighten(p.tabletop_bg, 0.16), 0.20))
+                .with_width(0.7);
+            let diag_step = 36.0_f32;
+            let mut d = -height;
+            while d < width {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(d, 0.0), Point::new(d + height, height)),
+                    diag_light,
+                );
+                d += diag_step;
+            }
+
+            let diag_dark = canvas::Stroke::default()
+                .with_color(with_alpha(p.tabletop_seam, 0.16))
+                .with_width(0.65);
+            let mut d2 = 0.0_f32;
+            while d2 < width + height {
+                frame.stroke(
+                    &canvas::Path::line(Point::new(d2, 0.0), Point::new(d2 - height, height)),
+                    diag_dark,
+                );
+                d2 += diag_step * 2.0;
+            }
+
+            draw_tabletop_vignette(frame, width, height, mat, 0.036);
+
+            // Warm birch edge trim framing the felt mat.
+            let trim = 4.0_f32;
+            frame.fill_rectangle(Point::new(0.0, 0.0), Size::new(width, trim), p.board_frame);
+            frame.fill_rectangle(
+                Point::new(0.0, (height - trim).max(0.0)),
+                Size::new(width, trim),
+                p.board_frame,
+            );
+            frame.fill_rectangle(Point::new(0.0, 0.0), Size::new(trim, height), p.board_frame);
+            frame.fill_rectangle(
+                Point::new((width - trim).max(0.0), 0.0),
+                Size::new(trim, height),
+                p.board_frame,
+            );
+
+            let inner_trim = canvas::Stroke::default()
+                .with_color(with_alpha(p.board_frame_edge, 0.62))
+                .with_width(1.2);
+            if width > trim * 2.0 && height > trim * 2.0 {
+                frame.stroke(
+                    &rounded_rect_path(trim, trim, width - trim * 2.0, height - trim * 2.0, 4.0),
+                    inner_trim,
+                );
+            }
+        }
+
+        DesktopMaterial::HoneyCedar => {
+            // Warm amber honey-cedar planks with richer alternating plank tint +
+            // subtle curved cedar grain waves (ZERO dust specks).
+            let plank_h = 82.0_f32;
+            let light_wash = with_alpha(lighten(p.tabletop_bg, 0.08), 0.28);
+            let amber_wash = with_alpha(p.tabletop_seam, 0.30);
+            let seam_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(p.tabletop_seam, 0.82))
+                .with_width(1.15);
+            let highlight_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(lighten(p.tabletop_bg, 0.18), 0.42))
+                .with_width(0.95);
+            let joint_stroke = canvas::Stroke::default()
+                .with_color(with_alpha(p.board_frame_edge, 0.30))
+                .with_width(1.0);
+            let grain_dark = canvas::Stroke::default()
+                .with_color(with_alpha(p.board_frame_edge, 0.16))
+                .with_width(1.05)
+                .with_line_cap(canvas::LineCap::Round);
+            let grain_light = canvas::Stroke::default()
+                .with_color(with_alpha(lighten(p.tabletop_bg, 0.22), 0.20))
+                .with_width(0.9)
+                .with_line_cap(canvas::LineCap::Round);
+
+            let mut row_idx = 0usize;
+            let mut y_top = 0.0_f32;
+            while y_top < height {
+                let wash = if row_idx % 2 == 0 { light_wash } else { amber_wash };
+                frame.fill_rectangle(Point::new(0.0, y_top), Size::new(width, plank_h), wash);
+
+                // Subtle curved cedar grain waves spanning across each plank.
+                let span = 240.0_f32;
+                let phase_sign = if row_idx % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+                let g1_y = y_top + plank_h * 0.32;
+                let g2_y = y_top + plank_h * 0.68;
+
+                let wave1 = canvas::Path::new(|b| {
+                    b.move_to(Point::new(0.0, g1_y));
+                    let mut x = 0.0_f32;
+                    let mut seg = 0usize;
+                    while x < width {
+                        let next_x = (x + span).min(width);
+                        let mid_x = (x + next_x) * 0.5;
+                        let amp = if seg % 2 == 0 { 2.4 } else { -2.4 } * phase_sign;
+                        b.quadratic_curve_to(Point::new(mid_x, g1_y + amp), Point::new(next_x, g1_y));
+                        x = next_x;
+                        seg += 1;
+                    }
+                });
+                let wave2 = canvas::Path::new(|b| {
+                    b.move_to(Point::new(0.0, g2_y));
+                    let mut x = 0.0_f32;
+                    let mut seg = 0usize;
+                    while x < width {
+                        let next_x = (x + span).min(width);
+                        let mid_x = (x + next_x) * 0.5;
+                        let amp = if seg % 2 == 0 { -1.8 } else { 1.8 } * phase_sign;
+                        b.quadratic_curve_to(Point::new(mid_x, g2_y + amp), Point::new(next_x, g2_y));
+                        x = next_x;
+                        seg += 1;
+                    }
+                });
+                frame.stroke(&wave1, grain_dark);
+                frame.stroke(&wave2, grain_light);
+
+                let y_bot = y_top + plank_h;
+                if y_bot < height {
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(0.0, y_bot), Point::new(width, y_bot)),
+                        seam_stroke,
+                    );
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(0.0, y_bot + 1.15), Point::new(width, y_bot + 1.15)),
+                        highlight_stroke,
+                    );
+                }
+
+                // Staggered cedar end-joint seam every ~320px.
+                let joint_offset = ((row_idx * 149 + 76) % 260) as f32 + 64.0;
+                let mut jx = joint_offset;
+                while jx < width - 36.0 {
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(jx, y_top), Point::new(jx, y_bot.min(height))),
+                        joint_stroke,
+                    );
+                    jx += 320.0;
+                }
+
+                row_idx += 1;
+                y_top = y_bot;
+            }
+
+            draw_tabletop_vignette(frame, width, height, mat, 0.040);
+        }
+    }
+}
+
+/// Draw the craft tabletop background for any `DesktopMaterial`:
+/// - `SunlitBirch` / `WarmWalnut`: warm horizontal wooden plank seams
+/// - `SageFelt`: botanical woven baize felt micro-weave + warm birch edge trim
+/// - `HoneyCedar`: warm amber cedar planks with alternating tint + curved grain waves
+pub fn draw_wood_background_material(frame: &mut canvas::Frame, width: f32, height: f32, mat: DesktopMaterial) {
+    draw_wood_background_impl(frame, width, height, mat);
+}
+
+/// Draw the sunlit linen or warm walnut tabletop background with subtle horizontal plank seams
+/// and gentle ambient edge vignette (zero dust/dead-pixel specks).
+pub fn draw_wood_background_themed(frame: &mut canvas::Frame, width: f32, height: f32, mode: ThemeMode) {
+    draw_wood_background_material(frame, width, height, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` tabletop background (delegates to `draw_wood_background_themed`).
 pub fn draw_wood_background(frame: &mut canvas::Frame, width: f32, height: f32) {
     draw_wood_background_themed(frame, width, height, ThemeMode::Sunlit);
 }
 
-/// Rounded carved wooden frame + soft drop shadow + recessed inner play well.
-pub fn draw_wood_panel_themed(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32, mode: ThemeMode) {
-    let p = palette(mode);
+/// Internal material-aware rounded carved wooden frame + soft drop shadow + recessed inner well.
+fn draw_wood_panel_impl<F: CanvasTarget>(frame: &mut F, x: f32, y: f32, w: f32, h: f32, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
     let pad = 10.0;
     let outer_x = x - pad;
     let outer_y = y - pad;
@@ -201,14 +463,15 @@ pub fn draw_wood_panel_themed(frame: &mut canvas::Frame, x: f32, y: f32, w: f32,
     let inner_r = 6.0;
 
     // Soft 3-layer drop shadow shifted down-right under 315° top-left natural light.
-    let shadow_layers: [(f32, f32, f32); 3] = match mode {
-        ThemeMode::Sunlit => [(1.5, 4.0, 0.14), (2.5, 8.0, 0.08), (3.5, 13.0, 0.04)],
-        ThemeMode::Walnut => [(2.0, 4.0, 0.30), (3.0, 9.0, 0.16), (4.0, 14.0, 0.08)],
+    let shadow_layers: [(f32, f32, f32); 3] = if mat.is_dark() {
+        [(2.0, 4.0, 0.30), (3.0, 9.0, 0.16), (4.0, 14.0, 0.08)]
+    } else {
+        [(1.5, 4.0, 0.14), (2.5, 8.0, 0.08), (3.5, 13.0, 0.04)]
     };
     for (ox, oy, alpha) in shadow_layers {
         frame.fill(
             &rounded_rect_path(outer_x + ox, outer_y + oy, outer_w, outer_h, outer_r),
-            shadow_tint(mode, alpha),
+            shadow_tint_for_material(mat, alpha),
         );
     }
 
@@ -279,7 +542,7 @@ pub fn draw_wood_panel_themed(frame: &mut canvas::Frame, x: f32, y: f32, w: f32,
 
     // Inner recessed lip shadow (top & left) + gentle bounce light (bottom & right).
     let inner_shadow = canvas::Stroke::default()
-        .with_color(shadow_tint(mode, if mode == ThemeMode::Sunlit { 0.22 } else { 0.45 }))
+        .with_color(shadow_tint_for_material(mat, if mat.is_dark() { 0.45 } else { 0.22 }))
         .with_width(1.8)
         .with_line_cap(canvas::LineCap::Round);
     frame.stroke(
@@ -311,6 +574,16 @@ pub fn draw_wood_panel_themed(frame: &mut canvas::Frame, x: f32, y: f32, w: f32,
     );
 }
 
+/// Rounded carved wooden frame + soft drop shadow + recessed inner play well parameterized by `DesktopMaterial`.
+pub fn draw_wood_panel_material(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32, mat: DesktopMaterial) {
+    draw_wood_panel_impl(frame, x, y, w, h, mat);
+}
+
+/// Rounded carved wooden frame + soft drop shadow + recessed inner play well.
+pub fn draw_wood_panel_themed(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32, mode: ThemeMode) {
+    draw_wood_panel_material(frame, x, y, w, h, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` rounded wood panel (delegates to `draw_wood_panel_themed`).
 pub fn draw_wood_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32) {
     draw_wood_panel_themed(frame, x, y, w, h, ThemeMode::Sunlit);
@@ -318,11 +591,9 @@ pub fn draw_wood_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32
 
 // === Matte Morandi Wooden Block Cell ===
 
-/// Rounded matte wood block cell with top-left chamfer highlight, subtle bottom depth edge,
-/// organic curved wood grain, knots, and corner notch (preserving triple color-blind redundancy
-/// with zero harsh plastic horizontal split).
-pub fn draw_wood_cell(
-    frame: &mut canvas::Frame,
+/// Internal zero-allocation wood cell renderer.
+fn draw_wood_cell_impl<F: CanvasTarget>(
+    frame: &mut F,
     x: f32,
     y: f32,
     size: f32,
@@ -478,12 +749,128 @@ pub fn draw_wood_cell(
     }
 }
 
+/// Rounded matte wood block cell with top-left chamfer highlight, subtle bottom depth edge,
+/// organic curved wood grain, knots, and corner notch (preserving triple color-blind redundancy
+/// with zero harsh plastic horizontal split and zero heap allocations per frame).
+pub fn draw_wood_cell(
+    frame: &mut canvas::Frame,
+    x: f32,
+    y: f32,
+    size: f32,
+    base_color: Color,
+    texture_sig: TextureSig,
+) {
+    draw_wood_cell_impl(frame, x, y, size, base_color, texture_sig);
+}
+
+/// Draw a tactile carved dark-wood inlaid obstacle plug (`Board.blocked`) with a
+/// rounded chamfered body, crisp 315° top-left highlight bevel, recessed inlay groove,
+/// and centered brass/hardwood dowel dot — unmistakably non-playable vs empty slots
+/// and distinct from colorful Morandi pieces.
+fn draw_blocked_cell<F: CanvasTarget>(frame: &mut F, x: f32, y: f32, size: f32, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
+    let inset = (size * 0.035).clamp(1.2, 2.0);
+    let ix = x + inset;
+    let iy = y + inset;
+    let is = (size - inset * 2.0).max(4.0);
+    let rad = (is * 0.14).clamp(2.5, 5.5);
+    let depth = (size * 0.038).clamp(1.0, 2.0);
+
+    let (plug_fill, recess_fill, border_col, bevel_col, dowel_ring, dowel_fill, dowel_glint) = if mat.is_dark() {
+        (
+            darken(p.board_frame_edge, 0.42),
+            darken(p.board_frame_edge, 0.56),
+            with_alpha(p.board_frame, 0.72),
+            with_alpha(lighten(p.board_frame, 0.22), 0.50),
+            darken(p.board_frame_edge, 0.70),
+            blend_color(p.accent_gold, p.board_frame, 0.30),
+            with_alpha(lighten(p.accent_gold, 0.42), 0.65),
+        )
+    } else {
+        (
+            darken(p.board_frame_edge, 0.22),
+            darken(p.board_frame_edge, 0.34),
+            darken(p.board_frame_edge, 0.46),
+            with_alpha(lighten(p.board_frame, 0.36), 0.58),
+            darken(p.board_frame_edge, 0.54),
+            blend_color(p.accent_gold, p.board_frame, 0.42),
+            with_alpha(lighten(p.accent_gold, 0.48), 0.72),
+        )
+    };
+
+    // Subtle bottom depth shadow lip.
+    frame.fill(
+        &rounded_rect_path(ix, iy + depth, is, is, rad),
+        shadow_tint_for_material(mat, if mat.is_dark() { 0.48 } else { 0.26 }),
+    );
+
+    // Main carved dark-wood inlaid plug body.
+    let plug_path = rounded_rect_path(ix, iy, is, is, rad);
+    frame.fill(&plug_path, plug_fill);
+
+    // Crisp top-left 315° highlight bevel along outer rim.
+    let r_pad = rad * 0.85;
+    if is > r_pad * 2.2 {
+        frame.stroke(
+            &canvas::Path::line(Point::new(ix + r_pad, iy + 1.2), Point::new(ix + is - r_pad, iy + 1.2)),
+            canvas::Stroke::default()
+                .with_color(bevel_col)
+                .with_width(1.6)
+                .with_line_cap(canvas::LineCap::Round),
+        );
+        frame.stroke(
+            &canvas::Path::line(Point::new(ix + 1.2, iy + r_pad), Point::new(ix + 1.2, iy + is - r_pad)),
+            canvas::Stroke::default()
+                .with_color(with_alpha(bevel_col, bevel_col.a * 0.75))
+                .with_width(1.3)
+                .with_line_cap(canvas::LineCap::Round),
+        );
+    }
+
+    // Outer chamfer border.
+    frame.stroke(
+        &plug_path,
+        canvas::Stroke::default().with_color(border_col).with_width(1.3),
+    );
+
+    // Inner chamfered recessed wooden inlay bevel.
+    let inner_inset = (is * 0.14).clamp(3.0, 6.0);
+    let inner_s = (is - inner_inset * 2.0).max(2.0);
+    let inner_path = rounded_rect_path(
+        ix + inner_inset,
+        iy + inner_inset,
+        inner_s,
+        inner_s,
+        (rad * 0.6).max(1.5),
+    );
+    frame.fill(&inner_path, recess_fill);
+    frame.stroke(
+        &inner_path,
+        canvas::Stroke::default()
+            .with_color(with_alpha(border_col, 0.72))
+            .with_width(1.0),
+    );
+
+    // Centered brass / hardwood dowel peg dot.
+    let center = Point::new(ix + is * 0.5, iy + is * 0.5);
+    let peg_r = (is * 0.115).clamp(2.4, 4.6);
+    frame.fill(&canvas::Path::circle(center, peg_r + 1.0), dowel_ring);
+    frame.fill(&canvas::Path::circle(center, peg_r), dowel_fill);
+    frame.fill(
+        &canvas::Path::circle(
+            Point::new(center.x - peg_r * 0.28, center.y - peg_r * 0.28),
+            (peg_r * 0.34).max(0.9),
+        ),
+        dowel_glint,
+    );
+}
+
 // === Tiling Puzzle Centered Layout & Scene Rendering ===
 
 /// Resolved centered transform mapping canonical Tiling space (`BOARD_OFFSET_X`, `CELL_SIZE`,
 /// `tray_start_x`) into the live canvas viewport without clipping or dead voids.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) centered tiling canvas & hit-testing.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) centered tiling canvas & hit-testing.
 pub struct TilingSceneLayout {
     pub scale: f32,
     pub offset_x: f32,
@@ -494,7 +881,7 @@ pub struct TilingSceneLayout {
     pub tray_size: Size,
 }
 
-#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) centered tiling input transform.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) centered tiling input transform.
 impl TilingSceneLayout {
     /// Convert a canvas-local pixel coordinate into canonical Tiling coordinate space.
     pub fn canvas_to_tiling(&self, p: Point) -> Point {
@@ -508,7 +895,7 @@ impl TilingSceneLayout {
 }
 
 /// Compute a centered, balanced workbench layout for Tiling's board + recessed tray inside `bounds`.
-#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) centered tiling scene & hit-testing.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) centered tiling scene & hit-testing.
 pub fn compute_tiling_scene_layout(board: &Board, tray_blocks: &[(usize, Block)], bounds: Size) -> TilingSceneLayout {
     let board_w = board.active_cols.max(1) as f32 * CELL_SIZE;
     let board_h = board.rows.max(1) as f32 * CELL_SIZE;
@@ -550,10 +937,130 @@ pub fn compute_tiling_scene_layout(board: &Board, tray_blocks: &[(usize, Block)]
     }
 }
 
-/// Draw the complete centered Tiling workbench (board, recessed slots, creative targets,
-/// optional zero-text Lv1 starter ghost cue, hints, recessed tray with selected-block amber halo,
-/// drag preview, corner inlays, and win feedback).
-#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) Tiling screen.
+/// Internal material-aware Tiling workbench renderer shared across all public entrypoints.
+#[allow(clippy::too_many_arguments)]
+fn draw_tiling_scene_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    tray_blocks: &[(usize, Block)],
+    state: &TilingCanvasState,
+    dragging: Option<&DragState>,
+    hint: Option<&HintHighlight>,
+    creative: Option<&CreativePattern>,
+    place_anim: Option<&PlaceAnimation>,
+    win_anim: Option<&WinAnimation>,
+    starter_guide: Option<&[(usize, usize)]>,
+    selected_block: Option<usize>,
+    tray_label: Option<(&str, iced::Font)>,
+    elapsed_secs: f64,
+    mat: DesktopMaterial,
+) -> TilingSceneLayout {
+    let layout = compute_tiling_scene_layout(board, tray_blocks, frame.size());
+    let board_w = board.active_cols as f32 * CELL_SIZE;
+    let board_h = board.rows as f32 * CELL_SIZE;
+    let tray_x = BOARD_OFFSET_X + board_w + TRAY_OFFSET_X;
+
+    frame.with_save(|frame| {
+        frame.translate(Vector::new(layout.offset_x, layout.offset_y));
+        frame.scale(layout.scale);
+
+        draw_wood_panel_impl(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, mat);
+        draw_board_cells_impl(frame, board, mat);
+        draw_creative_pattern_impl(frame, board, creative, mat);
+        draw_grid_lines_impl(frame, board, mat);
+
+        if let Some(ghost_cells) = starter_guide {
+            draw_starter_guide_overlay(frame, ghost_cells, board, elapsed_secs, mat);
+        }
+
+        draw_invalid_flash_impl(frame, state, board, mat);
+        draw_place_animation_impl(frame, board, place_anim, mat);
+
+        if let Some(hint) = hint {
+            draw_hint_highlight_impl(frame, hint, mat);
+        }
+
+        if let Some(sel_id) = selected_block {
+            draw_selected_board_block_halo(frame, board, sel_id, mat);
+        }
+
+        draw_tray_impl(frame, board, tray_blocks, hint, tray_label, tray_x, selected_block, mat);
+        draw_drag_preview_impl(frame, board, dragging, mat);
+        draw_win_feedback_impl(frame, board, win_anim, mat);
+    });
+
+    layout
+}
+
+/// Draw the complete centered Tiling workbench parameterized by `DesktopMaterial` and explicit
+/// scene components (supports obstacle boards, creative patterns, hints, animations, and starter guides).
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn draw_tiling_scene_material(
+    frame: &mut canvas::Frame,
+    board: &Board,
+    tray_blocks: &[(usize, Block)],
+    state: &TilingCanvasState,
+    dragging: Option<&DragState>,
+    hint: Option<&HintHighlight>,
+    creative: Option<&CreativePattern>,
+    place_anim: Option<&PlaceAnimation>,
+    win_anim: Option<&WinAnimation>,
+    starter_guide: Option<&[(usize, usize)]>,
+    selected_block: Option<usize>,
+    mat: DesktopMaterial,
+) -> TilingSceneLayout {
+    draw_tiling_scene_impl(
+        frame,
+        board,
+        tray_blocks,
+        state,
+        dragging,
+        hint,
+        creative,
+        place_anim,
+        win_anim,
+        starter_guide,
+        selected_block,
+        None,
+        0.55,
+        mat,
+    )
+}
+
+/// Draw the complete centered Tiling workbench from `&TilingState` and `&MetaState` with
+/// localized Tray header and live starter-guide pulse, parameterized by `DesktopMaterial`.
+#[allow(dead_code)]
+pub fn draw_tiling_scene_for_material(
+    frame: &mut canvas::Frame,
+    tiling: &TilingState,
+    canvas_state: &TilingCanvasState,
+    meta: &MetaState,
+    mat: DesktopMaterial,
+    starter_ghost: Option<&[(usize, usize)]>,
+    selected_block: Option<usize>,
+) -> TilingSceneLayout {
+    let label = I18n::t(&meta.language, I18nKey::Tray);
+    let font = cjk_font(meta.cjk_available);
+    draw_tiling_scene_impl(
+        frame,
+        &tiling.board,
+        &tiling.tray_blocks,
+        canvas_state,
+        tiling.dragging.as_ref(),
+        tiling.hint_highlight.as_ref(),
+        tiling.creative_pattern.as_ref(),
+        tiling.place_anim.as_ref(),
+        tiling.win_anim.as_ref(),
+        starter_ghost,
+        selected_block,
+        Some((label, font)),
+        tiling.elapsed_secs,
+        mat,
+    )
+}
+
+/// Draw the complete centered Tiling workbench in legacy `ThemeMode` (`Sunlit` / `Walnut`).
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) Tiling screen.
 pub fn draw_tiling_scene_themed(
     frame: &mut canvas::Frame,
     tiling: &TilingState,
@@ -563,57 +1070,30 @@ pub fn draw_tiling_scene_themed(
     starter_ghost: Option<&[(usize, usize)]>,
     selected_block: Option<usize>,
 ) -> TilingSceneLayout {
-    let layout = compute_tiling_scene_layout(&tiling.board, &tiling.tray_blocks, frame.size());
-    let board = &tiling.board;
-    let board_w = board.active_cols as f32 * CELL_SIZE;
-    let board_h = board.rows as f32 * CELL_SIZE;
-    let tray_x = tiling.tray_start_x();
-
-    frame.with_save(|frame| {
-        frame.translate(Vector::new(layout.offset_x, layout.offset_y));
-        frame.scale(layout.scale);
-
-        draw_wood_panel_themed(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, mode);
-        draw_board_cells_themed(frame, board, mode);
-        draw_creative_pattern_themed(frame, tiling, mode);
-        draw_grid_lines_themed(frame, board, mode);
-
-        if let Some(ghost_cells) = starter_ghost {
-            draw_starter_ghost_cue(frame, ghost_cells, board, tiling.elapsed_secs, mode);
-        }
-
-        draw_invalid_flash_themed(frame, canvas_state, board, mode);
-        draw_place_animation_themed(frame, tiling, mode);
-
-        if let Some(ref hint) = tiling.hint_highlight {
-            draw_hint_highlight_themed(frame, hint, mode);
-        }
-
-        if let Some(sel_id) = selected_block {
-            draw_selected_board_block_halo(frame, board, sel_id, mode);
-        }
-
-        draw_tray_themed(frame, tiling, meta, tray_x, selected_block, mode);
-        draw_drag_preview_themed(frame, tiling, mode);
-        draw_win_feedback_themed(frame, tiling, mode);
-    });
-
-    layout
+    draw_tiling_scene_for_material(
+        frame,
+        tiling,
+        canvas_state,
+        meta,
+        material_for_theme_mode(mode),
+        starter_ghost,
+        selected_block,
+    )
 }
 
 /// Draw a gentle pulsing golden dashed outline on the board showing where the first piece fits
-/// (zero-text self-teaching Lv1 starter cue).
-fn draw_starter_ghost_cue(
-    frame: &mut canvas::Frame,
+/// (zero-text self-teaching starter cue). Cleanly skips permanent obstacle cells (`Board.blocked`).
+fn draw_starter_guide_overlay<F: CanvasTarget>(
+    frame: &mut F,
     cells: &[(usize, usize)],
     board: &Board,
     elapsed_secs: f64,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) {
     if cells.is_empty() {
         return;
     }
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let pulse = 0.72 + 0.28 * (elapsed_secs as f32 * 2.8).sin().abs();
     let fill = with_alpha(p.accent_gold, 0.16 * pulse);
     let dash_stroke = canvas::Stroke {
@@ -629,7 +1109,7 @@ fn draw_starter_ghost_cue(
     let dot_color = with_alpha(p.accent_gold, 0.65 * pulse);
 
     for &(r, c) in cells {
-        if r >= board.rows || c >= board.active_cols || board.grid[r][c].is_some() {
+        if r >= board.rows || c >= board.active_cols || board.is_blocked(r, c) || board.grid[r][c].is_some() {
             continue;
         }
         let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
@@ -645,11 +1125,16 @@ fn draw_starter_ghost_cue(
 }
 
 /// Draw a warm golden selection halo around a placed board block when it is selected for Rotate/Flip.
-fn draw_selected_board_block_halo(frame: &mut canvas::Frame, board: &Board, block_id: usize, mode: ThemeMode) {
+fn draw_selected_board_block_halo<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    block_id: usize,
+    mat: DesktopMaterial,
+) {
     let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) else {
         return;
     };
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let glow = with_alpha(p.accent_gold, 0.22);
     let ring = canvas::Stroke::default()
         .with_color(with_alpha(p.accent_gold, 0.92))
@@ -668,11 +1153,12 @@ fn draw_selected_board_block_halo(frame: &mut canvas::Frame, board: &Board, bloc
     }
 }
 
-/// Draw board cells (matte Morandi wooden blocks and hand-milled recessed empty slots).
-pub fn draw_board_cells_themed(frame: &mut canvas::Frame, board: &Board, mode: ThemeMode) {
-    let p = palette(mode);
+/// Internal material-aware board cell renderer (carved obstacle pegs, placed Morandi wood
+/// pieces, and hand-milled recessed empty slots).
+fn draw_board_cells_impl<F: CanvasTarget>(frame: &mut F, board: &Board, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
     let groove_shadow = canvas::Stroke::default()
-        .with_color(shadow_tint(mode, if mode == ThemeMode::Sunlit { 0.14 } else { 0.34 }))
+        .with_color(shadow_tint_for_material(mat, if mat.is_dark() { 0.34 } else { 0.14 }))
         .with_width(1.1)
         .with_line_cap(canvas::LineCap::Round);
     let groove_light = canvas::Stroke::default()
@@ -684,11 +1170,15 @@ pub fn draw_board_cells_themed(frame: &mut canvas::Frame, board: &Board, mode: T
         for c in 0..board.active_cols {
             let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
             let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+            if board.is_blocked(r, c) {
+                draw_blocked_cell(frame, x, y, CELL_SIZE, mat);
+                continue;
+            }
             match board.grid[r][c] {
                 Some(block_id) => {
                     if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) {
                         let color = morandi_block_color(pb.block.block_type);
-                        draw_wood_cell(frame, x, y, CELL_SIZE, color, Block::texture_sig(pb.block.block_type));
+                        draw_wood_cell_impl(frame, x, y, CELL_SIZE, color, Block::texture_sig(pb.block.block_type));
                     }
                 }
                 None => {
@@ -717,36 +1207,67 @@ pub fn draw_board_cells_themed(frame: &mut canvas::Frame, board: &Board, mode: T
     }
 }
 
+/// Draw board cells (carved inlaid wooden obstacle pegs, matte Morandi wooden blocks,
+/// and hand-milled recessed empty slots) parameterized by `DesktopMaterial`.
+pub fn draw_board_cells_material(frame: &mut canvas::Frame, board: &Board, mat: DesktopMaterial) {
+    draw_board_cells_impl(frame, board, mat);
+}
+
+/// Draw board cells in legacy `ThemeMode`.
+pub fn draw_board_cells_themed(frame: &mut canvas::Frame, board: &Board, mode: ThemeMode) {
+    draw_board_cells_material(frame, board, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` board cell renderer.
 pub fn draw_board_cells(frame: &mut canvas::Frame, board: &Board) {
     draw_board_cells_themed(frame, board, ThemeMode::Sunlit);
 }
 
-/// Draw subtle recessed grid divider grooves across the active board area.
-pub fn draw_grid_lines_themed(frame: &mut canvas::Frame, board: &Board, mode: ThemeMode) {
-    let p = palette(mode);
-    let board_w = board.active_cols as f32 * CELL_SIZE;
-    let board_h = board.rows as f32 * CELL_SIZE;
+/// Internal material-aware grid divider groove renderer (cleanly skips dividers adjacent to
+/// carved obstacle cells so blocked plugs sit flush in the board).
+fn draw_grid_lines_impl<F: CanvasTarget>(frame: &mut F, board: &Board, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
     let stroke = canvas::Stroke::default()
-        .with_color(with_alpha(
-            p.board_frame_edge,
-            if mode == ThemeMode::Sunlit { 0.24 } else { 0.36 },
-        ))
+        .with_color(with_alpha(p.board_frame_edge, if mat.is_dark() { 0.36 } else { 0.24 }))
         .with_width(0.75);
+
     for r in 1..board.rows {
         let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-        frame.stroke(
-            &canvas::Path::line(Point::new(BOARD_OFFSET_X, y), Point::new(BOARD_OFFSET_X + board_w, y)),
-            stroke,
-        );
+        for c in 0..board.active_cols {
+            if board.is_blocked(r - 1, c) || board.is_blocked(r, c) {
+                continue;
+            }
+            let x0 = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+            frame.stroke(
+                &canvas::Path::line(Point::new(x0, y), Point::new(x0 + CELL_SIZE, y)),
+                stroke,
+            );
+        }
     }
+
     for c in 1..board.active_cols {
         let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
-        frame.stroke(
-            &canvas::Path::line(Point::new(x, BOARD_OFFSET_Y), Point::new(x, BOARD_OFFSET_Y + board_h)),
-            stroke,
-        );
+        for r in 0..board.rows {
+            if board.is_blocked(r, c - 1) || board.is_blocked(r, c) {
+                continue;
+            }
+            let y0 = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+            frame.stroke(
+                &canvas::Path::line(Point::new(x, y0), Point::new(x, y0 + CELL_SIZE)),
+                stroke,
+            );
+        }
     }
+}
+
+/// Draw subtle recessed grid divider grooves across playable board cells parameterized by `DesktopMaterial`.
+pub fn draw_grid_lines_material(frame: &mut canvas::Frame, board: &Board, mat: DesktopMaterial) {
+    draw_grid_lines_impl(frame, board, mat);
+}
+
+/// Draw subtle recessed grid divider grooves across the active board area.
+pub fn draw_grid_lines_themed(frame: &mut canvas::Frame, board: &Board, mode: ThemeMode) {
+    draw_grid_lines_material(frame, board, material_for_theme_mode(mode));
 }
 
 /// Default `Sunlit` board grid lines.
@@ -754,10 +1275,15 @@ pub fn draw_grid_lines(frame: &mut canvas::Frame, board: &Board) {
     draw_grid_lines_themed(frame, board, ThemeMode::Sunlit);
 }
 
-/// Draw transient terracotta flash over invalid placement cells.
-pub fn draw_invalid_flash_themed(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board, mode: ThemeMode) {
+/// Internal transient terracotta flash over invalid placement cells.
+fn draw_invalid_flash_impl<F: CanvasTarget>(
+    frame: &mut F,
+    state: &TilingCanvasState,
+    board: &Board,
+    mat: DesktopMaterial,
+) {
     if state.invalid_flash_remaining > 0 {
-        let p = palette(mode);
+        let p = palette_for_material(mat);
         let alpha = (state.invalid_flash_remaining as f32 / INVALID_FLASH_FRAMES as f32) * 0.42;
         let flash_color = with_alpha(p.accent_alert, alpha);
         let border = canvas::Stroke::default()
@@ -775,14 +1301,19 @@ pub fn draw_invalid_flash_themed(frame: &mut canvas::Frame, state: &TilingCanvas
     }
 }
 
+/// Draw transient terracotta flash over invalid placement cells.
+pub fn draw_invalid_flash_themed(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board, mode: ThemeMode) {
+    draw_invalid_flash_impl(frame, state, board, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` invalid placement flash.
 pub fn draw_invalid_flash(frame: &mut canvas::Frame, state: &TilingCanvasState, board: &Board) {
     draw_invalid_flash_themed(frame, state, board, ThemeMode::Sunlit);
 }
 
-/// Draw tiered hint highlights on the board (L1 warm gold region glow, L3 exact Morandi preview).
-pub fn draw_hint_highlight_themed(frame: &mut canvas::Frame, hint: &HintHighlight, mode: ThemeMode) {
-    let p = palette(mode);
+/// Internal tiered hint highlight renderer on the board.
+fn draw_hint_highlight_impl<F: CanvasTarget>(frame: &mut F, hint: &HintHighlight, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
     match hint {
         HintHighlight::Nudge { cells } => {
             let fill = with_alpha(p.accent_gold, 0.24);
@@ -798,7 +1329,7 @@ pub fn draw_hint_highlight_themed(frame: &mut canvas::Frame, hint: &HintHighligh
             }
         }
         HintHighlight::Direction { .. } => {
-            // Highlighted in `draw_tray_themed`.
+            // Highlighted in `draw_tray_impl`.
         }
         HintHighlight::Exact { block, origin, .. } => {
             let base_color = morandi_block_color(block.block_type);
@@ -821,17 +1352,27 @@ pub fn draw_hint_highlight_themed(frame: &mut canvas::Frame, hint: &HintHighligh
     }
 }
 
+/// Draw tiered hint highlights on the board (L1 warm gold region glow, L3 exact Morandi preview).
+pub fn draw_hint_highlight_themed(frame: &mut canvas::Frame, hint: &HintHighlight, mode: ThemeMode) {
+    draw_hint_highlight_impl(frame, hint, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` hint highlight.
 pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
     draw_hint_highlight_themed(frame, hint, ThemeMode::Sunlit);
 }
 
-/// Draw the board snap preview and dragged matte Morandi block following the cursor.
-pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
-    let p = palette(mode);
-    if let Some(ref drag) = tiling.dragging {
+/// Internal board snap preview and dragged matte Morandi block following cursor.
+fn draw_drag_preview_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    dragging: Option<&DragState>,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
+    if let Some(drag) = dragging {
         if let Some(snap) = drag.snap_pos {
-            let valid = tiling.board.is_valid_placement(&drag.block, snap);
+            let valid = board.is_valid_placement(&drag.block, snap);
             let (preview_fill, preview_border) = if valid {
                 let base = morandi_block_color(drag.block.block_type);
                 (with_alpha(base, 0.36), with_alpha(p.accent_sage, 0.85))
@@ -864,7 +1405,7 @@ pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState,
         let base_x = drag.cursor_pos.0 - bw / 2.0;
         let base_y = drag.cursor_pos.1 - bh / 2.0;
 
-        let shadow_color = shadow_tint(mode, if mode == ThemeMode::Sunlit { 0.22 } else { 0.40 });
+        let shadow_color = shadow_tint_for_material(mat, if mat.is_dark() { 0.40 } else { 0.22 });
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE + 4.0;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE + 6.0;
@@ -876,7 +1417,7 @@ pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState,
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
-            draw_wood_cell(
+            draw_wood_cell_impl(
                 frame,
                 x,
                 y,
@@ -886,6 +1427,16 @@ pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState,
             );
         }
     }
+}
+
+/// Draw the board snap preview and dragged matte Morandi block following the cursor.
+pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
+    draw_drag_preview_impl(
+        frame,
+        &tiling.board,
+        tiling.dragging.as_ref(),
+        material_for_theme_mode(mode),
+    );
 }
 
 /// Default `Sunlit` drag preview.
@@ -910,49 +1461,65 @@ fn compute_tray_panel_height(layout: &[(usize, f32, f32)], tray_blocks: &[(usize
     (content_bottom - panel_y).max(min_height)
 }
 
-/// Draw the multi-column recessed wooden piece tray with individual slot grooves,
-/// L2 direction hint ring, and warm amber halo around `selected_block`.
-pub fn draw_tray_themed(
-    frame: &mut canvas::Frame,
-    tiling: &TilingState,
-    meta: &MetaState,
+/// Internal multi-column recessed wooden piece tray renderer.
+#[allow(clippy::too_many_arguments)]
+fn draw_tray_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    tray_blocks: &[(usize, Block)],
+    hint: Option<&HintHighlight>,
+    tray_label: Option<(&str, iced::Font)>,
     tray_start_x: f32,
     selected_block: Option<usize>,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) {
-    let p = palette(mode);
-    let layout = compute_tray_layout(&tiling.tray_blocks, tray_start_x);
+    let p = palette_for_material(mat);
+    let layout = compute_tray_layout(tray_blocks, tray_start_x);
     let tray_w = TRAY_COL_WIDTH * TRAY_COLUMNS as f32;
-    let min_tray_h = tiling.board.rows as f32 * CELL_SIZE + 20.0;
-    let tray_h = compute_tray_panel_height(&layout, &tiling.tray_blocks, min_tray_h);
+    let min_tray_h = board.rows as f32 * CELL_SIZE + 20.0;
+    let tray_h = compute_tray_panel_height(&layout, tray_blocks, min_tray_h);
 
     // Carved rounded wooden tray well.
-    draw_wood_panel_themed(
+    draw_wood_panel_impl(
         frame,
         tray_start_x - 4.0,
         BOARD_OFFSET_Y - 6.0,
         tray_w + 8.0,
         tray_h - 4.0,
-        mode,
+        mat,
     );
 
-    // Tray header label.
-    frame.fill_text(canvas::Text {
-        content: I18n::t(&meta.language, I18nKey::Tray).to_string(),
-        position: Point::new(tray_start_x + 4.0, BOARD_OFFSET_Y - 1.0),
-        color: p.ink_secondary,
-        size: iced::Pixels(13.0),
-        font: cjk_font(meta.cjk_available),
-        ..canvas::Text::default()
-    });
+    // Tray header label (or carved wooden grip rail when rendered without MetaState).
+    if let Some((label, font)) = tray_label {
+        frame.fill_text(canvas::Text {
+            content: label.to_string(),
+            position: Point::new(tray_start_x + 4.0, BOARD_OFFSET_Y - 1.0),
+            color: p.ink_secondary,
+            size: iced::Pixels(13.0),
+            font,
+            ..canvas::Text::default()
+        });
+    } else {
+        let grip_w = 56.0;
+        let grip_x = tray_start_x + (tray_w - grip_w) * 0.5;
+        let grip_y = BOARD_OFFSET_Y + 4.0;
+        frame.fill(
+            &rounded_rect_path(grip_x, grip_y, grip_w, 4.5, 2.2),
+            with_alpha(p.board_frame_edge, 0.36),
+        );
+        frame.fill(
+            &canvas::Path::circle(Point::new(tray_start_x + tray_w * 0.5, grip_y + 2.25), 1.6),
+            with_alpha(p.accent_gold, 0.65),
+        );
+    }
 
-    let dir_target = match tiling.hint_highlight {
-        Some(HintHighlight::Direction { block_id, .. }) => Some(block_id),
+    let dir_target = match hint {
+        Some(HintHighlight::Direction { block_id, .. }) => Some(*block_id),
         _ => None,
     };
 
     for (id, bx, by) in &layout {
-        if let Some((_, block)) = tiling.tray_blocks.iter().find(|(bid, _)| bid == id) {
+        if let Some((_, block)) = tray_blocks.iter().find(|(bid, _)| bid == id) {
             let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
             let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
             let min_c = block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
@@ -989,7 +1556,7 @@ pub fn draw_tray_themed(
             for &(r, c) in &block.cells {
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
                 let y = by + r as f32 * TRAY_CELL_SIZE;
-                draw_wood_cell(frame, x, y, TRAY_CELL_SIZE, color, sig);
+                draw_wood_cell_impl(frame, x, y, TRAY_CELL_SIZE, color, sig);
             }
 
             if Some(*id) == dir_target {
@@ -1001,32 +1568,69 @@ pub fn draw_tray_themed(
     }
 }
 
+/// Draw the multi-column recessed wooden piece tray with individual slot grooves,
+/// L2 direction hint ring, and warm amber halo around `selected_block`.
+pub fn draw_tray_themed(
+    frame: &mut canvas::Frame,
+    tiling: &TilingState,
+    meta: &MetaState,
+    tray_start_x: f32,
+    selected_block: Option<usize>,
+    mode: ThemeMode,
+) {
+    let label = I18n::t(&meta.language, I18nKey::Tray);
+    let font = cjk_font(meta.cjk_available);
+    draw_tray_impl(
+        frame,
+        &tiling.board,
+        &tiling.tray_blocks,
+        tiling.hint_highlight.as_ref(),
+        Some((label, font)),
+        tray_start_x,
+        selected_block,
+        material_for_theme_mode(mode),
+    );
+}
+
 /// Default `Sunlit` tray renderer.
 pub fn draw_tray(frame: &mut canvas::Frame, tiling: &TilingState, meta: &MetaState, tray_start_x: f32) {
     draw_tray_themed(frame, tiling, meta, tray_start_x, None, ThemeMode::Sunlit);
 }
 
-/// Draw target cell outlines for the active creative pattern.
-pub fn draw_creative_pattern_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
-    let p = palette(mode);
-    if let Some(ref pattern) = tiling.creative_pattern {
+/// Internal target cell outline renderer for the active creative pattern.
+fn draw_creative_pattern_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    creative: Option<&CreativePattern>,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
+    if let Some(pattern) = creative {
         let targets = pattern.target_cells();
         let fill_color = with_alpha(p.accent_sage, 0.24);
         let border_stroke = canvas::Stroke::default()
             .with_color(with_alpha(p.accent_sage, 0.68))
             .with_width(1.6);
         for &(r, c) in &targets {
-            if r < tiling.board.rows && c < tiling.board.active_cols {
+            if r < board.rows && c < board.active_cols && !board.is_blocked(r, c) && board.grid[r][c].is_none() {
                 let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
                 let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-                if tiling.board.grid[r][c].is_none() {
-                    let cell = rounded_rect_path(x + 2.5, y + 2.5, CELL_SIZE - 5.0, CELL_SIZE - 5.0, 5.0);
-                    frame.fill(&cell, fill_color);
-                    frame.stroke(&cell, border_stroke);
-                }
+                let cell = rounded_rect_path(x + 2.5, y + 2.5, CELL_SIZE - 5.0, CELL_SIZE - 5.0, 5.0);
+                frame.fill(&cell, fill_color);
+                frame.stroke(&cell, border_stroke);
             }
         }
     }
+}
+
+/// Draw target cell outlines for the active creative pattern.
+pub fn draw_creative_pattern_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
+    draw_creative_pattern_impl(
+        frame,
+        &tiling.board,
+        tiling.creative_pattern.as_ref(),
+        material_for_theme_mode(mode),
+    );
 }
 
 /// Default `Sunlit` creative pattern target overlay.
@@ -1034,16 +1638,16 @@ pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
     draw_creative_pattern_themed(frame, tiling, ThemeMode::Sunlit);
 }
 
-/// Draw the short bounce-glow animation when a block snaps onto the board.
-pub fn draw_place_animation_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
-    let p = palette(mode);
-    if let Some(ref anim) = tiling.place_anim {
-        if let Some(pb) = tiling
-            .board
-            .placed_blocks
-            .iter()
-            .find(|pb| pb.block_id == anim.block_id)
-        {
+/// Internal bounce-glow animation when a block snaps onto the board.
+fn draw_place_animation_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    place_anim: Option<&PlaceAnimation>,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
+    if let Some(anim) = place_anim {
+        if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == anim.block_id) {
             let progress = 1.0 - (anim.frames_remaining as f32 / 8.0);
             let scale = 1.0 + 0.08 * (1.0 - progress) * (std::f32::consts::PI * progress).sin();
             let glow_alpha = 0.28 * (1.0 - progress);
@@ -1066,19 +1670,33 @@ pub fn draw_place_animation_themed(frame: &mut canvas::Frame, tiling: &TilingSta
     }
 }
 
+/// Draw the short bounce-glow animation when a block snaps onto the board.
+pub fn draw_place_animation_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
+    draw_place_animation_impl(
+        frame,
+        &tiling.board,
+        tiling.place_anim.as_ref(),
+        material_for_theme_mode(mode),
+    );
+}
+
 /// Default `Sunlit` block-placement glow animation.
 pub fn draw_place_animation(frame: &mut canvas::Frame, tiling: &TilingState) {
     draw_place_animation_themed(frame, tiling, ThemeMode::Sunlit);
 }
 
-/// Draw the three-phase win feedback: warm golden breathing overlay → wood-shaving/sparkle
-/// particles → glowing corner wood medallions (replacing murky dark corner blobs).
-pub fn draw_win_feedback_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
-    let p = palette(mode);
-    let board_w = tiling.board.active_cols as f32 * CELL_SIZE;
-    let board_h = tiling.board.rows as f32 * CELL_SIZE;
+/// Internal three-phase win feedback renderer.
+fn draw_win_feedback_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    win_anim: Option<&WinAnimation>,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
+    let board_w = board.active_cols as f32 * CELL_SIZE;
+    let board_h = board.rows as f32 * CELL_SIZE;
 
-    let gleam_alpha = creature_eye_alpha(tiling.win_anim.as_ref());
+    let gleam_alpha = creature_eye_alpha(win_anim);
     draw_corner_medallions(
         frame,
         BOARD_OFFSET_X,
@@ -1086,10 +1704,10 @@ pub fn draw_win_feedback_themed(frame: &mut canvas::Frame, tiling: &TilingState,
         board_w,
         board_h,
         gleam_alpha,
-        mode,
+        mat,
     );
 
-    if let Some(ref anim) = tiling.win_anim {
+    if let Some(anim) = win_anim {
         match anim.phase() {
             WinPhase::Breathe => {
                 let t = anim.frame as f32 / BREATHE_END as f32;
@@ -1143,6 +1761,17 @@ pub fn draw_win_feedback_themed(frame: &mut canvas::Frame, tiling: &TilingState,
     }
 }
 
+/// Draw the three-phase win feedback: warm golden breathing overlay → wood-shaving/sparkle
+/// particles → glowing corner wood medallions (replacing murky dark corner blobs).
+pub fn draw_win_feedback_themed(frame: &mut canvas::Frame, tiling: &TilingState, mode: ThemeMode) {
+    draw_win_feedback_impl(
+        frame,
+        &tiling.board,
+        tiling.win_anim.as_ref(),
+        material_for_theme_mode(mode),
+    );
+}
+
 /// Default `Sunlit` win feedback renderer.
 pub fn draw_win_feedback(frame: &mut canvas::Frame, tiling: &TilingState) {
     draw_win_feedback_themed(frame, tiling, ThemeMode::Sunlit);
@@ -1168,16 +1797,16 @@ fn creature_eye_alpha(win_anim: Option<&WinAnimation>) -> f32 {
 
 /// Draw crisp carved wooden corner brass/leaf inlays at the 4 board frame corners,
 /// gleaming warmly with stamp gold during `WinPhase::Awaken`.
-fn draw_corner_medallions(
-    frame: &mut canvas::Frame,
+fn draw_corner_medallions<F: CanvasTarget>(
+    frame: &mut F,
     ox: f32,
     oy: f32,
     w: f32,
     h: f32,
     gleam_alpha: f32,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) {
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let inset = 4.5;
     let corners = [
         Point::new(ox - inset, oy - inset),
@@ -1288,7 +1917,7 @@ fn should_reveal_memory_card(card: &Card, index: usize, peek_target: Option<usiz
 
 /// Draw a pairwise-distinct carved nature/geometric medallion motif for `pattern_id` (0..15)
 /// in the canvas fallback (clean woodcut silhouette, zero raw `X 7` debug characters).
-fn draw_memory_motif(frame: &mut canvas::Frame, cx: f32, cy: f32, r: f32, pattern_id: usize, ink: Color) {
+fn draw_memory_motif<F: CanvasTarget>(frame: &mut F, cx: f32, cy: f32, r: f32, pattern_id: usize, ink: Color) {
     let stroke = canvas::Stroke::default()
         .with_color(ink)
         .with_width((r * 0.20).clamp(1.6, 3.0))
@@ -1492,14 +2121,24 @@ fn draw_memory_motif(frame: &mut canvas::Frame, cx: f32, cy: f32, r: f32, patter
 }
 
 /// Draw the revealed face of a memory card (warm ivory/walnut card surface + harmonized totem medallion).
-fn draw_memory_card_face(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, pattern_id: usize, mode: ThemeMode) {
-    let p = palette(mode);
+fn draw_memory_card_face<F: CanvasTarget>(
+    frame: &mut F,
+    x: f32,
+    y: f32,
+    size: f32,
+    pattern_id: usize,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
     let accent = pattern_color(pattern_id);
     let r = (size * 0.14).clamp(4.0, 11.0);
     let card_path = rounded_rect_path(x, y, size, size, r);
     let bg = blend_color(p.card_surface, accent, 0.10);
 
-    frame.fill(&rounded_rect_path(x, y + 2.0, size, size, r), shadow_tint(mode, 0.16));
+    frame.fill(
+        &rounded_rect_path(x, y + 2.0, size, size, r),
+        shadow_tint_for_material(mat, 0.16),
+    );
     frame.fill(&card_path, bg);
     frame.stroke(
         &card_path,
@@ -1515,13 +2154,12 @@ fn draw_memory_card_face(frame: &mut canvas::Frame, x: f32, y: f32, size: f32, p
     draw_memory_motif(frame, x + size * 0.5, y + size * 0.5, size * 0.28, pattern_id, accent);
 }
 
-/// Draw the full centered Memory Match card grid in `mode`.
-#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) if canvas fallback is invoked.
-pub fn draw_memory_grid_themed(frame: &mut canvas::Frame, mem: &MemoryState, mode: ThemeMode) {
+/// Internal material-aware centered Memory Match card grid renderer.
+fn draw_memory_grid_impl<F: CanvasTarget>(frame: &mut F, mem: &MemoryState, mat: DesktopMaterial) {
     let Some(layout) = compute_memory_grid_layout(mem.rows, mem.cols, frame.size()) else {
         return;
     };
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let ox = layout.offset_x;
     let oy = layout.offset_y;
     let cs = layout.card_size;
@@ -1529,7 +2167,7 @@ pub fn draw_memory_grid_themed(frame: &mut canvas::Frame, mem: &MemoryState, mod
 
     let grid_w = mem.cols as f32 * (cs + gap) - gap;
     let grid_h = mem.rows as f32 * (cs + gap) - gap;
-    draw_wood_panel_themed(frame, ox - 6.0, oy - 6.0, grid_w + 12.0, grid_h + 12.0, mode);
+    draw_wood_panel_impl(frame, ox - 6.0, oy - 6.0, grid_w + 12.0, grid_h + 12.0, mat);
 
     for (i, card) in mem.cards.iter().enumerate() {
         let row = i / mem.cols;
@@ -1537,7 +2175,7 @@ pub fn draw_memory_grid_themed(frame: &mut canvas::Frame, mem: &MemoryState, mod
         let x = ox + col as f32 * (cs + gap);
         let y = oy + row as f32 * (cs + gap);
         let revealed = should_reveal_memory_card(card, i, mem.peek_target);
-        draw_memory_card(frame, x, y, cs, card, revealed, mode);
+        draw_memory_card(frame, x, y, cs, card, revealed, mat);
 
         let r = (cs * 0.14).clamp(4.0, 11.0);
         // L1: warm gold glow over the hinted pair.
@@ -1561,31 +2199,43 @@ pub fn draw_memory_grid_themed(frame: &mut canvas::Frame, mem: &MemoryState, mod
     }
 }
 
+/// Draw the full centered Memory Match card grid parameterized by `DesktopMaterial`.
+#[allow(dead_code)]
+pub fn draw_memory_grid_material(frame: &mut canvas::Frame, mem: &MemoryState, mat: DesktopMaterial) {
+    draw_memory_grid_impl(frame, mem, mat);
+}
+
+/// Draw the full centered Memory Match card grid in legacy `ThemeMode`.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) if canvas fallback is invoked.
+pub fn draw_memory_grid_themed(frame: &mut canvas::Frame, mem: &MemoryState, mode: ThemeMode) {
+    draw_memory_grid_material(frame, mem, material_for_theme_mode(mode));
+}
+
 /// Default `Sunlit` centered Memory Match grid fallback.
 pub fn draw_memory_grid(frame: &mut canvas::Frame, mem: &MemoryState) {
     draw_memory_grid_themed(frame, mem, ThemeMode::Sunlit);
 }
 
 /// Draw a single carved wood memory card in the canvas fallback.
-fn draw_memory_card(
-    frame: &mut canvas::Frame,
+fn draw_memory_card<F: CanvasTarget>(
+    frame: &mut F,
     x: f32,
     y: f32,
     size: f32,
     card: &Card,
     revealed: bool,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) {
     if revealed {
-        draw_memory_card_face(frame, x, y, size, card.pattern_id, mode);
+        draw_memory_card_face(frame, x, y, size, card.pattern_id, mat);
         return;
     }
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let r = (size * 0.14).clamp(4.0, 11.0);
     match card.state {
         CardState::FaceDown => {
-            // Carved birch/walnut wooden card back with inlaid diamond rosette (never a plain `+`).
-            draw_wood_cell(frame, x, y, size, p.board_frame, TextureSig::plain());
+            // Carved wooden card back with inlaid diamond rosette (never a plain `+`).
+            draw_wood_cell_impl(frame, x, y, size, p.board_frame, TextureSig::plain());
             let inset = (size * 0.14).clamp(5.0, 11.0);
             let inner = rounded_rect_path(x + inset, y + inset, size - inset * 2.0, size - inset * 2.0, r * 0.55);
             frame.stroke(
@@ -1611,19 +2261,23 @@ fn draw_memory_card(
             );
         }
         CardState::FaceUp => {
-            draw_memory_card_face(frame, x, y, size, card.pattern_id, mode);
+            draw_memory_card_face(frame, x, y, size, card.pattern_id, mat);
         }
         CardState::Matched => {
-            let matched_bg = blend_color(p.board_recess, p.accent_sage, 0.18);
+            let claim_accent = match card.matched_by {
+                Some(PlayerTurn::Player1) => p.btn_primary_bg,
+                Some(PlayerTurn::Player2) | None => p.accent_sage,
+            };
+            let matched_bg = blend_color(p.board_recess, claim_accent, 0.18);
             let card_path = rounded_rect_path(x + 2.0, y + 2.0, size - 4.0, size - 4.0, r);
             frame.fill(&card_path, matched_bg);
             frame.stroke(
                 &card_path,
                 canvas::Stroke::default()
-                    .with_color(with_alpha(p.accent_sage, 0.65))
-                    .with_width(1.5),
+                    .with_color(with_alpha(claim_accent, 0.72))
+                    .with_width(1.6),
             );
-            let accent = with_alpha(p.accent_sage, 0.55);
+            let accent = with_alpha(claim_accent, 0.58);
             draw_memory_motif(
                 frame,
                 x + size * 0.5,
@@ -1650,7 +2304,7 @@ pub struct SokobanBoardLayout {
 
 impl SokobanBoardLayout {
     /// Convert a canvas-local pixel coordinate `(x, y)` into a grid `(row, col)` if inside the map.
-    #[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux`) centered Sokoban click-to-move.
+    #[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) centered Sokoban click-to-move.
     pub fn pixel_to_cell(&self, x: f32, y: f32, rows: usize, cols: usize) -> Option<(usize, usize)> {
         let bx = x - self.origin_x;
         let by = y - self.origin_y;
@@ -1706,8 +2360,8 @@ fn sokoban_arrow_geometry(cx: f32, cy: f32, dir: Direction, half_len: f32) -> (P
 }
 
 /// Draw a directional arrow centered at `(cx, cy)` pointing in `dir`, scaled to `cell_size`.
-fn draw_sokoban_direction_arrow(
-    frame: &mut canvas::Frame,
+fn draw_sokoban_direction_arrow<F: CanvasTarget>(
+    frame: &mut F,
     cx: f32,
     cy: f32,
     dir: Direction,
@@ -1739,20 +2393,32 @@ fn is_orthogonally_adjacent(player: (usize, usize), cell: (usize, usize)) -> boo
     player.0.abs_diff(cell.0) + player.1.abs_diff(cell.1) == 1
 }
 
-/// Draw a carved timber-stone Sokoban wall block with mortar joints and top-left chamfer.
-fn draw_sokoban_wall(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, r: usize, c: usize, mode: ThemeMode) {
-    let (base, mortar, highlight, grain) = match mode {
-        ThemeMode::Sunlit => (
+/// Draw a carved timber-stone Sokoban wall block harmonized with `mat`.
+fn draw_sokoban_wall<F: CanvasTarget>(frame: &mut F, x: f32, y: f32, s: f32, r: usize, c: usize, mat: DesktopMaterial) {
+    let (base, mortar, highlight, grain) = match mat {
+        DesktopMaterial::SunlitBirch => (
             Color::from_rgb(0.494, 0.376, 0.278), // warm roasted timber-stone #7E6047
             Color::from_rgb(0.322, 0.227, 0.157), // deep espresso mortar #523A28
             Color::from_rgba(0.75, 0.62, 0.48, 0.55),
             Color::from_rgba(0.26, 0.17, 0.11, 0.22),
         ),
-        ThemeMode::Walnut => (
+        DesktopMaterial::WarmWalnut => (
             Color::from_rgb(0.245, 0.176, 0.129), // deep walnut block #3E2D21
             Color::from_rgb(0.118, 0.078, 0.055), // dark shadow mortar #1E140E
             Color::from_rgba(0.47, 0.35, 0.26, 0.45),
             Color::from_rgba(0.08, 0.05, 0.03, 0.30),
+        ),
+        DesktopMaterial::SageFelt => (
+            Color::from_rgb(0.369, 0.420, 0.345), // botanical driftwood-sage stone #5E6B58
+            Color::from_rgb(0.231, 0.275, 0.220), // deep moss-bark mortar #3B4638
+            Color::from_rgba(0.68, 0.74, 0.64, 0.52),
+            Color::from_rgba(0.16, 0.22, 0.16, 0.24),
+        ),
+        DesktopMaterial::HoneyCedar => (
+            Color::from_rgb(0.486, 0.310, 0.169), // rich roasted cedar-bark stone #7C4F2B
+            Color::from_rgb(0.302, 0.180, 0.086), // deep cedar mortar #4D2E16
+            Color::from_rgba(0.80, 0.60, 0.38, 0.55),
+            Color::from_rgba(0.25, 0.14, 0.06, 0.24),
         ),
     };
 
@@ -1806,24 +2472,43 @@ fn draw_sokoban_wall(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, r: usize
     );
 }
 
-/// Draw a warm recessed wood floor plank tile harmonized with `mode`.
-fn draw_sokoban_floor(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, r: usize, c: usize, mode: ThemeMode) {
-    let (plank_a, plank_b, seam) = match mode {
-        ThemeMode::Sunlit => (
+/// Draw a recessed floor tile harmonized with `mat` (birch planks, walnut planks,
+/// soft sage-linen baize, or glowing golden honey-cedar planks).
+fn draw_sokoban_floor<F: CanvasTarget>(
+    frame: &mut F,
+    x: f32,
+    y: f32,
+    s: f32,
+    r: usize,
+    c: usize,
+    mat: DesktopMaterial,
+) {
+    let (plank_a, plank_b, seam) = match mat {
+        DesktopMaterial::SunlitBirch => (
             Color::from_rgb(0.937, 0.886, 0.796), // #EFE2CB warm birch plank
             Color::from_rgb(0.914, 0.855, 0.757), // #E9DAC1 subtle alternating tone
             Color::from_rgba(0.753, 0.631, 0.471, 0.42),
         ),
-        ThemeMode::Walnut => (
+        DesktopMaterial::WarmWalnut => (
             Color::from_rgb(0.282, 0.208, 0.153), // #483527 warm honeyed walnut floor
             Color::from_rgb(0.255, 0.188, 0.137), // #413023 subtle alternating tone
             Color::from_rgba(0.145, 0.098, 0.067, 0.52),
+        ),
+        DesktopMaterial::SageFelt => (
+            Color::from_rgb(0.863, 0.906, 0.851), // #DCE7D9 serene sage-linen baize
+            Color::from_rgb(0.827, 0.878, 0.812), // #D3E0CF subtle alternating weave
+            Color::from_rgba(0.580, 0.678, 0.569, 0.40),
+        ),
+        DesktopMaterial::HoneyCedar => (
+            Color::from_rgb(0.941, 0.847, 0.690), // #F0D8B0 golden honey-cedar plank
+            Color::from_rgb(0.910, 0.796, 0.627), // #E8CBA0 warm alternating cedar tone
+            Color::from_rgba(0.659, 0.447, 0.220, 0.44),
         ),
     };
     let fill = if (r + c) % 2 == 0 { plank_a } else { plank_b };
     frame.fill_rectangle(Point::new(x, y), Size::new(s + 0.5, s + 0.5), fill);
 
-    // Subtle horizontal plank seam inside the tile.
+    // Subtle horizontal plank / weave seam inside the tile.
     let seam_stroke = canvas::Stroke::default().with_color(seam).with_width(1.0);
     let mid_y = y + s * 0.5;
     frame.stroke(
@@ -1836,11 +2521,21 @@ fn draw_sokoban_floor(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, r: usiz
             .with_color(with_alpha(seam, 0.28))
             .with_width(0.8),
     );
+    // For SageFelt, add a whisper-light vertical cross-weave thread.
+    if mat == DesktopMaterial::SageFelt {
+        let mid_x = x + s * 0.5;
+        frame.stroke(
+            &canvas::Path::line(Point::new(mid_x, y), Point::new(mid_x, y + s)),
+            canvas::Stroke::default()
+                .with_color(with_alpha(seam, 0.24))
+                .with_width(0.75),
+        );
+    }
 }
 
 /// Draw a moss-sage carved recessed ring target pad on a Sokoban goal cell.
-fn draw_sokoban_goal(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, mode: ThemeMode) {
-    let p = palette(mode);
+fn draw_sokoban_goal<F: CanvasTarget>(frame: &mut F, x: f32, y: f32, s: f32, mat: DesktopMaterial) {
+    let p = palette_for_material(mat);
     let cx = x + s * 0.5;
     let cy = y + s * 0.5;
     let outer_r = s * 0.30;
@@ -1849,7 +2544,7 @@ fn draw_sokoban_goal(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, mode: Th
     // Soft mossy well wash.
     frame.fill(
         &canvas::Path::circle(Point::new(cx, cy), outer_r),
-        with_alpha(p.accent_sage, if mode == ThemeMode::Sunlit { 0.22 } else { 0.28 }),
+        with_alpha(p.accent_sage, if mat.is_dark() { 0.28 } else { 0.22 }),
     );
     // Dashed carved moss-sage ring.
     let ring = canvas::Stroke {
@@ -1875,16 +2570,16 @@ fn draw_sokoban_goal(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, mode: Th
 }
 
 /// Draw a reinforced wooden Sokoban crate with diagonal cross-brace and corner pegs.
-fn draw_sokoban_crate(
-    frame: &mut canvas::Frame,
+fn draw_sokoban_crate<F: CanvasTarget>(
+    frame: &mut F,
     x: f32,
     y: f32,
     s: f32,
     on_goal: bool,
     is_deadlocked: bool,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) {
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let pad = (s * 0.09).clamp(3.0, 8.0);
     let bx = x + pad;
     let by = y + pad;
@@ -1905,6 +2600,13 @@ fn draw_sokoban_crate(
             darken(p.accent_sage, 0.34),
             p.accent_gold,
         )
+    } else if mat == DesktopMaterial::HoneyCedar {
+        (
+            Color::from_rgb(0.714, 0.455, 0.208), // #B67435 spiced oak frame (high contrast on honey floor)
+            Color::from_rgb(0.800, 0.541, 0.286), // #CC8A49 warm slat
+            Color::from_rgb(0.361, 0.204, 0.071), // #5C3412 outline
+            Color::from_rgb(0.298, 0.169, 0.059), // #4C2B0F wood pegs
+        )
     } else {
         (
             Color::from_rgb(0.788, 0.541, 0.294), // #C98A4B timber frame
@@ -1917,7 +2619,7 @@ fn draw_sokoban_crate(
     // Soft crate contact shadow.
     frame.fill(
         &rounded_rect_path(bx + 1.5, by + 3.0, bs, bs, rad),
-        shadow_tint(mode, if mode == ThemeMode::Sunlit { 0.20 } else { 0.38 }),
+        shadow_tint_for_material(mat, if mat.is_dark() { 0.38 } else { 0.20 }),
     );
 
     // Celebratory warm gold halo when crate is settled on a goal.
@@ -2014,8 +2716,15 @@ fn draw_sokoban_crate(
 /// Draw the carved wooden artisan puppet player (matching `assets/svg/game_sokoban.svg`):
 /// ground shadow, moss-sage workshop apron with birch pocket, reaching wooden hands,
 /// turned birch head, terracotta cap with gold button, and expressive eyes oriented by `facing`.
-fn draw_sokoban_puppet(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, facing: Option<Direction>, mode: ThemeMode) {
-    let p = palette(mode);
+fn draw_sokoban_puppet<F: CanvasTarget>(
+    frame: &mut F,
+    x: f32,
+    y: f32,
+    s: f32,
+    facing: Option<Direction>,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
     let cx = x + s * 0.5;
     let cy = y + s * 0.5;
     let dir = facing.unwrap_or(Direction::Down);
@@ -2033,7 +2742,7 @@ fn draw_sokoban_puppet(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, facing
     // Soft tabletop contact shadow under puppet.
     frame.fill(
         &ellipse_path(cx, cy + s * 0.34, s * 0.26, s * 0.095),
-        shadow_tint(mode, if mode == ThemeMode::Sunlit { 0.20 } else { 0.40 }),
+        shadow_tint_for_material(mat, if mat.is_dark() { 0.40 } else { 0.20 }),
     );
 
     // Rounded wooden craftsman torso / sage workshop apron.
@@ -2199,36 +2908,34 @@ fn draw_sokoban_puppet(frame: &mut canvas::Frame, x: f32, y: f32, s: f32, facing
     }
 }
 
-/// Draw the centered, full-viewport Sokoban diorama board with carved walls, warm wood floor
-/// planks, moss-sage goal rings, cross-braced wooden crates, wooden artisan puppet player,
-/// hint overlays, and clickable-neighbor hover highlights.
-pub fn draw_sokoban_board_themed(
-    frame: &mut canvas::Frame,
+/// Internal material-aware centered Sokoban diorama renderer.
+fn draw_sokoban_board_impl<F: CanvasTarget>(
+    frame: &mut F,
     state: &SokobanState,
     hover_cell: Option<(usize, usize)>,
     facing: Option<Direction>,
-    mode: ThemeMode,
+    mat: DesktopMaterial,
 ) -> SokobanBoardLayout {
-    let p = palette(mode);
+    let p = palette_for_material(mat);
     let lvl = &state.level;
     let layout = compute_sokoban_board_layout(lvl.height, lvl.width, frame.size());
     let ox = layout.origin_x;
     let oy = layout.origin_y;
     let cs = layout.cell_size;
 
-    draw_wood_panel_themed(frame, ox, oy, layout.board_width, layout.board_height, mode);
+    draw_wood_panel_impl(frame, ox, oy, layout.board_width, layout.board_height, mat);
 
-    // Layer 1: Walls, floor planks, and moss-sage goal pads.
+    // Layer 1: Walls, floor planks / felt tiles, and moss-sage goal pads.
     for r in 0..lvl.height {
         for c in 0..lvl.width {
             let x = ox + c as f32 * cs;
             let y = oy + r as f32 * cs;
             match lvl.cell(r, c) {
-                Cell::Wall => draw_sokoban_wall(frame, x, y, cs, r, c, mode),
-                Cell::Floor => draw_sokoban_floor(frame, x, y, cs, r, c, mode),
+                Cell::Wall => draw_sokoban_wall(frame, x, y, cs, r, c, mat),
+                Cell::Floor => draw_sokoban_floor(frame, x, y, cs, r, c, mat),
                 Cell::Goal => {
-                    draw_sokoban_floor(frame, x, y, cs, r, c, mode);
-                    draw_sokoban_goal(frame, x, y, cs, mode);
+                    draw_sokoban_floor(frame, x, y, cs, r, c, mat);
+                    draw_sokoban_goal(frame, x, y, cs, mat);
                 }
             }
         }
@@ -2241,7 +2948,7 @@ pub fn draw_sokoban_board_themed(
         let y = oy + br as f32 * cs;
         let on_goal = lvl.is_goal(br, bc);
         let is_deadlocked = deadlocked.contains(&(br, bc));
-        draw_sokoban_crate(frame, x, y, cs, on_goal, is_deadlocked, mode);
+        draw_sokoban_crate(frame, x, y, cs, on_goal, is_deadlocked, mat);
     }
 
     // Layer 3: Adorable carved wooden puppet craftsman facing `facing` (defaulting to `state.last_dir`).
@@ -2249,7 +2956,7 @@ pub fn draw_sokoban_board_themed(
     let px = ox + pc as f32 * cs;
     let py = oy + pr as f32 * cs;
     let effective_facing = Some(facing.unwrap_or(state.last_dir));
-    draw_sokoban_puppet(frame, px, py, cs, effective_facing, mode);
+    draw_sokoban_puppet(frame, px, py, cs, effective_facing, mat);
 
     // Layer 4: Progressive hint overlays (L1/L2 golden crate ring + arrow, L3 exact move).
     let hint_rad = (cs * 0.14).clamp(4.0, 9.0);
@@ -2323,6 +3030,29 @@ pub fn draw_sokoban_board_themed(
     layout
 }
 
+/// Draw the centered, full-viewport Sokoban diorama board harmonized with `DesktopMaterial`
+/// (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`).
+pub fn draw_sokoban_board_material(
+    frame: &mut canvas::Frame,
+    state: &SokobanState,
+    hover_cell: Option<(usize, usize)>,
+    facing: Option<Direction>,
+    mat: DesktopMaterial,
+) -> SokobanBoardLayout {
+    draw_sokoban_board_impl(frame, state, hover_cell, facing, mat)
+}
+
+/// Draw the centered, full-viewport Sokoban diorama board in legacy `ThemeMode`.
+pub fn draw_sokoban_board_themed(
+    frame: &mut canvas::Frame,
+    state: &SokobanState,
+    hover_cell: Option<(usize, usize)>,
+    facing: Option<Direction>,
+    mode: ThemeMode,
+) -> SokobanBoardLayout {
+    draw_sokoban_board_material(frame, state, hover_cell, facing, material_for_theme_mode(mode))
+}
+
 /// Default `Sunlit` Sokoban board renderer (delegates to `draw_sokoban_board_themed`).
 pub fn draw_sokoban_board(frame: &mut canvas::Frame, state: &SokobanState) {
     draw_sokoban_board_themed(frame, state, None, None, ThemeMode::Sunlit);
@@ -2341,6 +3071,61 @@ pub fn draw_sokoban_board_with_hover(
 mod tests {
     use super::*;
     use crate::games::tiling::animation::WinAnimation;
+
+    /// Lightweight headless `CanvasTarget` recording draw command counts for testing.
+    struct TestFrame {
+        size: Size,
+        fills: usize,
+        rects: usize,
+        strokes: usize,
+        texts: usize,
+        save_depth: usize,
+    }
+
+    impl TestFrame {
+        fn new(width: f32, height: f32) -> Self {
+            Self {
+                size: Size::new(width, height),
+                fills: 0,
+                rects: 0,
+                strokes: 0,
+                texts: 0,
+                save_depth: 0,
+            }
+        }
+    }
+
+    impl CanvasTarget for TestFrame {
+        fn size(&self) -> Size {
+            self.size
+        }
+
+        fn fill(&mut self, _path: &canvas::Path, _fill: impl Into<canvas::Fill>) {
+            self.fills += 1;
+        }
+
+        fn fill_rectangle(&mut self, _top_left: Point, _size: Size, _fill: impl Into<canvas::Fill>) {
+            self.rects += 1;
+        }
+
+        fn stroke<'a>(&mut self, _path: &canvas::Path, _stroke: impl Into<canvas::Stroke<'a>>) {
+            self.strokes += 1;
+        }
+
+        fn fill_text(&mut self, _text: impl Into<canvas::Text>) {
+            self.texts += 1;
+        }
+
+        fn translate(&mut self, _translation: Vector) {}
+
+        fn scale(&mut self, _scale: f32) {}
+
+        fn with_save(&mut self, f: impl FnOnce(&mut Self)) {
+            self.save_depth += 1;
+            f(self);
+            self.save_depth -= 1;
+        }
+    }
 
     #[test]
     fn creature_eye_alpha_dormant_without_win_anim() {
@@ -2429,14 +3214,17 @@ mod tests {
         let down = Card {
             pattern_id: 3,
             state: CardState::FaceDown,
+            matched_by: None,
         };
         let up = Card {
             pattern_id: 3,
             state: CardState::FaceUp,
+            matched_by: None,
         };
         let matched = Card {
             pattern_id: 3,
             state: CardState::Matched,
+            matched_by: None,
         };
         assert!(should_reveal_memory_card(&down, 4, Some(4)));
         assert!(!should_reveal_memory_card(&down, 4, Some(5)));
@@ -2580,5 +3368,98 @@ mod tests {
         assert!(t_lt.x < s_lt.x && (t_lt.y - s_lt.y).abs() < 1e-5);
         let (s_rt, t_rt, _, _) = sokoban_arrow_geometry(cx, cy, Direction::Right, len);
         assert!(t_rt.x > s_rt.x && (t_rt.y - s_rt.y).abs() < 1e-5);
+    }
+
+    #[test]
+    fn draw_obstacle_board_across_all_four_materials_without_panicking() {
+        use crate::games::tiling::block::BlockType;
+        use crate::games::tiling::BoardPos;
+
+        let obstacles = [(0, 0), (0, 5), (2, 2), (5, 0), (5, 5)];
+        let mut board = Board::with_obstacles(6, &obstacles);
+        let placed_block = Block::new(BlockType::I);
+        assert!(board.try_place(99, &placed_block, BoardPos { row: 1, col: 1 }));
+
+        let tray_blocks: Vec<(usize, Block)> = Block::create_inventory().into_iter().take(4).enumerate().collect();
+        let canvas_state = TilingCanvasState {
+            invalid_flash_remaining: 8,
+            invalid_cells: vec![(0, 1), (0, 2)],
+            hover_pos: None,
+        };
+        let starter_guide = [(0, 0), (0, 1), (1, 0), (2, 2)]; // Includes blocked cells (0,0) and (2,2).
+
+        for mat in DesktopMaterial::all() {
+            let mut frame = TestFrame::new(968.0, 520.0);
+            draw_wood_background_impl(&mut frame, 968.0, 520.0, mat);
+            let bg_ops = frame.fills + frame.rects + frame.strokes;
+            assert!(bg_ops > 20, "{mat:?}: background should render geometry");
+
+            let layout = draw_tiling_scene_impl(
+                &mut frame,
+                &board,
+                &tray_blocks,
+                &canvas_state,
+                None,
+                None,
+                Some(&CreativePattern::Heart),
+                None,
+                None,
+                Some(&starter_guide),
+                Some(0),
+                None,
+                1.2,
+                mat,
+            );
+            assert_eq!(frame.save_depth, 0);
+            assert!(layout.scale >= 0.45 && layout.scale <= 1.0);
+            assert!(frame.fills > 0 && frame.strokes > 0);
+        }
+
+        // Grid lines cleanly skip edges adjacent to blocked cells compared to an unblocked board.
+        let open_board = Board::new(6);
+        let mut open_grid = TestFrame::new(968.0, 520.0);
+        let mut blocked_grid = TestFrame::new(968.0, 520.0);
+        draw_grid_lines_impl(&mut open_grid, &open_board, DesktopMaterial::SageFelt);
+        draw_grid_lines_impl(&mut blocked_grid, &board, DesktopMaterial::SageFelt);
+        assert!(
+            blocked_grid.strokes < open_grid.strokes,
+            "grid lines must skip dividers bordering blocked cells (blocked={}, open={})",
+            blocked_grid.strokes,
+            open_grid.strokes
+        );
+
+        // Starter guide overlay cleanly skips blocked cells.
+        let mut blocked_only_guide = TestFrame::new(968.0, 520.0);
+        draw_starter_guide_overlay(
+            &mut blocked_only_guide,
+            &obstacles,
+            &board,
+            1.0,
+            DesktopMaterial::HoneyCedar,
+        );
+        assert_eq!(
+            blocked_only_guide.fills, 0,
+            "starter guide overlay must skip all blocked cells"
+        );
+        assert_eq!(blocked_only_guide.strokes, 0);
+    }
+
+    #[test]
+    fn draw_sokoban_board_across_all_four_materials_without_panicking() {
+        let mut state = SokobanState::from_key("sokoban_intro_1").expect("intro 1 exists");
+        state.hint_box = state.boxes.iter().next().copied();
+        state.hint_dir = Some(Direction::Left);
+        state.hint_level = 3;
+
+        for mat in DesktopMaterial::all() {
+            for dir in [Direction::Up, Direction::Down, Direction::Left, Direction::Right] {
+                let mut frame = TestFrame::new(968.0, 520.0);
+                draw_wood_background_impl(&mut frame, 968.0, 520.0, mat);
+                let layout = draw_sokoban_board_impl(&mut frame, &state, Some(state.player), Some(dir), mat);
+                assert!(layout.cell_size > 16.0);
+                assert!(layout.board_width > 0.0 && layout.board_height > 0.0);
+                assert!(frame.fills > 0 && frame.strokes > 0 && frame.rects > 0);
+            }
+        }
     }
 }
