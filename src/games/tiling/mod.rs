@@ -9,6 +9,7 @@ pub mod animation;
 pub mod block;
 pub mod board;
 pub mod creative;
+pub mod daily;
 #[allow(dead_code)] // LOG-7: offline scoring API; consumed by tests now, level-gen in Phase B.
 pub mod difficulty;
 pub mod hint;
@@ -16,16 +17,24 @@ pub mod i18n;
 pub mod input;
 pub mod persistence;
 pub mod solver;
+pub mod stages;
 pub mod state;
 
 pub use animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation, UndoAction};
 pub use block::{Block, GrainDirection, NotchPos, TextureSig};
 pub use board::{Board, BoardPos};
-pub use creative::CreativePattern;
+#[allow(unused_imports)] // Wave-2 UI public API
+pub use creative::{CreativeCategory, CreativePattern};
+#[allow(unused_imports)] // Wave-2 UI public API
+pub use daily::{daily_puzzle_for_date, DailyPuzzle};
 pub use hint::TilingHintProvider;
 pub use i18n::{I18n, I18nKey};
 pub use input::TilingInput;
 pub use solver::Solver;
+#[allow(unused_imports)] // Wave-2 UI public API
+pub use stages::{
+    all_stages, stage_by_index, stage_index_by_key, stages_in_chapter, StageChapter, TilingStage, STAGE_COUNT,
+};
 pub use state::{GameMode, GamePhase, LadderLevel, TilingState, TutorialStep};
 
 // --- Layout constants (tiling-specific, shared with ui/draw.rs) ---
@@ -105,15 +114,19 @@ impl GamePlugin for TilingPlugin {
     }
 
     fn level_list(&self) -> Vec<String> {
-        vec![
-            "Full Board (6x11)".into(),
-            "Ladder Lv1 (6x4)".into(),
-            "Ladder Lv2 (6x6)".into(),
-            "Ladder Lv3 (6x9)".into(),
-            "Ladder Lv4 (6x10)".into(),
-            "Ladder Lv5 (6x11)".into(),
-            "Free Play".into(),
-        ]
+        let mut levels = Vec::with_capacity(STAGE_COUNT + 3);
+        levels.push("Full Board (6x11)".into());
+        for stage in all_stages() {
+            levels.push(format!(
+                "Stage {:02}: {} (6x{})",
+                stage.index + 1,
+                stage.name_en,
+                stage.active_cols
+            ));
+        }
+        levels.push("Daily Puzzle".into());
+        levels.push("Free Play".into());
+        levels
     }
 }
 
@@ -130,6 +143,6 @@ mod tests {
         assert!(plugin.is_some());
         assert_eq!(plugin.unwrap().id(), GameKind::Tiling);
         assert_eq!(plugin.unwrap().display_name(), "Tiling Puzzle");
-        assert!(!plugin.unwrap().level_list().is_empty());
+        assert_eq!(plugin.unwrap().level_list().len(), STAGE_COUNT + 3);
     }
 }

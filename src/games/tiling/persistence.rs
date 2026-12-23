@@ -68,6 +68,8 @@ struct SaveData {
     schema_version: u32,
     mode: GameMode,
     board_active_cols: usize,
+    #[serde(default)]
+    blocked_cells: Vec<(usize, usize)>,
     placed: Vec<SavedPlacement>,
     tray: Vec<SavedTrayBlock>,
     elapsed_secs: f64,
@@ -180,6 +182,14 @@ fn parse_and_migrate(raw: &str) -> Result<SaveData, LoadError> {
             data.elapsed_secs
         )));
     }
+    for &(r, c) in &data.blocked_cells {
+        if r >= 6 || c >= data.board_active_cols {
+            return Err(LoadError::Corrupt(format!(
+                "blocked cell ({r}, {c}) out of 6x{} bounds",
+                data.board_active_cols
+            )));
+        }
+    }
 
     // Migrate (currently v0 -> v1 is "accept as-is", just stamp the new version).
     data = migrate(data, version, CURRENT_SCHEMA_VERSION)?;
@@ -220,6 +230,7 @@ impl TilingState {
             schema_version: CURRENT_SCHEMA_VERSION,
             mode: self.mode,
             board_active_cols: self.board.active_cols,
+            blocked_cells: self.board.blocked_cells(),
             placed: self
                 .board
                 .placed_blocks
@@ -302,7 +313,7 @@ impl TilingState {
         self.archive_session_play_time();
         self.mode = save.mode;
         self.phase = GamePhase::Playing;
-        self.board = Board::new(save.board_active_cols);
+        self.board = Board::with_obstacles(save.board_active_cols, &save.blocked_cells);
         meta.language = if !meta.cjk_available && save.language == Language::Chinese {
             Language::English
         } else {
@@ -473,6 +484,7 @@ mod tests {
             schema_version: CURRENT_SCHEMA_VERSION,
             mode: GameMode::FreePlay,
             board_active_cols: 11,
+            blocked_cells: vec![(0, 0), (5, 10)],
             placed: vec![],
             tray: vec![],
             elapsed_secs: 3.5,
@@ -484,6 +496,7 @@ mod tests {
         let parsed = parse_and_migrate(&json).expect("round-trip should succeed");
         assert_eq!(parsed.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(parsed.board_active_cols, 11);
+        assert_eq!(parsed.blocked_cells, vec![(0, 0), (5, 10)]);
         assert!((parsed.elapsed_secs - 3.5).abs() < f64::EPSILON);
         assert_eq!(parsed.creative_pattern, Some(CreativePattern::Rocket));
         assert_eq!(parsed.max_hint_used, Some(SavedHintLevel::L2));
@@ -666,5 +679,55 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with("save.json.broken-"))
             .count();
         assert_eq!(broken_count, 1, "corrupt save must be quarantined");
+    }
+
+    #[test]
+    fn stage_and_daily_saves_round_trip_with_blocked_obstacles() {
+        let dir = TestDir::new();
+        let mut meta = MetaState::with_data_dir(Some(dir.path()));
+        meta.cjk_available = true;
+        meta.language = Language::English;
+
+        // 1. Stage with chamfered obstacles round-trips cleanly.
+        let mut state = TilingState::new();
+        state.start_stage(6); // 6x6 with 4 corner obstacles
+        let expected_blocked = state.board.blocked_cells();
+        assert_eq!(expected_blocked.len(), 4);
+        state.save_game(&meta);
+
+        let mut loaded = TilingState::new();
+        assert!(loaded.load_game(&mut meta));
+        assert_eq!(loaded.mode, GameMode::Stage(6));
+        assert_eq!(loaded.board.blocked_cells(), expected_blocked);
+        assert_eq!(loaded.board.playable_cell_count(), 32);
+
+        // 2. Daily challenge round-trips cleanly.
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 8, 20).unwrap();
+        state.start_daily(date);
+        let daily_blocked = state.board.blocked_cells();
+        let daily_cols = state.board.active_cols;
+        state.save_game(&meta);
+
+        let mut loaded_daily = TilingState::new();
+        assert!(loaded_daily.load_game(&mut meta));
+        assert_eq!(loaded_daily.mode, GameMode::Daily(date));
+        assert_eq!(loaded_daily.board.active_cols, daily_cols);
+        assert_eq!(loaded_daily.board.blocked_cells(), daily_blocked);
+    }
+
+    #[test]
+    fn parse_rejects_out_of_bounds_blocked_cells() {
+        let raw = serde_json::json!({
+            "schema_version": 1,
+            "mode": "FullBoard",
+            "board_active_cols": 6,
+            "blocked_cells": [[0, 6]],
+            "placed": [],
+            "tray": [],
+            "elapsed_secs": 0.0,
+            "language": "English",
+        })
+        .to_string();
+        assert!(matches!(parse_and_migrate(&raw), Err(LoadError::Corrupt(_))));
     }
 }

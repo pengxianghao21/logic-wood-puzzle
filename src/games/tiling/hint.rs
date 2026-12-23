@@ -51,7 +51,7 @@ impl TilingHintProvider {
         let target = report
             .cell_coverage
             .into_iter()
-            .filter(|(r, c, cnt)| *cnt > 0 && board.grid[*r][*c].is_none())
+            .filter(|(r, c, cnt)| *cnt > 0 && !board.blocked[*r][*c] && board.grid[*r][*c].is_none())
             .min_by_key(|(_, _, cnt)| *cnt);
         match target {
             None => HintResult::DeadEnd,
@@ -317,5 +317,49 @@ mod tests {
             TilingHintProvider::l3_exact(&board, &[(6, Block::new(BlockType::Filler))]),
             HintResult::DeadEnd
         );
+    }
+
+    #[test]
+    fn hints_work_cleanly_on_board_with_obstacles() {
+        let board = Board::with_obstacles(4, &[(0, 0), (0, 3), (5, 0), (5, 3)]);
+        let blocks: Vec<(usize, Block)> = vec![
+            Block::new(BlockType::C),
+            Block::new(BlockType::C),
+            Block::new(BlockType::A),
+            Block::new(BlockType::A),
+            Block::new(BlockType::D),
+            Block::new(BlockType::D),
+        ]
+        .into_iter()
+        .enumerate()
+        .collect();
+
+        match TilingHintProvider::l1_nudge(&board, &blocks) {
+            HintResult::Ok(cells) => {
+                assert_eq!(cells.len(), 1);
+                assert!(!board.is_blocked(cells[0].row, cells[0].col));
+            }
+            HintResult::DeadEnd => panic!("solvable obstacle board must yield L1 nudge"),
+        }
+
+        assert!(matches!(
+            TilingHintProvider::l2_direction(&board, &blocks),
+            HintResult::Ok(_)
+        ));
+        assert!(matches!(
+            TilingHintProvider::l3_exact(&board, &blocks),
+            HintResult::Ok(_)
+        ));
+
+        match TilingHintProvider::l4_full(&board, &blocks) {
+            HintResult::Ok(steps) => {
+                let mut b = board.clone();
+                for m in &steps {
+                    assert!(b.try_place(m.block_id, &m.block, m.origin));
+                }
+                assert!(b.is_full());
+            }
+            HintResult::DeadEnd => panic!("solvable obstacle board must yield L4 solution"),
+        }
     }
 }

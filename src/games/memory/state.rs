@@ -27,12 +27,52 @@ pub enum CardState {
     Matched,
 }
 
+/// Play mode for Memory Match: single-player timed challenge or local 2-player turn-based play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MemoryPlayMode {
+    /// Single-player mode with timer, hints, and star scoring.
+    #[default]
+    Solo,
+    /// Local 2-player hot-seat mode with alternating turns and bonus turns on match.
+    CoPlay,
+}
+
+/// Active player turn in 2-player local Co-Play mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PlayerTurn {
+    /// First player (takes the opening turn of every Co-Play round).
+    #[default]
+    Player1,
+    /// Second player.
+    Player2,
+}
+
+impl PlayerTurn {
+    /// Return the opposing player turn.
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Player1 => Self::Player2,
+            Self::Player2 => Self::Player1,
+        }
+    }
+
+    /// Return the 0-based score slot index (`0` for `Player1`, `1` for `Player2`).
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Player1 => 0,
+            Self::Player2 => 1,
+        }
+    }
+}
+
 /// A single card on the grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
     /// Which pair this card belongs to (0..pairs-1). Two cards share an id.
     pub pattern_id: usize,
     pub state: CardState,
+    /// Which player matched this card in `MemoryPlayMode::CoPlay` (`None` in `Solo` or before matching).
+    pub matched_by: Option<PlayerTurn>,
 }
 
 /// Difficulty levels (PRD §四 难度曲线).
@@ -186,6 +226,14 @@ pub struct MemoryState {
     pub cols: usize,
     pub phase: MemoryPhase,
     pub difficulty: MemoryDifficulty,
+    /// Play mode (`Solo` timed challenge or local 2-player `CoPlay`).
+    pub play_mode: MemoryPlayMode,
+    /// Active player's turn in `CoPlay` mode (always `Player1` in `Solo`).
+    pub current_turn: PlayerTurn,
+    /// Pairs matched by `[Player1, Player2]` in `CoPlay` mode.
+    pub player_scores: [usize; 2],
+    /// True right after a `CoPlay` match granted the current player a bonus turn.
+    pub last_turn_bonus: bool,
     /// Card indices currently face-up this turn (0, 1, or 2).
     pub flipped_this_turn: Vec<usize>,
     pub matched_pairs: usize,
@@ -225,6 +273,10 @@ impl MemoryState {
             cols: 0,
             phase: MemoryPhase::DifficultySelection,
             difficulty: MemoryDifficulty::Beginner,
+            play_mode: MemoryPlayMode::Solo,
+            current_turn: PlayerTurn::Player1,
+            player_scores: [0, 0],
+            last_turn_bonus: false,
             flipped_this_turn: Vec::new(),
             matched_pairs: 0,
             hint_count: 0,
@@ -240,18 +292,29 @@ impl MemoryState {
         }
     }
 
-    /// Start a new game at `difficulty` with a time-seeded shuffle.
+    /// Start a new Solo game at `difficulty` with a time-seeded shuffle.
     pub fn start_game(&mut self, difficulty: MemoryDifficulty) {
+        self.start_game_with_mode(difficulty, MemoryPlayMode::Solo);
+    }
+
+    /// Start a new game at `difficulty` and `play_mode` with a time-seeded shuffle.
+    pub fn start_game_with_mode(&mut self, difficulty: MemoryDifficulty, play_mode: MemoryPlayMode) {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0xDEAD_BEEF_CAFE_BABE);
-        self.start_game_seeded(difficulty, seed);
+        self.start_game_seeded_with_mode(difficulty, play_mode, seed);
     }
 
-    /// Start a new game with an explicit RNG seed — used by tests for
+    /// Start a new Solo game with an explicit RNG seed — used by tests for
     /// deterministic card layouts.
     pub fn start_game_seeded(&mut self, difficulty: MemoryDifficulty, seed: u64) {
+        self.start_game_seeded_with_mode(difficulty, MemoryPlayMode::Solo, seed);
+    }
+
+    /// Start a new game at `difficulty` and `play_mode` with an explicit RNG seed —
+    /// used by tests for deterministic card layouts.
+    pub fn start_game_seeded_with_mode(&mut self, difficulty: MemoryDifficulty, play_mode: MemoryPlayMode, seed: u64) {
         let (rows, cols) = difficulty.grid();
         let pairs = difficulty.pairs();
 
@@ -261,6 +324,7 @@ impl MemoryState {
             .map(|pattern_id| Card {
                 pattern_id,
                 state: CardState::FaceDown,
+                matched_by: None,
             })
             .collect();
 
@@ -270,6 +334,10 @@ impl MemoryState {
         self.rows = rows;
         self.cols = cols;
         self.difficulty = difficulty;
+        self.play_mode = play_mode;
+        self.current_turn = PlayerTurn::Player1;
+        self.player_scores = [0, 0];
+        self.last_turn_bonus = false;
         self.matched_pairs = 0;
         self.hint_count = 0;
         self.elapsed_secs = 0.0;
@@ -294,6 +362,11 @@ impl MemoryState {
         } else {
             MemoryPhase::Playing
         };
+    }
+
+    /// Restart a fresh round preserving both `self.difficulty` and `self.play_mode`.
+    pub fn restart_current(&mut self) {
+        self.start_game_with_mode(self.difficulty, self.play_mode);
     }
 
     // --- turn logic --------------------------------------------------------
@@ -329,13 +402,23 @@ impl MemoryState {
         self.hint_flash = None;
         self.peek_target = None;
 
-        if self.flipped_this_turn.len() == 2 {
+        if self.flipped_this_turn.len() == 1 {
+            self.last_turn_bonus = false;
+        } else if self.flipped_this_turn.len() == 2 {
             let [a, b] = [self.flipped_this_turn[0], self.flipped_this_turn[1]];
             if self.cards[a].pattern_id == self.cards[b].pattern_id {
                 // Match — resolve immediately.
                 self.cards[a].state = CardState::Matched;
                 self.cards[b].state = CardState::Matched;
                 self.matched_pairs += 1;
+                if self.play_mode == MemoryPlayMode::CoPlay {
+                    let turn = self.current_turn;
+                    self.cards[a].matched_by = Some(turn);
+                    self.cards[b].matched_by = Some(turn);
+                    self.player_scores[turn.index()] += 1;
+                    // Matched player keeps `current_turn` for an extra turn.
+                    self.last_turn_bonus = true;
+                }
                 self.flipped_this_turn.clear();
                 if self.matched_pairs == self.difficulty.pairs() {
                     self.phase = MemoryPhase::Won;
@@ -347,6 +430,7 @@ impl MemoryState {
                 // preview phase, so without arming, `tick` would resolve on the
                 // very next frame and the player would never see the 2nd card.
                 self.input_locked = true;
+                self.last_turn_bonus = false;
                 self.preview_remaining = self.difficulty.mismatch_show_secs();
             }
         }
@@ -354,7 +438,8 @@ impl MemoryState {
     }
 
     /// Flip back a mismatched pair and unlock input. Called by the UI tick
-    /// after `mismatch_show_secs` have elapsed.
+    /// after `mismatch_show_secs` have elapsed. In `CoPlay` mode, switches
+    /// `current_turn` to the other player.
     pub fn resolve_mismatch(&mut self) {
         if !self.input_locked || self.flipped_this_turn.len() != 2 {
             return;
@@ -366,6 +451,9 @@ impl MemoryState {
         }
         self.flipped_this_turn.clear();
         self.input_locked = false;
+        if self.play_mode == MemoryPlayMode::CoPlay {
+            self.current_turn = self.current_turn.other();
+        }
     }
 
     /// Advance the game clock by `dt` seconds. Handles preview countdown and
@@ -465,6 +553,13 @@ impl MemoryState {
         self.cards[a].state = CardState::Matched;
         self.cards[b].state = CardState::Matched;
         self.matched_pairs += 1;
+        if self.play_mode == MemoryPlayMode::CoPlay {
+            let turn = self.current_turn;
+            self.cards[a].matched_by = Some(turn);
+            self.cards[b].matched_by = Some(turn);
+            self.player_scores[turn.index()] += 1;
+            self.last_turn_bonus = false;
+        }
         self.hint_count += 1;
         self.hint_tier = 3;
         // Clear any face-up from this turn that aren't the matched pair.
@@ -530,6 +625,28 @@ impl MemoryState {
         self.phase == MemoryPhase::Won
     }
 
+    /// Return `true` when the game is configured for 2-player local Co-Play.
+    pub fn is_coplay(&self) -> bool {
+        self.play_mode == MemoryPlayMode::CoPlay
+    }
+
+    /// Return the winner of a completed `CoPlay` round.
+    ///
+    /// - `None` if not in `CoPlay` mode or the round is not yet won.
+    /// - `Some(Some(PlayerTurn::Player1))` if Player 1 matched more pairs.
+    /// - `Some(Some(PlayerTurn::Player2))` if Player 2 matched more pairs.
+    /// - `Some(None)` if both players matched the same number of pairs (draw).
+    pub fn coplay_winner(&self) -> Option<Option<PlayerTurn>> {
+        if self.play_mode != MemoryPlayMode::CoPlay || !self.is_won() {
+            return None;
+        }
+        match self.player_scores[0].cmp(&self.player_scores[1]) {
+            std::cmp::Ordering::Greater => Some(Some(PlayerTurn::Player1)),
+            std::cmp::Ordering::Less => Some(Some(PlayerTurn::Player2)),
+            std::cmp::Ordering::Equal => Some(None),
+        }
+    }
+
     /// Highest hint level used in the current game, mapped to `crate::core::HintLevel`.
     /// Returns `Some(L4)` if `auto_solve()` was used; otherwise maps `hint_tier`
     /// (`0 => None`, `1 => L1`, `2 => L2`, `>= 3 => L3`) for unified star scoring.
@@ -572,11 +689,15 @@ impl MemoryState {
         self.difficulty.key().to_string()
     }
 
-    /// Reset to difficulty selection (abandon current game).
+    /// Reset to difficulty selection (abandon current game), preserving the
+    /// selected `difficulty` and `play_mode`.
     pub fn reset(&mut self) {
         self.cards.clear();
         self.flipped_this_turn.clear();
         self.matched_pairs = 0;
+        self.current_turn = PlayerTurn::Player1;
+        self.player_scores = [0, 0];
+        self.last_turn_bonus = false;
         self.hint_count = 0;
         self.hint_tier = 0;
         self.auto_solved = false;
@@ -614,6 +735,16 @@ pub enum MemoryI18nKey {
     Hint,
     Reset,
     Back,
+    SoloMode,
+    CoPlayMode,
+    Player1,
+    Player2,
+    TurnPrompt,
+    BonusTurn,
+    CoPlayWinP1,
+    CoPlayWinP2,
+    CoPlayDraw,
+    PlayAgain,
 }
 
 /// i18n string table for the memory game.
@@ -650,6 +781,26 @@ impl MemoryI18n {
             (English, Reset) => "Reset",
             (Chinese, Back) => "返回",
             (English, Back) => "Back",
+            (Chinese, SoloMode) => "单人专注",
+            (English, SoloMode) => "Solo",
+            (Chinese, CoPlayMode) => "双人同屏",
+            (English, CoPlayMode) => "2P Co-Play",
+            (Chinese, Player1) => "玩家 1",
+            (English, Player1) => "Player 1",
+            (Chinese, Player2) => "玩家 2",
+            (English, Player2) => "Player 2",
+            (Chinese, TurnPrompt) => "当前回合",
+            (English, TurnPrompt) => "Turn",
+            (Chinese, BonusTurn) => "配对成功！再翻一次",
+            (English, BonusTurn) => "Match! Bonus Turn",
+            (Chinese, CoPlayWinP1) => "玩家 1 获胜!",
+            (English, CoPlayWinP1) => "Player 1 Wins!",
+            (Chinese, CoPlayWinP2) => "玩家 2 获胜!",
+            (English, CoPlayWinP2) => "Player 2 Wins!",
+            (Chinese, CoPlayDraw) => "势均力敌 · 平局!",
+            (English, CoPlayDraw) => "Friendly Draw!",
+            (Chinese, PlayAgain) => "再玩一次",
+            (English, PlayAgain) => "Play Again",
         }
     }
 }
@@ -1265,5 +1416,381 @@ mod tests {
 
         s.auto_solve();
         assert_eq!(s.max_hint_used(), Some(CoreHint::L4));
+    }
+
+    // --- v0.4 Co-Play mode ---
+
+    #[test]
+    fn play_mode_and_player_turn_defaults_helpers_and_serde() {
+        assert_eq!(MemoryPlayMode::default(), MemoryPlayMode::Solo);
+        assert_eq!(PlayerTurn::default(), PlayerTurn::Player1);
+
+        // Verify const fn evaluation at compile time.
+        const P1_OTHER: PlayerTurn = PlayerTurn::Player1.other();
+        const P2_OTHER: PlayerTurn = PlayerTurn::Player2.other();
+        const P1_IDX: usize = PlayerTurn::Player1.index();
+        const P2_IDX: usize = PlayerTurn::Player2.index();
+        assert_eq!(P1_OTHER, PlayerTurn::Player2);
+        assert_eq!(P2_OTHER, PlayerTurn::Player1);
+        assert_eq!(P1_IDX, 0);
+        assert_eq!(P2_IDX, 1);
+
+        for mode in [MemoryPlayMode::Solo, MemoryPlayMode::CoPlay] {
+            let json = serde_json::to_string(&mode).expect("serialize MemoryPlayMode");
+            let parsed: MemoryPlayMode = serde_json::from_str(&json).expect("deserialize MemoryPlayMode");
+            assert_eq!(parsed, mode);
+        }
+        for turn in [PlayerTurn::Player1, PlayerTurn::Player2] {
+            let json = serde_json::to_string(&turn).expect("serialize PlayerTurn");
+            let parsed: PlayerTurn = serde_json::from_str(&json).expect("deserialize PlayerTurn");
+            assert_eq!(parsed, turn);
+        }
+    }
+
+    #[test]
+    fn coplay_match_scores_tags_cards_grants_bonus_and_keeps_turn() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 42);
+        assert!(s.is_coplay());
+        assert_eq!(s.play_mode, MemoryPlayMode::CoPlay);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+        assert_eq!(s.player_scores, [0, 0]);
+        assert!(!s.last_turn_bonus);
+        assert!(s.cards.iter().all(|c| c.matched_by.is_none()));
+
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert_eq!(s.phase, MemoryPhase::Playing);
+
+        let [a, b] = find_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(!s.last_turn_bonus);
+        assert!(s.flip_card(b));
+
+        assert_eq!(s.matched_pairs, 1);
+        assert_eq!(s.player_scores, [1, 0]);
+        assert_eq!(s.cards[a].matched_by, Some(PlayerTurn::Player1));
+        assert_eq!(s.cards[b].matched_by, Some(PlayerTurn::Player1));
+        assert!(s.last_turn_bonus, "Co-Play match must grant a bonus turn flag");
+        assert_eq!(
+            s.current_turn,
+            PlayerTurn::Player1,
+            "Co-Play match must keep current_turn for extra turn"
+        );
+        assert!(!s.input_locked);
+        assert_eq!(s.coplay_winner(), None, "winner must be None before round finishes");
+
+        // Flipping the first card of the bonus turn clears last_turn_bonus; matching again keeps Player 1's turn.
+        let [c, d] = find_pair(&s);
+        assert!(s.flip_card(c));
+        assert!(!s.last_turn_bonus, "first flip of next turn clears last_turn_bonus");
+        assert!(s.flip_card(d));
+        assert_eq!(s.player_scores, [2, 0]);
+        assert_eq!(s.cards[c].matched_by, Some(PlayerTurn::Player1));
+        assert_eq!(s.cards[d].matched_by, Some(PlayerTurn::Player1));
+        assert!(s.last_turn_bonus);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+    }
+
+    #[test]
+    fn coplay_mismatch_locks_then_switches_turn_on_resolve() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded_with_mode(MemoryDifficulty::Easy, MemoryPlayMode::CoPlay, 99);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+
+        // First score a match so last_turn_bonus is true, then mismatch.
+        let [m1, m2] = find_pair(&s);
+        assert!(s.flip_card(m1));
+        assert!(s.flip_card(m2));
+        assert!(s.last_turn_bonus);
+
+        let [a, b] = find_non_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        assert!(s.input_locked);
+        assert!(!s.last_turn_bonus);
+        assert_eq!(
+            s.current_turn,
+            PlayerTurn::Player1,
+            "turn must NOT switch prematurely before mismatch cooldown elapses"
+        );
+
+        // Just before cooldown expires: still locked, still Player 1.
+        s.tick(s.difficulty.mismatch_show_secs() - 0.01);
+        assert!(s.input_locked);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+
+        // Cooldown expires -> resolve_mismatch flips cards back and switches to Player 2.
+        s.tick(0.02);
+        assert!(!s.input_locked);
+        assert_eq!(s.cards[a].state, CardState::FaceDown);
+        assert_eq!(s.cards[b].state, CardState::FaceDown);
+        assert_eq!(
+            s.current_turn,
+            PlayerTurn::Player2,
+            "resolve_mismatch must switch turn to Player 2"
+        );
+
+        // Player 2 scores a match -> keeps Player 2 turn and tags matched_by = Some(Player2).
+        let [p2a, p2b] = find_pair(&s);
+        assert!(s.flip_card(p2a));
+        assert!(s.flip_card(p2b));
+        assert_eq!(s.player_scores, [1, 1]);
+        assert_eq!(s.cards[p2a].matched_by, Some(PlayerTurn::Player2));
+        assert_eq!(s.cards[p2b].matched_by, Some(PlayerTurn::Player2));
+        assert!(s.last_turn_bonus);
+        assert_eq!(s.current_turn, PlayerTurn::Player2);
+
+        // Player 2 mismatches -> after cooldown, turn switches back to Player 1.
+        let [x, y] = find_non_pair(&s);
+        assert!(s.flip_card(x));
+        assert!(s.flip_card(y));
+        assert_eq!(s.current_turn, PlayerTurn::Player2);
+        s.tick(s.difficulty.mismatch_show_secs() + 0.01);
+        assert!(!s.input_locked);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+    }
+
+    fn force_turn_switch(s: &mut MemoryState) {
+        let [a, b] = find_non_pair(s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        s.tick(s.difficulty.mismatch_show_secs() + 0.01);
+    }
+
+    #[test]
+    fn coplay_endgame_player1_wins_player2_wins_and_draw() {
+        // 1) Player 1 wins (4 vs 2 on Beginner = 6 pairs).
+        let mut s1 = MemoryState::new();
+        s1.start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 11);
+        s1.tick(s1.difficulty.preview_secs() + 0.01);
+        for _ in 0..4 {
+            let [a, b] = find_pair(&s1);
+            assert!(s1.flip_card(a));
+            assert!(s1.flip_card(b));
+        }
+        force_turn_switch(&mut s1);
+        assert_eq!(s1.current_turn, PlayerTurn::Player2);
+        for _ in 0..2 {
+            let [a, b] = find_pair(&s1);
+            assert!(s1.flip_card(a));
+            assert!(s1.flip_card(b));
+        }
+        assert!(s1.is_won());
+        assert_eq!(s1.player_scores, [4, 2]);
+        assert_eq!(s1.player_scores[0] + s1.player_scores[1], s1.difficulty.pairs());
+        assert_eq!(s1.coplay_winner(), Some(Some(PlayerTurn::Player1)));
+        assert_eq!(
+            s1.cards
+                .iter()
+                .filter(|c| c.matched_by == Some(PlayerTurn::Player1))
+                .count(),
+            8
+        );
+        assert_eq!(
+            s1.cards
+                .iter()
+                .filter(|c| c.matched_by == Some(PlayerTurn::Player2))
+                .count(),
+            4
+        );
+
+        // 2) Player 2 wins (1 vs 5 on Beginner = 6 pairs).
+        let mut s2 = MemoryState::new();
+        s2.start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 22);
+        s2.tick(s2.difficulty.preview_secs() + 0.01);
+        let [a, b] = find_pair(&s2);
+        assert!(s2.flip_card(a));
+        assert!(s2.flip_card(b));
+        force_turn_switch(&mut s2);
+        assert_eq!(s2.current_turn, PlayerTurn::Player2);
+        for _ in 0..5 {
+            let [x, y] = find_pair(&s2);
+            assert!(s2.flip_card(x));
+            assert!(s2.flip_card(y));
+        }
+        assert!(s2.is_won());
+        assert_eq!(s2.player_scores, [1, 5]);
+        assert_eq!(s2.player_scores[0] + s2.player_scores[1], s2.difficulty.pairs());
+        assert_eq!(s2.coplay_winner(), Some(Some(PlayerTurn::Player2)));
+
+        // 3) Exact Draw (3 vs 3 on Beginner = 6 pairs).
+        let mut s3 = MemoryState::new();
+        s3.start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 33);
+        s3.tick(s3.difficulty.preview_secs() + 0.01);
+        for _ in 0..3 {
+            let [x, y] = find_pair(&s3);
+            assert!(s3.flip_card(x));
+            assert!(s3.flip_card(y));
+        }
+        force_turn_switch(&mut s3);
+        assert_eq!(s3.current_turn, PlayerTurn::Player2);
+        for _ in 0..3 {
+            let [x, y] = find_pair(&s3);
+            assert!(s3.flip_card(x));
+            assert!(s3.flip_card(y));
+        }
+        assert!(s3.is_won());
+        assert_eq!(s3.player_scores, [3, 3]);
+        assert_eq!(s3.player_scores[0] + s3.player_scores[1], s3.difficulty.pairs());
+        assert_eq!(s3.coplay_winner(), Some(None));
+    }
+
+    #[test]
+    fn solo_mode_keeps_matched_by_none_and_start_game_defaults_to_solo() {
+        let mut s = MemoryState::new();
+        // Start in CoPlay first, then verify start_game_seeded resets to Solo.
+        s.start_game_seeded_with_mode(MemoryDifficulty::Beginner, MemoryPlayMode::CoPlay, 1);
+        assert!(s.is_coplay());
+
+        s.start_game_seeded(MemoryDifficulty::Beginner, 77);
+        assert!(!s.is_coplay());
+        assert_eq!(s.play_mode, MemoryPlayMode::Solo);
+        s.tick(s.difficulty.preview_secs() + 0.01);
+
+        // Mismatch in Solo keeps current_turn at Player1.
+        let [na, nb] = find_non_pair(&s);
+        assert!(s.flip_card(na));
+        assert!(s.flip_card(nb));
+        s.tick(s.difficulty.mismatch_show_secs() + 0.01);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+
+        // Match all pairs in Solo: matched_by stays None, scores stay [0, 0], coplay_winner is None.
+        for _ in 0..s.difficulty.pairs() {
+            let [a, b] = find_pair(&s);
+            assert!(s.flip_card(a));
+            assert!(s.flip_card(b));
+            assert_eq!(s.cards[a].matched_by, None);
+            assert_eq!(s.cards[b].matched_by, None);
+            assert!(!s.last_turn_bonus);
+        }
+        assert!(s.is_won());
+        assert_eq!(s.player_scores, [0, 0]);
+        assert_eq!(s.coplay_winner(), None);
+    }
+
+    #[test]
+    fn restart_current_and_reset_preserve_difficulty_and_play_mode() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded_with_mode(MemoryDifficulty::Medium, MemoryPlayMode::CoPlay, 55);
+        assert_eq!(s.phase, MemoryPhase::Playing);
+        let [a, b] = find_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        force_turn_switch(&mut s);
+        assert_eq!(s.current_turn, PlayerTurn::Player2);
+        assert_eq!(s.player_scores, [1, 0]);
+
+        // restart_current preserves Medium + CoPlay and resets scores/turns/cards.
+        s.restart_current();
+        assert_eq!(s.difficulty, MemoryDifficulty::Medium);
+        assert_eq!(s.play_mode, MemoryPlayMode::CoPlay);
+        assert_eq!(s.phase, MemoryPhase::Playing);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+        assert_eq!(s.player_scores, [0, 0]);
+        assert!(!s.last_turn_bonus);
+        assert_eq!(s.matched_pairs, 0);
+        assert_eq!(s.cards.len(), 24);
+        assert!(s.cards.iter().all(|c| c.matched_by.is_none()));
+
+        // Score once, switch turn, then reset(): preserves Medium + CoPlay while clearing state.
+        let [c, d] = find_pair(&s);
+        assert!(s.flip_card(c));
+        assert!(s.flip_card(d));
+        force_turn_switch(&mut s);
+        s.reset();
+        assert_eq!(s.phase, MemoryPhase::DifficultySelection);
+        assert_eq!(s.difficulty, MemoryDifficulty::Medium);
+        assert_eq!(s.play_mode, MemoryPlayMode::CoPlay);
+        assert_eq!(s.current_turn, PlayerTurn::Player1);
+        assert_eq!(s.player_scores, [0, 0]);
+        assert!(!s.last_turn_bonus);
+        assert!(s.cards.is_empty());
+    }
+
+    #[test]
+    fn coplay_i18n_keys_are_bilingual_and_tofu_free() {
+        use MemoryI18nKey::*;
+
+        let all_keys = [
+            Title,
+            SelectDifficulty,
+            Beginner,
+            Easy,
+            Medium,
+            Hard,
+            HintsUsed,
+            Time,
+            Pairs,
+            Congrats,
+            Hint,
+            Reset,
+            Back,
+            SoloMode,
+            CoPlayMode,
+            Player1,
+            Player2,
+            TurnPrompt,
+            BonusTurn,
+            CoPlayWinP1,
+            CoPlayWinP2,
+            CoPlayDraw,
+            PlayAgain,
+        ];
+
+        for lang in [Language::Chinese, Language::English] {
+            for key in all_keys {
+                let s = MemoryI18n::t(&lang, key);
+                assert!(!s.is_empty(), "{lang:?}/{key:?} must be non-empty");
+                for ch in s.chars() {
+                    assert!(
+                        (ch as u32) < 0x1F000,
+                        "{lang:?}/{key:?}: emoji U+{:04X} ({ch}) forbidden in {s:?}",
+                        ch as u32
+                    );
+                    assert!(
+                        !matches!(
+                            ch,
+                            '\u{21A9}'
+                                | '\u{21AA}'
+                                | '\u{2699}'
+                                | '\u{2713}'
+                                | '\u{2715}'
+                                | '\u{2728}'
+                                | '\u{26A0}'
+                                | '\u{2705}'
+                                | '\u{274C}'
+                                | '\u{23F0}'
+                                | '\u{23F3}'
+                                | '\u{2606}'
+                        ),
+                        "{lang:?}/{key:?}: tofu-prone glyph U+{:04X} ({ch}) forbidden in {s:?}",
+                        ch as u32
+                    );
+                }
+            }
+        }
+
+        // Spot-check exact v0.4 Co-Play copy.
+        assert_eq!(MemoryI18n::t(&Language::Chinese, SoloMode), "单人专注");
+        assert_eq!(MemoryI18n::t(&Language::English, SoloMode), "Solo");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, CoPlayMode), "双人同屏");
+        assert_eq!(MemoryI18n::t(&Language::English, CoPlayMode), "2P Co-Play");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, Player1), "玩家 1");
+        assert_eq!(MemoryI18n::t(&Language::English, Player1), "Player 1");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, Player2), "玩家 2");
+        assert_eq!(MemoryI18n::t(&Language::English, Player2), "Player 2");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, TurnPrompt), "当前回合");
+        assert_eq!(MemoryI18n::t(&Language::English, TurnPrompt), "Turn");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, BonusTurn), "配对成功！再翻一次");
+        assert_eq!(MemoryI18n::t(&Language::English, BonusTurn), "Match! Bonus Turn");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, CoPlayWinP1), "玩家 1 获胜!");
+        assert_eq!(MemoryI18n::t(&Language::English, CoPlayWinP1), "Player 1 Wins!");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, CoPlayWinP2), "玩家 2 获胜!");
+        assert_eq!(MemoryI18n::t(&Language::English, CoPlayWinP2), "Player 2 Wins!");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, CoPlayDraw), "势均力敌 · 平局!");
+        assert_eq!(MemoryI18n::t(&Language::English, CoPlayDraw), "Friendly Draw!");
+        assert_eq!(MemoryI18n::t(&Language::Chinese, PlayAgain), "再玩一次");
+        assert_eq!(MemoryI18n::t(&Language::English, PlayAgain), "Play Again");
     }
 }

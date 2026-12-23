@@ -1,0 +1,40 @@
+; Logic Wood Puzzle - Workshop Bonus Pack
+; Handcrafted solvable bonus Sokoban puzzles (.xsb format)
+
+; Title: Cedar Entry
+; Difficulty: beginner
+#######
+#. ##@#
+#    $#
+# $# .#
+#     #
+#######
+
+; Title: Joiner's Pocket
+; Difficulty: intermediate
+########
+#..    #
+# #$ # #
+#  $$  #
+# . @  #
+########
+
+; Title: Timber Relay
+; Difficulty: intermediate
+########
+# +$ # #
+# ##   #
+# $  . #
+# $# . #
+#  ##  #
+########
+
+; Title: Artisan Vault
+; Difficulty: advanced
+#########
+#.. #@  #
+# $##   #
+# $  #$ #
+# *.    #
+#  ###  #
+#########

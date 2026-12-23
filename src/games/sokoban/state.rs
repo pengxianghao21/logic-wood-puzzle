@@ -105,6 +105,11 @@ impl SokobanState {
         }
     }
 
+    /// Construct a fresh playing state from an arbitrary `Level` (built-in or custom pack).
+    pub fn from_level(level: Level) -> Self {
+        Self::new(level)
+    }
+
     /// Replace the current level with a fresh playing state, clearing hint history.
     pub fn load_level(&mut self, level: Level) {
         *self = Self::new(level);
@@ -766,7 +771,7 @@ mod tests {
     #[test]
     fn all_shipped_levels_have_zero_initial_deadlocks() {
         let lib = super::super::level::library();
-        assert_eq!(lib.len(), 12);
+        assert_eq!(lib.len(), 54);
         for level in lib {
             let key = level.key.clone();
             let s = SokobanState::new(level);
@@ -780,6 +785,29 @@ mod tests {
                 "shipped level {key} must not be deadlocked initially"
             );
         }
+    }
+
+    #[test]
+    fn from_level_plays_custom_pack_level_seamlessly() {
+        let xsb = "#####\n#.$ #\n# @ #\n#####";
+        let custom = parse_xsb("pack_demo_1", "Demo", Difficulty::Intermediate, xsb).expect("parses");
+        let mut s = SokobanState::from_level(custom);
+        assert_eq!(s.level_key(), "pack_demo_1");
+        assert_eq!(s.difficulty(), Difficulty::Intermediate);
+        assert_eq!(s.par(), Some(4));
+        assert!(!s.is_deadlocked());
+
+        assert_eq!(s.move_player(Direction::Right), MoveOutcome::Moved);
+        assert_eq!(s.move_player(Direction::Up), MoveOutcome::Moved);
+        assert_eq!(s.move_player(Direction::Left), MoveOutcome::Won);
+        assert!(s.is_won());
+        assert!(s.undo());
+        assert!(!s.is_won());
+        assert!(s.redo());
+        assert!(s.is_won());
+        s.reset();
+        assert_eq!(s.steps, 0);
+        assert_eq!(s.phase, SokobanPhase::Playing);
     }
 
     #[test]

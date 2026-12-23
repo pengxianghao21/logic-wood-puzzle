@@ -24,6 +24,8 @@ pub struct Board {
     pub cols: usize,
     pub active_cols: usize,
     pub grid: [[Option<usize>; 12]; 6],
+    /// Permanent obstacle / cutout cells (`true` = blocked, unplayable).
+    pub blocked: [[bool; 12]; 6],
     pub placed_blocks: Vec<PlacedBlock>,
 }
 
@@ -42,22 +44,66 @@ impl Board {
             cols: BOARD_MAX_COLS,
             active_cols,
             grid: [[None; BOARD_MAX_COLS]; BOARD_ROWS],
+            blocked: [[false; BOARD_MAX_COLS]; BOARD_ROWS],
             placed_blocks: Vec::new(),
         }
     }
 
-    /// 重置底盘
+    /// Creates an empty board with permanent obstacle/cutout cells marked blocked.
+    /// Coordinates outside `0..rows × 0..active_cols` are ignored safely.
+    pub fn with_obstacles(active_cols: usize, blocked_cells: &[(usize, usize)]) -> Self {
+        let mut board = Self::new(active_cols);
+        for &(row, col) in blocked_cells {
+            if row < board.rows && col < board.active_cols {
+                board.blocked[row][col] = true;
+            }
+        }
+        board
+    }
+
+    /// Returns true if `(row, col)` is within the active region and marked blocked.
+    pub fn is_blocked(&self, row: usize, col: usize) -> bool {
+        row < self.rows && col < self.active_cols && self.blocked[row][col]
+    }
+
+    /// Returns all blocked `(row, col)` coordinates in the active region in row-major order.
+    pub fn blocked_cells(&self) -> Vec<(usize, usize)> {
+        let mut cells = Vec::new();
+        for row in 0..self.rows {
+            for col in 0..self.active_cols {
+                if self.blocked[row][col] {
+                    cells.push((row, col));
+                }
+            }
+        }
+        cells
+    }
+
+    /// Number of playable (non-blocked) cells in the active board area.
+    pub fn playable_cell_count(&self) -> usize {
+        let mut count = 0;
+        for row in 0..self.rows {
+            for col in 0..self.active_cols {
+                if !self.blocked[row][col] {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// 重置底盘（清除已放置积木，但保留永久障碍格）
     pub fn clear(&mut self) {
         self.grid = [[None; 12]; 6];
         self.placed_blocks.clear();
     }
 
-    /// 获取所有空格位置
+    /// 获取所有可放置的空格位置（排除障碍格）
     pub fn empty_cells(&self) -> Vec<BoardPos> {
         let mut cells = Vec::new();
         for row in 0..self.rows {
             for col in 0..self.active_cols {
-                if self.grid[row][col].is_none() {
+                if !self.blocked[row][col] && self.grid[row][col].is_none() {
                     cells.push(BoardPos { row, col });
                 }
             }
@@ -65,7 +111,7 @@ impl Board {
         cells
     }
 
-    /// 检查放置是否合法（不越界、不重叠）
+    /// 检查放置是否合法（不越界、不重叠、不覆盖障碍格）
     pub fn is_valid_placement(&self, block: &Block, origin: BoardPos) -> bool {
         for &(dr, dc) in &block.cells {
             let r = origin.row as i8 + dr;
@@ -73,7 +119,9 @@ impl Board {
             if r < 0 || r >= self.rows as i8 || c < 0 || c >= self.active_cols as i8 {
                 return false;
             }
-            if self.grid[r as usize][c as usize].is_some() {
+            let ru = r as usize;
+            let cu = c as usize;
+            if self.blocked[ru][cu] || self.grid[ru][cu].is_some() {
                 return false;
             }
         }
@@ -110,11 +158,11 @@ impl Board {
         Some(placed)
     }
 
-    /// 检查是否所有活跃区域的格子都被填满
+    /// 检查是否所有活跃区域的可玩格子都被填满（障碍格视作已封闭）
     pub fn is_full(&self) -> bool {
         for row in 0..self.rows {
             for col in 0..self.active_cols {
-                if self.grid[row][col].is_none() {
+                if !self.blocked[row][col] && self.grid[row][col].is_none() {
                     return false;
                 }
             }
@@ -311,5 +359,57 @@ mod tests {
         let normal = Board::new(11);
         assert_eq!(normal.active_cols, 11);
         assert_eq!(normal.empty_cells().len(), normal.rows * 11);
+        assert_eq!(normal.playable_cell_count(), normal.rows * 11);
+        assert!(normal.blocked_cells().is_empty());
+    }
+
+    #[test]
+    fn board_obstacles_block_placement_empty_cells_and_persist_across_clear() {
+        let obstacles = [(0, 0), (0, 3), (5, 0), (5, 3), (9, 9)]; // (9,9) ignored out-of-bounds
+        let mut board = Board::with_obstacles(4, &obstacles);
+
+        assert_eq!(board.playable_cell_count(), 6 * 4 - 4);
+        assert_eq!(board.blocked_cells(), vec![(0, 0), (0, 3), (5, 0), (5, 3)]);
+        assert!(board.is_blocked(0, 0));
+        assert!(board.is_blocked(5, 3));
+        assert!(!board.is_blocked(1, 1));
+        assert!(!board.is_blocked(0, 4)); // outside active_cols
+        assert!(!board.is_blocked(6, 0)); // outside rows
+
+        let empty = board.empty_cells();
+        assert_eq!(empty.len(), 20);
+        for &(r, c) in &[(0, 0), (0, 3), (5, 0), (5, 3)] {
+            assert!(!empty.contains(&BoardPos { row: r, col: c }));
+        }
+
+        // Cannot place a block overlapping a blocked cell.
+        let filler = Block::new(BlockType::Filler);
+        assert!(!board.is_valid_placement(&filler, BoardPos { row: 0, col: 0 }));
+        assert!(!board.try_place(1, &filler, BoardPos { row: 0, col: 0 }));
+
+        // Can place on an unblocked cell.
+        let bar = Block::new(BlockType::I);
+        assert!(board.try_place(2, &bar, BoardPos { row: 0, col: 1 }));
+        assert_eq!(board.empty_cells().len(), 18);
+
+        // clear() wipes placed blocks while preserving blocked obstacles.
+        board.clear();
+        assert!(board.placed_blocks.is_empty());
+        assert_eq!(board.blocked_cells(), vec![(0, 0), (0, 3), (5, 0), (5, 3)]);
+        assert_eq!(board.empty_cells().len(), 20);
+        assert!(!board.is_full());
+
+        // Filling every non-blocked cell makes is_full() true even though blocked cells have grid == None.
+        let mut id = 100;
+        for r in 0..board.rows {
+            for c in 0..board.active_cols {
+                if !board.is_blocked(r, c) {
+                    assert!(board.try_place(id, &filler, BoardPos { row: r, col: c }));
+                    id += 1;
+                }
+            }
+        }
+        assert!(board.is_full());
+        assert!(board.empty_cells().is_empty());
     }
 }

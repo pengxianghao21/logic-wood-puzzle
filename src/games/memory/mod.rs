@@ -20,7 +20,10 @@ pub use input::{
     MEM_CARD_SIZE, MEM_GRID_OFFSET_X, MEM_GRID_OFFSET_Y,
 };
 #[allow(unused_imports)]
-pub use state::{Card, CardState, HintLevel, MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryState};
+pub use state::{
+    Card, CardState, HintLevel, MemoryDifficulty, MemoryI18n, MemoryI18nKey, MemoryPhase, MemoryPlayMode, MemoryState,
+    PlayerTurn,
+};
 
 // --- GamePlugin registration ---
 

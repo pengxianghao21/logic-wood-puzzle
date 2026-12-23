@@ -111,13 +111,15 @@ mod tests {
     }
 
     #[test]
-    fn all_shipped_levels_score_cleanly_and_intro_averages_lower_than_beginner() {
+    fn all_shipped_levels_score_cleanly_with_monotonic_chapter_progression() {
         let scorer = SokobanDifficultyScorer::new();
         let lib = library();
-        assert_eq!(lib.len(), 12);
+        assert_eq!(lib.len(), 54);
 
         let mut intro_scores = Vec::new();
         let mut beginner_scores = Vec::new();
+        let mut intermediate_scores = Vec::new();
+        let mut advanced_scores = Vec::new();
 
         for level in &lib {
             let s = scorer.score(level);
@@ -139,18 +141,25 @@ mod tests {
             match level.difficulty {
                 Difficulty::Intro => intro_scores.push(s.scalar),
                 Difficulty::Beginner => beginner_scores.push(s.scalar),
-                _ => {}
+                Difficulty::Intermediate => intermediate_scores.push(s.scalar),
+                Difficulty::Advanced => advanced_scores.push(s.scalar),
             }
         }
 
-        assert_eq!(intro_scores.len(), 6);
-        assert_eq!(beginner_scores.len(), 6);
+        assert_eq!(intro_scores.len(), 12);
+        assert_eq!(beginner_scores.len(), 14);
+        assert_eq!(intermediate_scores.len(), 14);
+        assert_eq!(advanced_scores.len(), 14);
 
-        let intro_avg: f32 = intro_scores.iter().sum::<f32>() / intro_scores.len() as f32;
-        let beginner_avg: f32 = beginner_scores.iter().sum::<f32>() / beginner_scores.len() as f32;
+        let avg = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        let intro_avg = avg(&intro_scores);
+        let beginner_avg = avg(&beginner_scores);
+        let intermediate_avg = avg(&intermediate_scores);
+        let advanced_avg = avg(&advanced_scores);
+
         assert!(
-            intro_avg < beginner_avg,
-            "intro average ({intro_avg:.3}) must be lower than beginner average ({beginner_avg:.3})"
+            intro_avg < beginner_avg && beginner_avg < intermediate_avg && intermediate_avg < advanced_avg,
+            "chapter averages must be strictly monotonic: Intro={intro_avg:.3}, Beginner={beginner_avg:.3}, Intermediate={intermediate_avg:.3}, Advanced={advanced_avg:.3}"
         );
     }
 

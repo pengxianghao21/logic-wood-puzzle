@@ -144,12 +144,25 @@ impl Solver {
         row * active_cols + col
     }
 
-    /// 将底盘状态编码为位图
+    /// 将底盘状态编码为位图（已放置积木和永久障碍格均标记为 1）
     fn board_to_bitmask(board: &Board) -> u128 {
         let mut mask: u128 = 0;
         for row in 0..board.rows {
             for col in 0..board.active_cols {
-                if board.grid[row][col].is_some() {
+                if board.blocked[row][col] || board.grid[row][col].is_some() {
+                    mask |= 1u128 << Self::cell_index(row, col, board.active_cols);
+                }
+            }
+        }
+        mask
+    }
+
+    /// 将底盘永久障碍格编码为位图
+    fn blocked_bitmask(board: &Board) -> u128 {
+        let mut mask: u128 = 0;
+        for row in 0..board.rows {
+            for col in 0..board.active_cols {
+                if board.blocked[row][col] {
                     mask |= 1u128 << Self::cell_index(row, col, board.active_cols);
                 }
             }
@@ -167,11 +180,12 @@ impl Solver {
         }
     }
 
-    /// 预计算一个积木在给定底盘上的所有合法放置方案
+    /// 预计算一个积木在给定底盘上的所有合法放置方案（自动剔除覆盖障碍格的方案）
     fn precompute_placements(
         variants: &[UniqueVariant],
         rows: usize,
         active_cols: usize,
+        blocked_mask: u128,
     ) -> (Vec<PrecomputedPlacement>, Vec<Vec<usize>>) {
         let total_cells = rows * active_cols;
         let mut all_placements = Vec::new();
@@ -198,7 +212,7 @@ impl Solver {
                         covered_cells.push(idx);
                     }
 
-                    if valid {
+                    if valid && (mask & blocked_mask == 0) {
                         let placement_idx = all_placements.len();
                         all_placements.push(PrecomputedPlacement {
                             variant_idx: vi,
@@ -368,12 +382,14 @@ impl Solver {
     pub fn count_solutions_capped(board: &Board, blocks: &[(usize, Block)], cap: u32, node_budget: u64) -> SearchStats {
         let rows = board.rows;
         let active_cols = board.active_cols;
+        let blocked_mask = Self::blocked_bitmask(board);
 
         let mut blocks: Vec<SolverBlock> = blocks
             .iter()
             .map(|(id, block)| {
                 let variants = Self::unique_variants(block);
-                let (all_placements, placements_for_cell) = Self::precompute_placements(&variants, rows, active_cols);
+                let (all_placements, placements_for_cell) =
+                    Self::precompute_placements(&variants, rows, active_cols, blocked_mask);
                 SolverBlock {
                     block_id: *id,
                     block_type: block.block_type,
@@ -418,12 +434,14 @@ impl Solver {
         }
         let rows = board.rows;
         let active_cols = board.active_cols;
+        let blocked_mask = Self::blocked_bitmask(board);
 
         let mut blocks: Vec<SolverBlock> = remaining_blocks
             .iter()
             .map(|(id, block)| {
                 let variants = Self::unique_variants(block);
-                let (all_placements, placements_for_cell) = Self::precompute_placements(&variants, rows, active_cols);
+                let (all_placements, placements_for_cell) =
+                    Self::precompute_placements(&variants, rows, active_cols, blocked_mask);
                 SolverBlock {
                     block_id: *id,
                     block_type: block.block_type,
@@ -495,6 +513,7 @@ impl Solver {
         let rows = board.rows;
         let active_cols = board.active_cols;
         let occupied = Self::board_to_bitmask(board);
+        let blocked_mask = Self::blocked_bitmask(board);
         let full_mask = Self::full_mask(rows, active_cols);
 
         let mut cell_counts = vec![0usize; rows * active_cols];
@@ -503,7 +522,8 @@ impl Solver {
 
         for (id, block) in remaining_blocks.iter() {
             let variants = Self::unique_variants(block);
-            let (all_placements, _placements_for_cell) = Self::precompute_placements(&variants, rows, active_cols);
+            let (all_placements, _placements_for_cell) =
+                Self::precompute_placements(&variants, rows, active_cols, blocked_mask);
 
             let mut viable = 0usize;
             for placement in &all_placements {
@@ -919,5 +939,56 @@ mod tests {
             );
         }
         assert!(test_board.is_full(), "solution must fill the board");
+    }
+
+    #[test]
+    fn test_solver_and_constrainedness_respect_blocked_obstacles() {
+        // 6×4 board with 4 chamfered corners blocked → 20 playable cells.
+        // Fill with C×2 (8) + A×2 (6) + D×2 (6) = 20 cells.
+        let blocked = [(0, 0), (0, 3), (5, 0), (5, 3)];
+        let board = Board::with_obstacles(4, &blocked);
+        let mask = Solver::board_to_bitmask(&board);
+        for &(r, c) in &blocked {
+            let idx = r * 4 + c;
+            assert_eq!((mask >> idx) & 1, 1, "blocked cell ({r},{c}) must be set in bitmask");
+        }
+
+        let blocks: Vec<(usize, Block)> = vec![
+            Block::new(BlockType::C),
+            Block::new(BlockType::C),
+            Block::new(BlockType::A),
+            Block::new(BlockType::A),
+            Block::new(BlockType::D),
+            Block::new(BlockType::D),
+        ]
+        .into_iter()
+        .enumerate()
+        .collect();
+
+        let report = Solver::constrainedness_analysis(&board, &blocks);
+        assert!(
+            !report.has_dead_cell,
+            "blocked corners must not be flagged as dead cells"
+        );
+        for &(r, c, count) in &report.cell_coverage {
+            if board.is_blocked(r, c) {
+                assert_eq!(count, 0, "no placement may cover blocked cell ({r},{c})");
+            } else {
+                assert!(count > 0, "playable cell ({r},{c}) must be coverable");
+            }
+        }
+
+        let sol = solve_sync(&board, &blocks).expect("chamfered 6×4 board must be solvable");
+        let mut test_board = board.clone();
+        for (id, origin, block) in &sol {
+            assert!(
+                test_board.try_place(*id, block, *origin),
+                "placement for block {id} at {origin:?} must not hit blocked cells"
+            );
+        }
+        assert!(test_board.is_full(), "solution must fill all playable cells");
+        for &(r, c) in &blocked {
+            assert_eq!(test_board.grid[r][c], None, "blocked cell ({r},{c}) remains empty");
+        }
     }
 }

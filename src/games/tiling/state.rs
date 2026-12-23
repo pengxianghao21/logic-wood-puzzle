@@ -6,6 +6,7 @@
 
 use std::time::Instant;
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use super::animation::{
@@ -14,20 +15,24 @@ use super::animation::{
 use super::block::{Block, BlockType};
 use super::board::Board;
 use super::creative::CreativePattern;
+use super::daily::daily_puzzle_for_date;
 use super::hint::TilingHintProvider;
+use super::stages::{stage_by_index, STAGE_COUNT};
 use crate::core::{HintLevel, HintResult};
 use crate::meta::MetaState;
 
 /// Tiling game mode (internal to the tiling game, NOT the GameKind selection layer).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GameMode {
     FullBoard,
     Ladder(LadderLevel),
+    Stage(usize),
+    Daily(NaiveDate),
     FreePlay,
 }
 
 /// Ladder challenge level.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LadderLevel {
     Level1, // 6x4 = 24 cells
     Level2, // 6x6 = 36 cells
@@ -167,7 +172,11 @@ impl TilingState {
 
     pub fn start_game(&mut self, mode: GameMode) {
         self.archive_session_play_time();
-        self.mode = mode;
+        let resolved_mode = match mode {
+            GameMode::Stage(idx) => GameMode::Stage(idx.min(STAGE_COUNT - 1)),
+            other => other,
+        };
+        self.mode = resolved_mode;
         self.phase = GamePhase::Playing;
         self.dragging = None;
         self.selected_block = None;
@@ -191,19 +200,43 @@ impl TilingState {
         self.deadlock_nudge_shown = false;
         self.show_deadlock_nudge = false;
 
-        let (active_cols, blocks) = match &mode {
-            GameMode::FullBoard => (11, Block::create_inventory()),
-            GameMode::Ladder(level) => Self::ladder_config(level),
-            GameMode::FreePlay => (11, Block::create_inventory()),
+        let (board, blocks) = match resolved_mode {
+            GameMode::FullBoard => (Board::new(11), Block::create_inventory()),
+            GameMode::Ladder(level) => {
+                let (active_cols, blocks) = Self::ladder_config(&level);
+                (Board::new(active_cols), blocks)
+            }
+            GameMode::Stage(idx) => {
+                let stage = stage_by_index(idx).expect("stage index clamped to STAGE_COUNT");
+                (stage.build_board(), stage.build_blocks())
+            }
+            GameMode::Daily(date) => {
+                let daily = daily_puzzle_for_date(date);
+                (daily.build_board(), daily.build_blocks())
+            }
+            GameMode::FreePlay => (Board::new(11), Block::create_inventory()),
         };
 
-        self.board = Board::new(active_cols);
+        self.board = board;
         self.tray_blocks = blocks.into_iter().enumerate().collect();
-        self.starter_guide_cache = if mode == GameMode::Ladder(LadderLevel::Level1) {
+        self.starter_guide_cache = if matches!(
+            resolved_mode,
+            GameMode::Ladder(LadderLevel::Level1) | GameMode::Stage(0)
+        ) {
             Self::compute_starter_guide_cells(&self.board, &self.tray_blocks)
         } else {
             None
         };
+    }
+
+    /// Start one of the 24 handcrafted stages by 0-based index (`0..STAGE_COUNT`).
+    pub fn start_stage(&mut self, index: usize) {
+        self.start_game(GameMode::Stage(index));
+    }
+
+    /// Start the deterministic local Daily Seed Challenge for `date`.
+    pub fn start_daily(&mut self, date: NaiveDate) {
+        self.start_game(GameMode::Daily(date));
     }
 
     fn compute_starter_guide_cells(board: &Board, remaining: &[(usize, Block)]) -> Option<Vec<(usize, usize)>> {
@@ -285,13 +318,13 @@ impl TilingState {
         false
     }
 
-    /// Returns cached board cells for the first starter piece in `Ladder(Level1)` when
-    /// the board is still empty and playing, enabling a zero-text visual drop guide
-    /// without re-running the solver per frame.
+    /// Returns cached board cells for the first starter piece in `Ladder(Level1)` /
+    /// `Stage(0)` when the board is still empty and playing, enabling a zero-text visual
+    /// drop guide without re-running the solver per frame.
     #[allow(dead_code)] // Consumed by v0.3 UI canvas starter ghost
     pub fn starter_guide_cells(&self) -> Option<Vec<(usize, usize)>> {
         if self.phase == GamePhase::Playing
-            && self.mode == GameMode::Ladder(LadderLevel::Level1)
+            && matches!(self.mode, GameMode::Ladder(LadderLevel::Level1) | GameMode::Stage(0))
             && self.board.placed_blocks.is_empty()
         {
             self.starter_guide_cache.clone()
@@ -513,7 +546,7 @@ impl TilingState {
     }
 
     pub fn active_area(&self) -> usize {
-        self.board.rows * self.board.active_cols
+        self.board.playable_cell_count()
     }
 
     /// Record a board interaction (drag/place/remove/undo/redo). Resets the
@@ -564,6 +597,10 @@ impl TilingState {
         match mode {
             GameMode::FullBoard => "full".to_string(),
             GameMode::Ladder(level) => format!("ladder_{level:?}"),
+            GameMode::Stage(idx) => stage_by_index(*idx)
+                .map(|s| s.key.to_string())
+                .unwrap_or_else(|| format!("tiling_stage_{:02}", idx + 1)),
+            GameMode::Daily(date) => format!("tiling_daily_{}", date.format("%Y-%m-%d")),
             GameMode::FreePlay => "free".to_string(),
         }
     }
@@ -1089,5 +1126,53 @@ mod tests {
         assert_eq!(state.starter_guide_cells(), None);
         state.new_game();
         assert_eq!(state.starter_guide_cells(), None);
+    }
+
+    #[test]
+    fn test_start_stage_and_start_daily_mode_keys_obstacles_and_starter_guide() {
+        let mut state = TilingState::new();
+
+        // Stage 0 shares key with LadderLevel::Level1 and keeps the starter guide active.
+        state.start_stage(0);
+        assert_eq!(state.mode, GameMode::Stage(0));
+        assert_eq!(TilingState::mode_key(&state.mode), "ladder_Level1");
+        assert!(
+            state.starter_guide_cells().is_some(),
+            "Stage(0) must expose starter guide"
+        );
+        assert_eq!(state.active_area(), state.tray_total_area());
+
+        // Every stage 0..24 initializes cleanly with exact area conservation.
+        for idx in 0..STAGE_COUNT {
+            state.start_stage(idx);
+            assert_eq!(state.mode, GameMode::Stage(idx));
+            assert_eq!(state.active_area(), state.tray_total_area());
+            if idx > 0 {
+                assert_eq!(state.starter_guide_cells(), None);
+            }
+        }
+        assert_eq!(TilingState::mode_key(&GameMode::Stage(5)), "tiling_stage_06");
+        assert_eq!(TilingState::mode_key(&GameMode::Stage(23)), "tiling_stage_24");
+
+        // Reset preserves stage obstacle board.
+        state.start_stage(6);
+        let obs_before = state.board.blocked_cells();
+        assert!(!obs_before.is_empty());
+        state.reset();
+        assert_eq!(state.board.blocked_cells(), obs_before);
+
+        // Daily mode initializes deterministically with expected mode_key and area conservation.
+        let date = NaiveDate::from_ymd_opt(2026, 7, 15).unwrap();
+        state.start_daily(date);
+        assert_eq!(state.mode, GameMode::Daily(date));
+        assert_eq!(TilingState::mode_key(&state.mode), "tiling_daily_2026-07-15");
+        assert_eq!(state.active_area(), state.tray_total_area());
+        assert_eq!(state.starter_guide_cells(), None);
+
+        // Reset preserves daily obstacle board.
+        let daily_obs = state.board.blocked_cells();
+        state.reset();
+        assert_eq!(state.mode, GameMode::Daily(date));
+        assert_eq!(state.board.blocked_cells(), daily_obs);
     }
 }

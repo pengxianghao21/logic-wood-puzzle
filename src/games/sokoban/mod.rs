@@ -15,12 +15,15 @@ pub mod hint;
 pub mod i18n;
 pub mod input;
 pub mod level;
+pub mod pack;
 pub mod persistence;
 pub mod state;
 
 #[allow(unused_imports)]
 pub use difficulty::SokobanDifficultyScorer;
 pub use hint::SokobanHintProvider;
+#[allow(unused_imports)]
+pub use pack::{LevelPack, PackError};
 pub use state::SokobanState;
 
 use crate::core::{GameKind, GamePlugin};
@@ -83,9 +86,15 @@ mod tests {
         assert_eq!(plugin.id(), GameKind::Sokoban);
         assert_eq!(plugin.display_name(), "推箱仓库 / Sokoban");
         let levels = plugin.level_list();
-        assert_eq!(levels.len(), 12, "MVP ships 12 levels");
+        assert_eq!(levels.len(), 54, "v0.4 ships 54 chaptered levels");
         assert!(levels.iter().any(|k| k == "sokoban_intro_1"));
+        assert!(levels.iter().any(|k| k == "sokoban_intro_12"));
         assert!(levels.iter().any(|k| k == "sokoban_beginner_6"));
+        assert!(levels.iter().any(|k| k == "sokoban_beginner_14"));
+        assert!(levels.iter().any(|k| k == "sokoban_intermediate_1"));
+        assert!(levels.iter().any(|k| k == "sokoban_intermediate_14"));
+        assert!(levels.iter().any(|k| k == "sokoban_advanced_1"));
+        assert!(levels.iter().any(|k| k == "sokoban_advanced_14"));
     }
 
     #[test]

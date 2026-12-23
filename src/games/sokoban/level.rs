@@ -1,4 +1,4 @@
-// Sokoban level data: XSB parser, BFS par solver, built-in Microban library.
+// Sokoban level data: XSB parser, BFS par solver, and 54 handcrafted chaptered levels.
 //
 // XSB format (one char per cell):
 //   #  wall        (space) floor
@@ -6,15 +6,17 @@
 //   *  box on goal
 //   @  player      +  player on goal
 //
-// Par = ceil(optimal_push_steps * coefficient) per difficulty tier. The BFS
-// solver also guards the shipped library: every level must be solvable, or
-// `par()` returns None and the library test fails. The same solver is the
-// foundation for the L4 auto-solve hook (LOG-8 HintProvider, not yet wired).
+// Par = ceil(optimal_steps * coefficient) per difficulty chapter. The bounded BFS
+// solver (with lossless freeze-deadlock pruning) also guards the shipped library
+// and external level packs: every shipped level must be solvable within
+// `VISIT_CAP`, or `par()` returns `None` and the library test fails.
 
 use std::collections::{HashSet, VecDeque};
 
-/// Difficulty tier — drives the par coefficient and hint budget (LOG-9/LOG-8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use super::state::has_freeze_deadlock;
+
+/// Difficulty chapter — drives chapter grouping, par coefficient, and hint budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Difficulty {
     Intro,
     Beginner,
@@ -23,6 +25,23 @@ pub enum Difficulty {
 }
 
 impl Difficulty {
+    /// All four progressive chapters in play order.
+    pub fn all() -> [Difficulty; 4] {
+        [
+            Difficulty::Intro,
+            Difficulty::Beginner,
+            Difficulty::Intermediate,
+            Difficulty::Advanced,
+        ]
+    }
+
+    /// Build all built-in levels belonging to this chapter.
+    ///
+    /// Callable both as `Difficulty::levels_in(diff)` and `diff.levels_in()`.
+    pub fn levels_in(self) -> Vec<Level> {
+        levels_by_difficulty(self)
+    }
+
     /// Par multiplier: looser for easier tiers so 2★ is reachable.
     pub fn par_coefficient(self) -> f64 {
         match self {
@@ -175,34 +194,35 @@ pub const ALL_DIRECTIONS: [Direction; 4] = [Direction::Up, Direction::Down, Dire
 
 // --- BFS par solver ---
 //
-// State = (player, sorted box positions). BFS over walk/push transitions.
-// Bounded by `VISIT_CAP` so a pathological level can't hang the loader; shipped
-// Microban levels are tiny and solve in microseconds.
+// State = (player, sorted box positions). BFS over walk/push transitions with
+// lossless freeze-deadlock pruning. Bounded by `VISIT_CAP` so a pathological
+// external pack level can never hang the loader.
 
 const VISIT_CAP: usize = 200_000;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct SolveState {
     player: (usize, usize),
-    boxes: Vec<(usize, usize)>, // sorted for stable hashing
+    boxes: Vec<(usize, usize)>, // sorted for stable hashing & binary search
 }
 
 /// Compute the optimal step count (walks + pushes) to win, then apply the
 /// difficulty par coefficient. Returns None if unsolvable within the cap.
 fn solve_par(level: &Level) -> Option<u32> {
-    let goals: HashSet<(usize, usize)> = goal_set(level);
-    let start = SolveState {
-        player: level.player,
-        boxes: {
-            let mut b = level.boxes.clone();
-            b.sort();
-            b
-        },
-    };
+    let mut start_boxes = level.boxes.clone();
+    start_boxes.sort_unstable();
 
-    if boxes_all_on_goals(&start.boxes, &goals) {
+    if all_boxes_on_goals(level, &start_boxes) {
         return Some(0);
     }
+    if has_freeze_deadlock(level, &start_boxes) {
+        return None;
+    }
+
+    let start = SolveState {
+        player: level.player,
+        boxes: start_boxes,
+    };
 
     let mut visited: HashSet<SolveState> = HashSet::new();
     visited.insert(start.clone());
@@ -210,34 +230,36 @@ fn solve_par(level: &Level) -> Option<u32> {
     frontier.push_back((start, 0));
 
     while let Some((state, steps)) = frontier.pop_front() {
-        let box_set: HashSet<(usize, usize)> = state.boxes.iter().copied().collect();
-
         for dir in ALL_DIRECTIONS {
-            let (dr, dc) = dir.delta();
-            let np = (
-                (state.player.0 as i32 + dr) as usize,
-                (state.player.1 as i32 + dc) as usize,
-            );
+            let Some(np) = step_coord(state.player, dir) else {
+                continue;
+            };
             if level.is_wall(np.0, np.1) {
                 continue;
             }
 
-            let mut new_boxes = state.boxes.clone();
-            if box_set.contains(&np) {
+            let next_boxes = if let Ok(box_idx) = state.boxes.binary_search(&np) {
                 // Push: the cell beyond the box must be floor/goal and box-free.
-                let bp = ((np.0 as i32 + dr) as usize, (np.1 as i32 + dc) as usize);
-                if level.is_wall(bp.0, bp.1) || box_set.contains(&bp) {
+                let Some(bp) = step_coord(np, dir) else {
+                    continue;
+                };
+                if level.is_wall(bp.0, bp.1) || state.boxes.binary_search(&bp).is_ok() {
                     continue;
                 }
-                if let Some(pos) = new_boxes.iter().position(|&b| b == np) {
-                    new_boxes[pos] = bp;
-                    new_boxes.sort();
+                let mut nb = state.boxes.clone();
+                nb[box_idx] = bp;
+                nb.sort_unstable();
+                if has_freeze_deadlock(level, &nb) {
+                    continue;
                 }
-            }
+                nb
+            } else {
+                state.boxes.clone()
+            };
 
             let next = SolveState {
                 player: np,
-                boxes: new_boxes,
+                boxes: next_boxes,
             };
             if visited.contains(&next) {
                 continue;
@@ -245,14 +267,14 @@ fn solve_par(level: &Level) -> Option<u32> {
             if visited.len() >= VISIT_CAP {
                 return None;
             }
-            visited.insert(next.clone());
 
-            if boxes_all_on_goals(&next.boxes, &goals) {
+            if all_boxes_on_goals(level, &next.boxes) {
                 let optimal = steps + 1;
                 let coef = level.difficulty.par_coefficient();
                 let par = (optimal as f64 * coef).ceil() as u32;
                 return Some(par.max(optimal));
             }
+            visited.insert(next.clone());
             frontier.push_back((next, steps + 1));
         }
     }
@@ -260,43 +282,76 @@ fn solve_par(level: &Level) -> Option<u32> {
     None
 }
 
-fn goal_set(level: &Level) -> HashSet<(usize, usize)> {
-    let mut g = HashSet::new();
-    for r in 0..level.height {
-        for c in 0..level.width {
-            if level.is_goal(r, c) {
-                g.insert((r, c));
-            }
-        }
-    }
-    g
+fn step_coord((r, c): (usize, usize), dir: Direction) -> Option<(usize, usize)> {
+    let (dr, dc) = dir.delta();
+    let nr = r.checked_add_signed(dr as isize)?;
+    let nc = c.checked_add_signed(dc as isize)?;
+    Some((nr, nc))
 }
 
-fn boxes_all_on_goals(boxes: &[(usize, usize)], goals: &HashSet<(usize, usize)>) -> bool {
-    boxes.iter().all(|b| goals.contains(b))
+fn all_boxes_on_goals(level: &Level, boxes: &[(usize, usize)]) -> bool {
+    boxes.iter().all(|&(r, c)| level.is_goal(r, c))
 }
 
-// --- Built-in Microban subset (David Skinner, public domain) ---
+// --- Built-in 54-level chaptered library ---
 //
-// 12 curated levels: Intro 1-6 (5x5-6x6, 1-2 boxes) + Beginner 1-6 (6x6, 2-3
-// boxes). Each is small enough for instant BFS par. Curated for clean
-// corner-deadlock teaching moments without being unsolvable.
+// Preserves all 12 v0.3 level keys (`sokoban_intro_1..6`, `sokoban_beginner_1..6`)
+// verbatim so existing stamps and `best_steps.json` remain 100% intact, and
+// expands to 54 handcrafted puzzles across 4 progressive chapters:
+//   - Intro (12):        1–2 boxes, pushing basics, corner awareness, simple sequencing
+//   - Beginner (14):     2–3 boxes, corridor parking, clearing space, pull-back order
+//   - Intermediate (14): 3–4 boxes, buffer bays, two-box wall traps, goal-swap choreography
+//   - Advanced (14):     3–4 boxes, tight turnarounds, multi-stage warehouse puzzles
 
-/// Build the full shipped library. Ordered by difficulty then sequence.
+type RawLevel = (&'static str, &'static str, Difficulty, &'static str);
+
+fn chapter_slice(diff: Difficulty) -> &'static [RawLevel] {
+    match diff {
+        Difficulty::Intro => INTRO_XSB,
+        Difficulty::Beginner => BEGINNER_XSB,
+        Difficulty::Intermediate => INTERMEDIATE_XSB,
+        Difficulty::Advanced => ADVANCED_XSB,
+    }
+}
+
+fn parse_raw(raw: &RawLevel) -> Level {
+    parse_xsb(raw.0, raw.1, raw.2, raw.3).expect("shipped XSB levels must parse")
+}
+
+/// Total number of built-in chaptered levels (`54`).
+pub fn library_count() -> usize {
+    INTRO_XSB.len() + BEGINNER_XSB.len() + INTERMEDIATE_XSB.len() + ADVANCED_XSB.len()
+}
+
+/// Build all built-in levels belonging to a specific chapter.
+pub fn levels_by_difficulty(diff: Difficulty) -> Vec<Level> {
+    chapter_slice(diff).iter().map(parse_raw).collect()
+}
+
+/// Build the full shipped library (54 levels), ordered by chapter then sequence.
 pub fn library() -> Vec<Level> {
     INTRO_XSB
         .iter()
         .chain(BEGINNER_XSB.iter())
-        .map(|(key, name, diff, xsb)| parse_xsb(key, name, *diff, xsb).expect("shipped XSB levels must parse"))
+        .chain(INTERMEDIATE_XSB.iter())
+        .chain(ADVANCED_XSB.iter())
+        .map(parse_raw)
         .collect()
 }
 
-/// Look up a level by its key (e.g. "sokoban_intro_1").
+/// Look up a built-in level by its key (e.g. `"sokoban_intro_1"`).
 pub fn find(key: &str) -> Option<Level> {
-    library().into_iter().find(|l| l.key == key)
+    INTRO_XSB
+        .iter()
+        .chain(BEGINNER_XSB.iter())
+        .chain(INTERMEDIATE_XSB.iter())
+        .chain(ADVANCED_XSB.iter())
+        .find(|raw| raw.0 == key)
+        .map(parse_raw)
 }
 
-const INTRO_XSB: &[(&str, &str, Difficulty, &str)] = &[
+const INTRO_XSB: &[RawLevel] = &[
+    // --- Preserved v0.3 Intro 1..6 ---
     (
         "sokoban_intro_1",
         "Intro 1",
@@ -333,9 +388,47 @@ const INTRO_XSB: &[(&str, &str, Difficulty, &str)] = &[
         Difficulty::Intro,
         "#######\n#.   .#\n#  $  #\n#  $  #\n#  @  #\n#######",
     ),
+    // --- v0.4 Intro 7..12 ---
+    (
+        "sokoban_intro_7",
+        "Intro 7",
+        Difficulty::Intro,
+        "######\n#.   #\n# ## #\n# $  #\n#  @ #\n######",
+    ),
+    (
+        "sokoban_intro_8",
+        "Intro 8",
+        Difficulty::Intro,
+        "#######\n#+  # #\n# #   #\n# $ # #\n#     #\n#######",
+    ),
+    (
+        "sokoban_intro_9",
+        "Intro 9",
+        Difficulty::Intro,
+        "#######\n#. # .#\n# $ $ #\n#  @  #\n#######",
+    ),
+    (
+        "sokoban_intro_10",
+        "Intro 10",
+        Difficulty::Intro,
+        "#######\n#..#  #\n#  $  #\n#  $  #\n#  @ ##\n#######",
+    ),
+    (
+        "sokoban_intro_11",
+        "Intro 11",
+        Difficulty::Intro,
+        "#######\n# .   #\n## $# #\n#  $  #\n# @ . #\n#######",
+    ),
+    (
+        "sokoban_intro_12",
+        "Intro 12",
+        Difficulty::Intro,
+        "#######\n# *. @#\n# $#  #\n#     #\n#  ## #\n#######",
+    ),
 ];
 
-const BEGINNER_XSB: &[(&str, &str, Difficulty, &str)] = &[
+const BEGINNER_XSB: &[RawLevel] = &[
+    // --- Preserved v0.3 Beginner 1..6 ---
     (
         "sokoban_beginner_1",
         "Beginner 1",
@@ -372,11 +465,247 @@ const BEGINNER_XSB: &[(&str, &str, Difficulty, &str)] = &[
         Difficulty::Beginner,
         "########\n#  .   #\n#  $   #\n#  $@. #\n#   $  #\n#   .  #\n########",
     ),
+    // --- v0.4 Beginner 7..14 ---
+    (
+        "sokoban_beginner_7",
+        "Beginner 7",
+        Difficulty::Beginner,
+        "#######\n#..   #\n# ##$ #\n#  $  #\n# @   #\n#######",
+    ),
+    (
+        "sokoban_beginner_8",
+        "Beginner 8",
+        Difficulty::Beginner,
+        "########\n# .  # #\n#  #$  #\n#  $ . #\n#  @   #\n########",
+    ),
+    (
+        "sokoban_beginner_9",
+        "Beginner 9",
+        Difficulty::Beginner,
+        "#######\n#@..  #\n#  #$ #\n# $.$ #\n#     #\n#######",
+    ),
+    (
+        "sokoban_beginner_10",
+        "Beginner 10",
+        Difficulty::Beginner,
+        "########\n# .    #\n# ##   #\n# $@$. #\n#  #   #\n########",
+    ),
+    (
+        "sokoban_beginner_11",
+        "Beginner 11",
+        Difficulty::Beginner,
+        "########\n# ..#  #\n#  $#$ #\n#    $@#\n#  #.  #\n########",
+    ),
+    (
+        "sokoban_beginner_12",
+        "Beginner 12",
+        Difficulty::Beginner,
+        "#######\n# .#@ #\n#   $ #\n# $#  #\n# .$. #\n#######",
+    ),
+    (
+        "sokoban_beginner_13",
+        "Beginner 13",
+        Difficulty::Beginner,
+        "########\n#@. $. #\n#  ##  #\n#  $.$ #\n# #    #\n########",
+    ),
+    (
+        "sokoban_beginner_14",
+        "Beginner 14",
+        Difficulty::Beginner,
+        "########\n#..  # #\n#  #   #\n# $$ $ #\n#  @   #\n#    . #\n########",
+    ),
+];
+
+const INTERMEDIATE_XSB: &[RawLevel] = &[
+    (
+        "sokoban_intermediate_1",
+        "Intermediate 1",
+        Difficulty::Intermediate,
+        "########\n#..    #\n# ##$$ #\n#  $ . #\n#  @   #\n########",
+    ),
+    (
+        "sokoban_intermediate_2",
+        "Intermediate 2",
+        Difficulty::Intermediate,
+        "########\n# .  . #\n#  $$  #\n# # $# #\n#  @ . #\n########",
+    ),
+    (
+        "sokoban_intermediate_3",
+        "Intermediate 3",
+        Difficulty::Intermediate,
+        "#######\n#.*   #\n# $#$ #\n#  .  #\n# #   #\n#@    #\n#######",
+    ),
+    (
+        "sokoban_intermediate_4",
+        "Intermediate 4",
+        Difficulty::Intermediate,
+        "########\n#..#   #\n#. # $ #\n# $$   #\n# @#   #\n########",
+    ),
+    (
+        "sokoban_intermediate_5",
+        "Intermediate 5",
+        Difficulty::Intermediate,
+        "########\n# ...$ #\n##$ #  #\n#  $   #\n# ##   #\n#     @#\n########",
+    ),
+    (
+        "sokoban_intermediate_6",
+        "Intermediate 6",
+        Difficulty::Intermediate,
+        "########\n# .$@# #\n# $#   #\n#   #$ #\n# .  . #\n#  ##  #\n########",
+    ),
+    (
+        "sokoban_intermediate_7",
+        "Intermediate 7",
+        Difficulty::Intermediate,
+        "########\n#.  # .#\n# $$ $ #\n#  # $ #\n#. @  .#\n########",
+    ),
+    (
+        "sokoban_intermediate_8",
+        "Intermediate 8",
+        Difficulty::Intermediate,
+        "#########\n#..$@#  #\n# ## #$ #\n#  $    #\n#    # .#\n#########",
+    ),
+    (
+        "sokoban_intermediate_9",
+        "Intermediate 9",
+        Difficulty::Intermediate,
+        "########\n# .    #\n# ###$ #\n# .#   #\n# $$ . #\n#  #@  #\n########",
+    ),
+    (
+        "sokoban_intermediate_10",
+        "Intermediate 10",
+        Difficulty::Intermediate,
+        "########\n#..##..#\n#   @$ #\n# $##$$#\n#      #\n########",
+    ),
+    (
+        "sokoban_intermediate_11",
+        "Intermediate 11",
+        Difficulty::Intermediate,
+        "########\n#...#  #\n# $$#$ #\n#      #\n# ## # #\n#@     #\n########",
+    ),
+    (
+        "sokoban_intermediate_12",
+        "Intermediate 12",
+        Difficulty::Intermediate,
+        "#########\n# .$ # @#\n# #  $  #\n# .# #  #\n# $#    #\n#     . #\n#########",
+    ),
+    (
+        "sokoban_intermediate_13",
+        "Intermediate 13",
+        Difficulty::Intermediate,
+        "########\n#. $@$.#\n#$ ##  #\n#      #\n#.$## .#\n#      #\n########",
+    ),
+    (
+        "sokoban_intermediate_14",
+        "Intermediate 14",
+        Difficulty::Intermediate,
+        "#########\n# *. # @#\n# $#  $ #\n#   ##  #\n# ..  $ #\n#########",
+    ),
+];
+
+const ADVANCED_XSB: &[RawLevel] = &[
+    (
+        "sokoban_advanced_1",
+        "Advanced 1",
+        Difficulty::Advanced,
+        "#######\n# .   #\n# #$  #\n# $@$ #\n#  #  #\n# . . #\n#######",
+    ),
+    (
+        "sokoban_advanced_2",
+        "Advanced 2",
+        Difficulty::Advanced,
+        "########\n#...$  #\n#@###  #\n#   #$ #\n#      #\n#$## # #\n#      #\n########",
+    ),
+    (
+        "sokoban_advanced_3",
+        "Advanced 3",
+        Difficulty::Advanced,
+        "########\n# . #@ #\n# $$## #\n# .$ . #\n# ##   #\n#    # #\n#  ##  #\n########",
+    ),
+    (
+        "sokoban_advanced_4",
+        "Advanced 4",
+        Difficulty::Advanced,
+        "#########\n#..  #@ #\n#$ ##   #\n# $ #$# #\n#..   $ #\n#  ###  #\n#########",
+    ),
+    (
+        "sokoban_advanced_5",
+        "Advanced 5",
+        Difficulty::Advanced,
+        "#########\n#..@#   #\n#$  #$# #\n# $##   #\n# .$ .  #\n#  ###  #\n#########",
+    ),
+    (
+        "sokoban_advanced_6",
+        "Advanced 6",
+        Difficulty::Advanced,
+        "#########\n#@.$ #  #\n# #  ## #\n# .     #\n# ##$$# #\n# .$  . #\n#########",
+    ),
+    (
+        "sokoban_advanced_7",
+        "Advanced 7",
+        Difficulty::Advanced,
+        "########\n#..$ # #\n#$.$ $ #\n# ## # #\n#  .   #\n#  ##  #\n#@     #\n########",
+    ),
+    (
+        "sokoban_advanced_8",
+        "Advanced 8",
+        Difficulty::Advanced,
+        "#########\n#.. # ..#\n# $ #@$ #\n#  ###$ #\n#     $ #\n#  # #  #\n#########",
+    ),
+    (
+        "sokoban_advanced_9",
+        "Advanced 9",
+        Difficulty::Advanced,
+        "#########\n#@.$ ## #\n# ##    #\n# .$$#  #\n# #$ ## #\n# .   . #\n#########",
+    ),
+    (
+        "sokoban_advanced_10",
+        "Advanced 10",
+        Difficulty::Advanced,
+        "########\n#..#  @#\n# $#$# #\n# ..   #\n#$##$  #\n#      #\n########",
+    ),
+    (
+        "sokoban_advanced_11",
+        "Advanced 11",
+        Difficulty::Advanced,
+        "#########\n#..$ #@ #\n#$ # #  #\n#..  $$ #\n#  # #  #\n#    ## #\n#########",
+    ),
+    (
+        "sokoban_advanced_12",
+        "Advanced 12",
+        Difficulty::Advanced,
+        "########\n#..##  #\n#.   $ #\n#  ##$ #\n#$.  $ #\n#  ###@#\n########",
+    ),
+    (
+        "sokoban_advanced_13",
+        "Advanced 13",
+        Difficulty::Advanced,
+        "#########\n# *.#@  #\n# $ #$# #\n#  ##   #\n# ..  $ #\n#   ### #\n#########",
+    ),
+    (
+        "sokoban_advanced_14",
+        "Advanced 14",
+        Difficulty::Advanced,
+        "#########\n#.. #@  #\n# $ ## .#\n#  #    #\n# ##$$# #\n#   . $ #\n#  ###  #\n#########",
+    ),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::games::sokoban::state::SokobanState;
+
+    fn goal_set(level: &Level) -> HashSet<(usize, usize)> {
+        let mut g = HashSet::new();
+        for r in 0..level.height {
+            for c in 0..level.width {
+                if level.is_goal(r, c) {
+                    g.insert((r, c));
+                }
+            }
+        }
+        g
+    }
 
     #[test]
     fn parse_basic_level() {
@@ -426,14 +755,60 @@ mod tests {
     }
 
     #[test]
-    fn every_shipped_level_parses_and_solves() {
+    fn chapter_helpers_and_counts_match_v04_spec() {
+        assert_eq!(library_count(), 54);
+        assert_eq!(
+            Difficulty::all(),
+            [
+                Difficulty::Intro,
+                Difficulty::Beginner,
+                Difficulty::Intermediate,
+                Difficulty::Advanced,
+            ]
+        );
+        assert_eq!(Difficulty::levels_in(Difficulty::Intro).len(), 12);
+        assert_eq!(Difficulty::levels_in(Difficulty::Beginner).len(), 14);
+        assert_eq!(Difficulty::levels_in(Difficulty::Intermediate).len(), 14);
+        assert_eq!(Difficulty::levels_in(Difficulty::Advanced).len(), 14);
+
+        let mut reassembled = Vec::new();
+        for diff in Difficulty::all() {
+            let chapter = levels_by_difficulty(diff);
+            assert_eq!(chapter.len(), diff.levels_in().len());
+            assert!(chapter.iter().all(|l| l.difficulty == diff));
+            reassembled.extend(chapter.into_iter().map(|l| l.key));
+        }
+        let all_keys: Vec<String> = library().into_iter().map(|l| l.key).collect();
+        assert_eq!(reassembled, all_keys);
+
+        // Preserve all 12 v0.3 level keys for backwards-compatible stamps and best_steps.json.
+        for i in 1..=6 {
+            assert!(find(&format!("sokoban_intro_{i}")).is_some());
+            assert!(find(&format!("sokoban_beginner_{i}")).is_some());
+        }
+    }
+
+    #[test]
+    fn every_shipped_level_parses_has_no_initial_deadlock_and_solves_fast() {
         let lib = library();
-        assert_eq!(lib.len(), 12, "MVP ships 12 levels (intro 6 + beginner 6)");
+        assert_eq!(lib.len(), 54, "v0.4 ships 54 chaptered levels (12+14+14+14)");
         let mut keys = HashSet::new();
         for lvl in &lib {
             assert!(keys.insert(&lvl.key), "duplicate level key: {}", lvl.key);
+            assert!(
+                (5..=9).contains(&lvl.width) && (5..=8).contains(&lvl.height),
+                "level {} dimensions {}x{} must stay compact (5x5..9x8)",
+                lvl.key,
+                lvl.width,
+                lvl.height
+            );
+            assert!(
+                (1..=4).contains(&lvl.boxes.len()),
+                "level {} box count {} must be in 1..=4",
+                lvl.key,
+                lvl.boxes.len()
+            );
             let goals = goal_set(lvl);
-            assert!(!lvl.boxes.is_empty(), "level {} must have at least one box", lvl.key);
             assert_eq!(
                 lvl.boxes.len(),
                 goals.len(),
@@ -442,15 +817,24 @@ mod tests {
                 lvl.boxes.len(),
                 goals.len()
             );
+
+            let state = SokobanState::new(lvl.clone());
+            assert!(!state.is_won(), "level {} must not start already won", lvl.key);
+            assert!(
+                !state.is_deadlocked(),
+                "level {} must have zero initial freeze deadlocks",
+                lvl.key
+            );
+
             let par = lvl.par();
-            assert!(par.is_some(), "level {} must be solvable", lvl.key);
+            assert!(par.is_some(), "level {} must be solvable within VISIT_CAP", lvl.key);
             assert!(par.unwrap() > 0, "level {} par must be positive", lvl.key);
         }
     }
 
     #[test]
     fn intro_1_par_matches_optimal_push() {
-        // Intro 1: box (1,2), goal (1,1), player (2,2).
+        // Intro 1: box (2,2), goal (2,1), player (3,2).
         // Optimal: player steps R,U,L(push) = 3 steps. Intro coef 1.2 -> ceil(3*1.2)=4.
         let lvl = find("sokoban_intro_1").expect("exists");
         assert_eq!(lvl.par(), Some(4));
@@ -461,16 +845,17 @@ mod tests {
         // Box pushed into a corner with no goal — BFS finds no solution.
         let dead = "#####\n#   #\n#$  #\n#@ .#\n#####";
         let dead_lvl = parse_xsb("d", "D", Difficulty::Intro, dead).expect("parses");
-        // Box at (2,1) is in a corner (walls left+up). Goal at (3,3). Box can only move right
-        // (push from left) or down (push from above). Down: (3,1) then stuck against bottom wall
-        // with goal at (3,3) — pushable right? player must be at (3,0) which is wall. Dead.
         assert_eq!(dead_lvl.par(), None);
     }
 
     #[test]
     fn library_find_by_key() {
         assert!(find("sokoban_intro_1").is_some());
+        assert!(find("sokoban_intro_12").is_some());
         assert!(find("sokoban_beginner_6").is_some());
+        assert!(find("sokoban_beginner_14").is_some());
+        assert!(find("sokoban_intermediate_14").is_some());
+        assert!(find("sokoban_advanced_14").is_some());
         assert!(find("sokoban_nonexistent").is_none());
     }
 }

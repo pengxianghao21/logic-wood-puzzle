@@ -20,6 +20,17 @@ pub enum I18nKey {
     LevelLabel,
     Intro,
     Beginner,
+    Intermediate,
+    Advanced,
+    CustomPacks,
+    LoadPack,
+    BonusPack,
+    PackEmpty,
+    PackError,
+    BuiltInLevels,
+    PackLevels,
+    RefreshPacks,
+    PackLoaded,
     Hint,
     SolveStep,
     HintL1,
@@ -91,6 +102,28 @@ impl I18n {
             (English, Intro) => "Intro",
             (Chinese, Beginner) => "初级",
             (English, Beginner) => "Beginner",
+            (Chinese, Intermediate) => "中级",
+            (English, Intermediate) => "Intermediate",
+            (Chinese, Advanced) => "高级",
+            (English, Advanced) => "Advanced",
+            (Chinese, CustomPacks) => "外部关卡包",
+            (English, CustomPacks) => "Custom Packs",
+            (Chinese, LoadPack) => "导入关卡包",
+            (English, LoadPack) => "Load Pack",
+            (Chinese, BonusPack) => "工坊附赠包",
+            (English, BonusPack) => "Workshop Bonus Pack",
+            (Chinese, PackEmpty) => "关卡包内没有可用关卡",
+            (English, PackEmpty) => "No playable levels in pack",
+            (Chinese, PackError) => "关卡包加载失败",
+            (English, PackError) => "Failed to load level pack",
+            (Chinese, BuiltInLevels) => "内置章节",
+            (English, BuiltInLevels) => "Built-in Chapters",
+            (Chinese, PackLevels) => "关卡包关卡",
+            (English, PackLevels) => "Pack Levels",
+            (Chinese, RefreshPacks) => "刷新关卡包",
+            (English, RefreshPacks) => "Refresh Packs",
+            (Chinese, PackLoaded) => "已加载关卡包",
+            (English, PackLoaded) => "Pack Loaded",
             (Chinese, Hint) => "提示",
             (English, Hint) => "Hint",
             (Chinese, SolveStep) => "单步解法",
@@ -132,6 +165,17 @@ impl I18n {
             Direction::Right => Self::t(lang, I18nKey::DirRight),
         }
     }
+
+    /// Return the localized chapter label for a `Difficulty`.
+    pub fn difficulty(lang: &Language, diff: super::level::Difficulty) -> &'static str {
+        use super::level::Difficulty;
+        match diff {
+            Difficulty::Intro => Self::t(lang, I18nKey::Intro),
+            Difficulty::Beginner => Self::t(lang, I18nKey::Beginner),
+            Difficulty::Intermediate => Self::t(lang, I18nKey::Intermediate),
+            Difficulty::Advanced => Self::t(lang, I18nKey::Advanced),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -156,6 +200,17 @@ mod tests {
             I18nKey::LevelLabel,
             I18nKey::Intro,
             I18nKey::Beginner,
+            I18nKey::Intermediate,
+            I18nKey::Advanced,
+            I18nKey::CustomPacks,
+            I18nKey::LoadPack,
+            I18nKey::BonusPack,
+            I18nKey::PackEmpty,
+            I18nKey::PackError,
+            I18nKey::BuiltInLevels,
+            I18nKey::PackLevels,
+            I18nKey::RefreshPacks,
+            I18nKey::PackLoaded,
             I18nKey::Hint,
             I18nKey::SolveStep,
             I18nKey::HintL1,
@@ -176,12 +231,19 @@ mod tests {
                 let s = I18n::t(&lang, k);
                 assert!(!s.is_empty());
                 for ch in s.chars() {
+                    let cp = ch as u32;
                     assert!(
-                        (ch as u32) < 0x1F000,
-                        "{k:?} ({lang:?}) contains emoji U+{:04X}",
-                        ch as u32
+                        cp < 0x1F000 && !(0x2600..=0x27BF).contains(&cp),
+                        "{k:?} ({lang:?}) contains tofu-prone symbol/emoji U+{cp:04X}"
                     );
                 }
+            }
+        }
+
+        // Verify Difficulty helper maps all four chapters cleanly.
+        for diff in super::super::level::Difficulty::all() {
+            for lang in [Language::Chinese, Language::English] {
+                assert!(!I18n::difficulty(&lang, diff).is_empty());
             }
         }
     }
