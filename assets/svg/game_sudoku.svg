@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Soft tabletop contact shadow -->
+  <rect x="12" y="15" width="104" height="104" rx="24" fill="#3A2718" fill-opacity="0.14"/>
+
+  <!-- Outer sunlit birch tray frame -->
+  <rect x="10" y="10" width="108" height="108" rx="24" fill="#D7B489" stroke="#8C6239" stroke-width="2.5"/>
+  <!-- Top-left birch highlight & subtle wood grain -->
+  <path d="M26 14 H102" stroke="#F4E4C8" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.72"/>
+  <path d="M16 26 C42 22, 86 28, 112 24" stroke="#B68B5C" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.34"/>
+  <path d="M16 105 C46 101, 82 107, 112 103" stroke="#9C7144" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.30"/>
+
+  <!-- Recessed beech well -->
+  <rect x="20" y="20" width="88" height="88" rx="14" fill="#E8D8BE" stroke="#A88257" stroke-width="2"/>
+  <rect x="22" y="22" width="84" height="84" rx="12" fill="none" stroke="#3A2718" stroke-opacity="0.12" stroke-width="2"/>
+
+  <!-- Carved walnut Sudoku grid grooves -->
+  <path d="M50 24 V104 M78 24 V104 M24 50 H104 M24 78 H104" stroke="#8C6239" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.48"/>
+
+  <!-- Subtle tile contact shadows -->
+  <rect x="24" y="26" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.13"/>
+  <rect x="52" y="26" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.16"/>
+  <rect x="80" y="26" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.13"/>
+  <rect x="24" y="54" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.16"/>
+  <rect x="52" y="54" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.18"/>
+  <rect x="24" y="82" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.13"/>
+  <rect x="52" y="82" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.16"/>
+  <rect x="80" y="82" width="24" height="24" rx="5" fill="#3A2718" fill-opacity="0.13"/>
+
+  <!-- Row 0, Col 0: Ivory birch clue tile with carved "1" -->
+  <rect x="24" y="24" width="24" height="24" rx="5" fill="#FBF5E9" stroke="#9E764C" stroke-width="1.6"/>
+  <path d="M28 27.5 H44" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.7"/>
+  <path d="M33.5 32.5 L36.5 30 V42 M33 42 H40" stroke="#4D331E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 0, Col 1: Terracotta inlaid wood tile with carved "4" -->
+  <rect x="52" y="24" width="24" height="24" rx="5" fill="#C46B49" stroke="#7A3A22" stroke-width="1.6"/>
+  <path d="M56 27.5 H72" stroke="#F4C7B2" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.58"/>
+  <path d="M66.5 42 V30 L59.5 38.5 H68.5" stroke="#FFFDF8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 0, Col 2: Ivory birch clue tile with carved "7" -->
+  <rect x="80" y="24" width="24" height="24" rx="5" fill="#FBF5E9" stroke="#9E764C" stroke-width="1.6"/>
+  <path d="M84 27.5 H100" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.7"/>
+  <path d="M87.5 30.5 H96.5 L90.5 42" stroke="#4D331E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 1, Col 0: Dusty slate-blue inlaid tile with carved "5" -->
+  <rect x="24" y="52" width="24" height="24" rx="5" fill="#6C8B9E" stroke="#3F5868" stroke-width="1.6"/>
+  <path d="M28 55.5 H44" stroke="#D5E7F2" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.6"/>
+  <path d="M40 58.5 H32.5 V63.5 H37 C39.5 63.5, 40.5 65, 40.5 66.8 C40.5 68.8, 39 70, 36.2 70 C34.2 70, 32.8 69.4, 32 68.5" stroke="#FFFDF8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 1, Col 1: Honey-gold keystone tile with carved "9" -->
+  <rect x="52" y="52" width="24" height="24" rx="5" fill="#D59B38" stroke="#8A5E17" stroke-width="1.8"/>
+  <path d="M56 55.5 H72" stroke="#FBF0C4" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.7"/>
+  <circle cx="63.8" cy="61.5" r="3.4" stroke="#FFFDF8" stroke-width="2.3"/>
+  <path d="M67.2 61.5 V66 C67.2 68.7, 65.4 70.2, 62.6 70.2 C61.2 70.2, 60.2 69.8, 59.6 69.2" stroke="#FFFDF8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 1, Col 2: Recessed empty cell with carved wooden pencil-note pips -->
+  <rect x="80" y="52" width="24" height="24" rx="5" fill="#DFCAA8" stroke="#A88257" stroke-width="1.5" stroke-dasharray="3.5 2.5"/>
+  <circle cx="87" cy="59" r="2.1" fill="#7A5230" fill-opacity="0.75"/>
+  <circle cx="97" cy="59" r="2.1" fill="#5F8564" fill-opacity="0.85"/>
+  <circle cx="87" cy="69" r="2.1" fill="#C46B49" fill-opacity="0.85"/>
+  <circle cx="97" cy="69" r="2.1" fill="#7A5230" fill-opacity="0.5"/>
+
+  <!-- Row 2, Col 0: Ivory birch clue tile with carved "8" -->
+  <rect x="24" y="80" width="24" height="24" rx="5" fill="#FBF5E9" stroke="#9E764C" stroke-width="1.6"/>
+  <path d="M28 83.5 H44" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.7"/>
+  <circle cx="36" cy="89" r="2.7" stroke="#4D331E" stroke-width="2.2"/>
+  <circle cx="36" cy="95.2" r="3.2" stroke="#4D331E" stroke-width="2.2"/>
+
+  <!-- Row 2, Col 1: Moss-sage inlaid wood tile with carved "2" -->
+  <rect x="52" y="80" width="24" height="24" rx="5" fill="#5F8564" stroke="#39573D" stroke-width="1.6"/>
+  <path d="M56 83.5 H72" stroke="#C8E4CA" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.58"/>
+  <path d="M60.2 89.2 C60.2 87, 61.8 85.8, 64.2 85.8 C66.5 85.8, 68 87.1, 68 89 C68 90.8, 66.5 92.2, 60.2 97.8 H68.4" stroke="#FFFDF8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Row 2, Col 2: Ivory birch clue tile with carved "3" -->
+  <rect x="80" y="80" width="24" height="24" rx="5" fill="#FBF5E9" stroke="#9E764C" stroke-width="1.6"/>
+  <path d="M84 83.5 H100" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.7"/>
+  <path d="M88.5 86.4 C89.6 85.8, 91 85.6, 92.5 85.8 C94.8 86, 96 87.2, 96 88.8 C96 90.3, 94.7 91.5, 92 91.8 C94.9 92.1, 96.4 93.4, 96.4 95.3 C96.4 97.3, 94.6 98.4, 91.9 98.4 C90.2 98.4, 88.9 97.9, 88 97.2" stroke="#4D331E" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

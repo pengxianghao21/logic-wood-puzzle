@@ -13,6 +13,7 @@ use super::animation::{
     DragState, HintHighlight, Particle, ParticleKind, PlaceAnimation, SolutionAnimation, UndoAction, WinAnimation,
 };
 use super::block::{Block, BlockType};
+use super::blueprint_io::CustomBlueprint;
 use super::board::Board;
 use super::creative::CreativePattern;
 use super::daily::daily_puzzle_for_date;
@@ -98,6 +99,7 @@ pub struct TilingState {
     pub hint_count: u32,
     pub attempt_count: u32,
     pub creative_pattern: Option<CreativePattern>,
+    pub custom_blueprint: Option<CustomBlueprint>,
     pub place_anim: Option<PlaceAnimation>,
     pub win_anim: Option<WinAnimation>,
     /// Last board interaction time (drag/place/remove/undo/redo). Drives the
@@ -135,6 +137,7 @@ impl TilingState {
             hint_count: 0,
             attempt_count: 0,
             creative_pattern: None,
+            custom_blueprint: None,
             place_anim: None,
             win_anim: None,
             last_input_time: None,
@@ -194,6 +197,7 @@ impl TilingState {
         self.hint_count = 0;
         self.attempt_count = 0;
         self.creative_pattern = None;
+        self.custom_blueprint = None;
         self.place_anim = None;
         self.win_anim = None;
         self.last_input_time = Some(Instant::now());
@@ -409,10 +413,12 @@ impl TilingState {
     }
 
     /// Resets the current puzzle to its initial empty board and full tray,
-    /// preserving the active creative pattern when in Creative Mode.
+    /// preserving the active creative pattern or custom blueprint when active.
     pub fn reset(&mut self) {
         if let Some(pattern) = self.creative_pattern.clone() {
             self.start_creative(pattern);
+        } else if let Some(bp) = self.custom_blueprint.clone() {
+            self.start_custom_blueprint(bp);
         } else {
             let mode = self.mode;
             self.start_game(mode);
@@ -440,6 +446,7 @@ impl TilingState {
         self.hint_count = 0;
         self.attempt_count = 0;
         self.creative_pattern = None;
+        self.custom_blueprint = None;
         self.place_anim = None;
         self.win_anim = None;
         self.last_input_time = None;
@@ -472,20 +479,64 @@ impl TilingState {
         self.deadlock_nudge_shown = false;
         self.show_deadlock_nudge = false;
         self.creative_pattern = Some(pattern);
+        self.custom_blueprint = None;
 
         self.board = Board::new(11);
         self.tray_blocks = Block::create_inventory().into_iter().enumerate().collect();
     }
 
-    pub fn check_creative_complete(&self) -> bool {
+    /// Starts FreePlay silhouette playback using a user-authored [`CustomBlueprint`]
+    /// on the full 6×11 board with the complete 19-piece wooden inventory.
+    #[allow(dead_code)] // Consumed by Wave 2 Blueprint Editor UI
+    pub fn start_custom_blueprint(&mut self, bp: CustomBlueprint) {
+        self.archive_session_play_time();
+        self.mode = GameMode::FreePlay;
+        self.phase = GamePhase::Playing;
+        self.dragging = None;
+        self.selected_block = None;
+        self.starter_guide_cache = None;
+        self.hint_highlight = None;
+        self.hint_level = 0;
+        self.max_hint_used = None;
+        self.solution_anim = None;
+        self.status_message = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.start_time = Some(Instant::now());
+        self.elapsed_secs = 0.0;
+        self.timer_offset_secs = 0.0;
+        self.hint_count = 0;
+        self.attempt_count = 0;
+        self.place_anim = None;
+        self.win_anim = None;
+        self.last_input_time = Some(Instant::now());
+        self.deadlock_nudge_shown = false;
+        self.show_deadlock_nudge = false;
+        self.creative_pattern = None;
+        self.custom_blueprint = Some(bp);
+
+        self.board = Board::new(11);
+        self.tray_blocks = Block::create_inventory().into_iter().enumerate().collect();
+    }
+
+    /// Returns target silhouette cells from either the active built-in
+    /// [`CreativePattern`] or the active [`CustomBlueprint`], if any.
+    pub fn active_target_cells(&self) -> Option<Vec<(usize, usize)>> {
         if let Some(ref pattern) = self.creative_pattern {
-            let targets = pattern.target_cells();
-            targets
+            Some(pattern.target_cells())
+        } else {
+            self.custom_blueprint.as_ref().map(|bp| bp.cells.clone())
+        }
+    }
+
+    pub fn check_creative_complete(&self) -> bool {
+        let Some(targets) = self.active_target_cells() else {
+            return false;
+        };
+        !targets.is_empty()
+            && targets
                 .iter()
                 .all(|&(r, c)| r < self.board.rows && c < self.board.active_cols && self.board.grid[r][c].is_some())
-        } else {
-            false
-        }
     }
 
     pub fn spawn_win_particles(&mut self) {
@@ -1174,5 +1225,68 @@ mod tests {
         state.reset();
         assert_eq!(state.mode, GameMode::Daily(date));
         assert_eq!(state.board.blocked_cells(), daily_obs);
+    }
+
+    #[test]
+    fn test_custom_blueprint_playback_completion_and_reset_preservation() {
+        let bp = CustomBlueprint::new("Mini Bar", vec![(0, 0), (0, 1), (0, 2)]).expect("valid blueprint");
+        let mut state = TilingState::new();
+        assert_eq!(state.custom_blueprint, None);
+        assert_eq!(state.active_target_cells(), None);
+        assert!(!state.check_creative_complete());
+
+        state.start_custom_blueprint(bp.clone());
+        assert_eq!(state.mode, GameMode::FreePlay);
+        assert_eq!(state.phase, GamePhase::Playing);
+        assert_eq!(state.board.rows, 6);
+        assert_eq!(state.board.active_cols, 11);
+        assert_eq!(state.tray_blocks.len(), 19);
+        assert_eq!(state.creative_pattern, None);
+        assert_eq!(state.custom_blueprint, Some(bp.clone()));
+        assert_eq!(state.active_target_cells(), Some(vec![(0, 0), (0, 1), (0, 2)]));
+        assert!(!state.check_creative_complete());
+
+        // Place an A (1x3 bar) at (0,0) covering all 3 custom blueprint target cells.
+        let a_idx = state
+            .tray_blocks
+            .iter()
+            .position(|(_, b)| b.block_type == BlockType::A)
+            .expect("inventory includes A");
+        let (a_id, a_block) = state.tray_blocks.remove(a_idx);
+        assert!(state.board.try_place(a_id, &a_block, BoardPos { row: 0, col: 0 }));
+        assert!(
+            state.check_creative_complete(),
+            "covering all custom blueprint cells must complete the blueprint"
+        );
+
+        // Reset preserves custom_blueprint while clearing placed pieces & restoring 19 blocks.
+        state.record_hint_used(HintLevel::L2);
+        state.reset();
+        assert_eq!(state.custom_blueprint, Some(bp.clone()));
+        assert_eq!(state.creative_pattern, None);
+        assert_eq!(state.mode, GameMode::FreePlay);
+        assert_eq!(state.phase, GamePhase::Playing);
+        assert!(state.board.placed_blocks.is_empty());
+        assert_eq!(state.tray_blocks.len(), 19);
+        assert_eq!(state.max_hint_used, None);
+        assert!(!state.check_creative_complete());
+
+        // Switching modes or calling new_game clears custom_blueprint.
+        state.start_creative(CreativePattern::Heart);
+        assert_eq!(state.custom_blueprint, None);
+        assert_eq!(state.active_target_cells(), Some(CreativePattern::Heart.target_cells()));
+
+        state.start_custom_blueprint(bp.clone());
+        state.start_stage(0);
+        assert_eq!(state.custom_blueprint, None);
+
+        state.start_custom_blueprint(bp.clone());
+        state.start_daily(NaiveDate::from_ymd_opt(2026, 7, 15).unwrap());
+        assert_eq!(state.custom_blueprint, None);
+
+        state.start_custom_blueprint(bp);
+        state.new_game();
+        assert_eq!(state.custom_blueprint, None);
+        assert_eq!(state.active_target_cells(), None);
     }
 }

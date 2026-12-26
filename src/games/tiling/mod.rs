@@ -7,6 +7,7 @@
 
 pub mod animation;
 pub mod block;
+pub mod blueprint_io;
 pub mod board;
 pub mod creative;
 pub mod daily;
@@ -22,6 +23,12 @@ pub mod state;
 
 pub use animation::{DragState, HintHighlight, PlaceAnimation, SolutionAnimation, UndoAction};
 pub use block::{Block, GrainDirection, NotchPos, TextureSig};
+#[allow(unused_imports)] // Wave-2 UI public API
+pub use blueprint_io::{
+    discover_blueprints_in_dir, export_blueprint_to_dir, export_blueprint_to_path, import_blueprint_from_path,
+    verify_blueprint_exact_solvability, BlueprintEditorState, BlueprintError, BlueprintVerifyStatus, CustomBlueprint,
+    BLUEPRINT_SCHEMA_VERSION,
+};
 pub use board::{Board, BoardPos};
 #[allow(unused_imports)] // Wave-2 UI public API
 pub use creative::{CreativeCategory, CreativePattern};

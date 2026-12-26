@@ -3,6 +3,7 @@
 
 pub mod memory;
 pub mod sokoban;
+pub mod sudoku;
 pub mod tiling;
 
 // LOG-32: cross-game victory-condition integration tests (solvable /

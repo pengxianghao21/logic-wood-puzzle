@@ -20,6 +20,7 @@ use super::memory::{CardState, MemoryDifficulty, MemoryPhase, MemoryState};
 use super::sokoban::level::{library, Direction, ALL_DIRECTIONS};
 use super::sokoban::state::{MoveOutcome, SokobanPhase};
 use super::sokoban::SokobanState;
+use super::sudoku::{has_unique_solution, library as sudoku_library, solve as solve_sudoku, SudokuPhase, SudokuState};
 use super::tiling::solver::SolveOutcome;
 use super::tiling::{Block, GameMode, LadderLevel, Solver, TilingState};
 
@@ -264,6 +265,84 @@ fn sokoban_every_shipped_level_is_solvable_not_trivial_and_winnable() {
             s.phase,
             SokobanPhase::Won,
             "level {}: phase must be Won after the winning move",
+            level.key
+        );
+    }
+}
+
+// ===========================================================================
+// Wood Sudoku — all 18 shipped levels across 4×4, 6×6, and 9×9 grids.
+// ===========================================================================
+
+#[test]
+fn sudoku_every_shipped_level_is_solvable_not_trivial_and_winnable() {
+    let lib = sudoku_library();
+    assert_eq!(lib.len(), 18, "shipped sudoku library must contain 18 levels");
+
+    for level in &lib {
+        // (1) Solvable + strictly unique: production MRV solver finds the unique solution.
+        assert!(
+            has_unique_solution(level.size, &level.clues),
+            "level {} must have strictly one unique solution",
+            level.key
+        );
+        let solution =
+            solve_sudoku(level.size, &level.clues).unwrap_or_else(|| panic!("level {} must be solvable", level.key));
+        assert_eq!(
+            solution, level.solution,
+            "level {} solver output must match shipped solution",
+            level.key
+        );
+
+        let mut s = SudokuState::new(level.clone());
+
+        // (2) Non-trivial: initial board is not already won and has zero conflicts.
+        assert!(
+            !s.is_won(),
+            "level {}: initial state must not be an instant-win",
+            level.key
+        );
+        assert_eq!(
+            s.phase,
+            SudokuPhase::Playing,
+            "level {}: must start in Playing phase",
+            level.key
+        );
+        assert!(
+            s.conflicts().is_empty(),
+            "level {}: initial clues must have zero conflicts",
+            level.key
+        );
+
+        // (3) Win trigger: entering every missing digit through the real player
+        // `select_cell` + `input_digit` path fills the grid cleanly and enters Won.
+        let dim = s.dim();
+        for r in 0..dim {
+            for c in 0..dim {
+                if !s.is_fixed(r, c) {
+                    s.select_cell(Some((r, c)));
+                    assert!(
+                        s.input_digit(solution[r * dim + c]),
+                        "level {}: entering solution digit at ({r},{c}) must succeed",
+                        level.key
+                    );
+                }
+            }
+        }
+        assert!(
+            s.is_won(),
+            "level {}: must be won after filling all cells through player input",
+            level.key
+        );
+        assert_eq!(
+            s.phase,
+            SudokuPhase::Won,
+            "level {}: phase must be Won after the final placement",
+            level.key
+        );
+        assert!(
+            s.conflicts().is_empty(),
+            "level {}: solved grid must have zero conflicts",
             level.key
         );
     }
