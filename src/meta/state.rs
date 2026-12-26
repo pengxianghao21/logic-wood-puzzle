@@ -45,7 +45,7 @@ pub struct MetaState {
     pub material: DesktopMaterial,
     /// Cross-game progression (Workshop Stamp Album, stars, unlocked materials, plus legacy fields).
     pub profile: Profile,
-    /// World map skeleton (multi-region; Phase A region 1 playable).
+    /// World map for the Workshop Stamp Map / Collection Book (4 craft regions across all 4 games).
     pub map: WorldMap,
     /// Game plugin registry — holds all available GamePlugin impls.
     pub registry: Registry,
@@ -110,7 +110,7 @@ impl MetaState {
             theme,
             material,
             profile,
-            map: WorldMap::default_phase_a(),
+            map: WorldMap::workshop_v05(),
             registry: Registry::new(),
             data_dir: dir,
         }
@@ -937,5 +937,37 @@ mod tests {
         meta.set_theme(ThemeMode::Sunlit);
         assert_eq!(meta.theme, ThemeMode::Sunlit);
         assert_eq!(meta.material, DesktopMaterial::SunlitBirch);
+    }
+
+    #[test]
+    fn meta_state_uses_workshop_v05_world_map_and_tracks_cross_game_progress() {
+        let mut meta = MetaState::with_data_dir(None);
+        assert_eq!(meta.map.regions.len(), 4);
+        assert_eq!(meta.map.region_stamp_progress(1, &meta.profile.cleared), (0, 12));
+        assert!(!meta.map.is_region_accessible_in_album(
+            2,
+            &meta.profile.cleared,
+            &meta.profile.stars,
+            meta.profile.level
+        ));
+
+        // Clear 4 distinct Region 1 entries across all 4 games at 3★ each = 12★.
+        for key in ["ladder_Level1", "memory_beginner", "sokoban_intro_1", "sudoku_4x4_1"] {
+            meta.complete_level(report(key, None, Tier::Sprout));
+        }
+
+        assert_eq!(meta.map.region_stamp_progress(1, &meta.profile.cleared), (4, 12));
+        assert_eq!(meta.map.region_stars(1, &meta.profile.stars), 12);
+        assert!(meta.map.is_region_accessible_in_album(
+            2,
+            &meta.profile.cleared,
+            &meta.profile.stars,
+            meta.profile.level
+        ));
+        assert_eq!(
+            meta.map
+                .region_unlock_summary(2, &Language::English, &meta.profile.stars),
+            None
+        );
     }
 }
