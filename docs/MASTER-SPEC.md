@@ -1,6 +1,6 @@
 # Logic Wood Puzzle — 主产品与设计规格（MASTER-SPEC）
 
-> **状态**：单一权威真相源（Canonical Source of Truth），自 **v0.3「Sunlit Craft Workshop（阳光手作益智木盒）」** 起生效；**v0.4「内容厚度与工艺收藏」已于 2026-12-23 完成实机 GUI 验收**（见 §5.1 与 §6.6）。
+> **状态**：单一权威真相源（Canonical Source of Truth），自 **v0.3「Sunlit Craft Workshop（阳光手作益智木盒）」** 起生效；**v0.4「内容厚度与工艺收藏」已于 2026-12-23 完成实机 GUI 验收**，**v0.5「工坊收藏册、木刻数独与蓝图创作」已于 2026-12-26 完成实机 GUI 验收**（见 §5.1、§6.6 与 §6.7）。
 > **文档语言策略**：遵循 `CLAUDE.md` 单语权威规则，正文以中文编写，所有代码标识符、文件路径、色值令牌与枚举名均使用精确英文。
 > **替代说明**：所有早期实体玩具、Liquid Glass、暗木重皮与 F2P 经济历史文档均已归档至 [`docs/archive/`](archive/README.md)，**不再作为开发或验收依据**。代码分层细节与玩家操作手册分别由 [`docs/design-collection.md`](design-collection.md) 和 [`docs/user-guide.md`](user-guide.md) 与本规格保持同步。
 
@@ -30,11 +30,11 @@
 ### 1.3 平台策略与当前核心品类
 
 - **平台锁定**：**Desktop-First（macOS / Windows / Linux）**，基于 Rust (`1.87+`) + `iced 0.13`（Elm Architecture）。全面打磨鼠标拖拽、键盘快捷键与桌面触屏/触控板人体工学；**不**强行用 `iced` 开发原生 iOS/Android 客户端（v1.0 阶段可追加 Web/WASM 试玩入口）。
-- **当前核心 3 款游戏（深度优先，先厚后广）**：
-  1. **铺块拼图（Tiling Puzzle，旗舰核心）**：6×11 榉木底盘 + 19 块（11 类）莫兰迪实木积木，含阶梯闯关、全盘挑战、24 关 4 章多形态/带障碍阶梯棋盘（`Board.blocked`）、26 款 5 分类创意剪影蓝图与本地确定性每日种子挑战（v0.4）。
-  2. **记忆翻牌（Memory Match）**：15 款木刻自然图腾 SVG 卡片，4 档棋盘规模（4×3 / 4×4 / 6×4 / 6×5），兼具视觉审美与色盲安全；支持单人模式与本地双人同屏轮流模式（v0.4）。
+- **当前核心 4 款木质游戏（v0.5 全量 Trait 对齐：`GamePlugin` + `Game` + `HintProvider` + `DifficultyScorer`）**：
+  1. **铺块拼图（Tiling Puzzle，旗舰核心）**：6×11 榉木底盘 + 19 块（11 类）莫兰迪实木积木，含阶梯闯关、全盘挑战、24 关 4 章多形态/带障碍阶梯棋盘（`Board.blocked`）、26 款 5 分类创意剪影蓝图、本地确定性每日种子挑战（v0.4）与**剪影蓝图编辑器**（`blueprint_io.rs`，支持实时求解器可解性验证、JSON 导出/导入与自定义蓝图拼摆，v0.5）。
+  2. **记忆翻牌（Memory Match）**：15 款木刻自然图腾 SVG 卡片，4 档棋盘规模（4×3 / 4×4 / 6×4 / 6×5），兼具视觉审美与色盲安全；支持单人模式与本地双人同屏轮流模式（v0.4），15 枚图腾同步收录于工坊收藏册图鉴（v0.5）。
   3. **推箱子（Sokoban）**：手绘木偶工匠角色 + 十字木条加固木箱 + 苔藓目标槽，XSB 关卡解析 + BFS `par` 与实时死锁检测；54 关 4 章手工关卡 + 外置 `.xsb`/`.txt`/`.json` 关卡包（v0.4）。
-  - `GameKind::Sudoku` 仅保留枚举前向声明，**严格延后至 v0.5**（在前 3 款游戏于 v0.4 具备足够内容厚度之前冻结品类扩张）。
+  4. **木刻数独（Wood Sudoku，v0.5 上线）**：4×4 启蒙（`2×2` 宫）/ 6×6 进阶（`2×3` 宫）/ 9×9 经典（`3×3` 宫）三档共 18 关唯一解谜题，`0.28ms` 栈定位图 + MRV 求解器，支持草稿笔记（自动同步清除同行/列/宫候选）、撤销/重做、冲突即时高亮、免费 L1–L4 渐进提示与 `MetaDelta` 印章通关仪式。
 
 ---
 
@@ -167,10 +167,11 @@
 - **依赖配置**：`Cargo.toml` 启用 `iced = { version = "0.13", features = ["canvas", "tokio", "svg"] }`（内置 `resvg` 渲染管线）。
 - **SVG 制作规范**：所有 `assets/svg/*.svg` 必须为合法 XML，显式声明 `viewBox`，仅使用纯矢量路径/基本几何图形与填充描边，**禁止在图标/盒绘/图腾内使用 `<text>` 元素**（避免跨平台字体渲染漂移）。
 - **资产清单**：
-  1. **首页木质游戏盒徽章（3 枚，`viewBox="0 0 120 120"`）**：
-     - `assets/svg/game_tiling.svg`（桦木盘内嵌莫兰迪积木）
-     - `assets/svg/game_memory.svg`（叠放的树叶与星辰木刻牌）
-     - `assets/svg/game_sokoban.svg`（木偶工匠推动加固木箱至苔藓目标）
+  1. **首页木质游戏盒徽章（4 枚，v0.5 总计 31 枚定制 SVG）**：
+     - `assets/svg/game_tiling.svg`（桦木盘内嵌莫兰迪积木，`viewBox="0 0 120 120"`）
+     - `assets/svg/game_memory.svg`（叠放的树叶与星辰木刻牌，`viewBox="0 0 120 120"`）
+     - `assets/svg/game_sokoban.svg`（木偶工匠推动加固木箱至苔藓目标，`viewBox="0 0 120 120"`）
+     - `assets/svg/game_sudoku.svg`（木刻九宫格数独盘徽章，`viewBox="0 0 128 128"`，v0.5 新增）
   2. **UI 工具栏图标（12 枚，`viewBox="0 0 24 24"`）**：
      - `icon_sound_on.svg`、`icon_sound_off.svg`、`icon_sun.svg`、`icon_moon.svg`、`icon_back.svg`、`icon_hint.svg`、`icon_undo.svg`、`icon_redo.svg`、`icon_rotate.svg`、`icon_flip.svg`、`icon_reset.svg`、`icon_stamp.svg`
   3. **记忆翻牌木刻自然图腾（15 枚，`viewBox="0 0 64 64"`，覆盖 Hard 6×5 = 15 对零重复）**：
@@ -249,12 +250,14 @@
 
 | 阶段 | 版本代号与核心目标 | 关键交付项 | 退出验收标准 |
 | :--- | :--- | :--- | :--- |
-| **一期 v0.3** | **视觉、音效与交互换血**（「从开发工具变成真正的木质游戏」） | ① `ThemeMode::Sunlit`（默认）+ `ThemeMode::Walnut`（夜间）并持久化；② `src/ui/theme.rs` 全定制控件（**0 个默认 iced 蓝按钮**）；③ 3 款游戏全局居中自适应画布；④ 首页 3 张 SVG 木盒卡片 + 印章摘要（去除 `Lv.0`/金币/连签）；⑤ 推箱子木偶工匠 + 加固木箱 + 苔藓目标 + 关卡/`par` 显示；⑥ 记忆翻牌 15 款木刻图腾 SVG；⑦ 铺块去噪点、圆角木板接缝、凹槽托盘、屏幕内旋转/翻转按钮、取消 5 页教程拦截；⑧ 7 份真实木质 Foley WAV；⑨ 顶栏全局静音/返回/主题切换 + 通关 `MetaDelta` 仪式与下一关按钮；⑩ 重建 `assets/logo.svg` | 全部单测/clippy/fmt/性能门禁通过 + **通过 §6 四屏实机 GUI 视觉验收门禁** |
-| **二期 v0.4** | **内容厚度与工艺收藏**（「从 15 分钟原型变成 3–5 小时耐玩作品」） | ① 铺块拼图：20+ 多形态/带障碍阶梯棋盘 + 25+ 精选创意剪影蓝图 + 本地确定性每日种子挑战（Daily Seed，零断签惩罚）；② 推箱子：48–60 关手工精选分章关卡包（补齐 `Intermediate` / `Advanced` 机制引导弧线），支持外置 XSB/JSON 关卡包；③ 记忆翻牌：本地双人轮流亲子/好友同屏模式（2-Player Local Co-Play）；④ 解锁桌面材质（`sage_felt`、`honey_cedar` 等）实装至画布皮肤切换器 | 三款核心游戏均具备 1–2 小时以上渐进可玩深度；全部新增关卡通过求解器可解性自动测试 |
+| **一期 v0.3（✅ 已完成）** | **视觉、音效与交互换血**（「从开发工具变成真正的木质游戏」） | ① `ThemeMode::Sunlit`（默认）+ `ThemeMode::Walnut`（夜间）并持久化；② `src/ui/theme.rs` 全定制控件（**0 个默认 iced 蓝按钮**）；③ 3 款游戏全局居中自适应画布；④ 首页 3 张 SVG 木盒卡片 + 印章摘要（去除 `Lv.0`/金币/连签）；⑤ 推箱子木偶工匠 + 加固木箱 + 苔藓目标 + 关卡/`par` 显示；⑥ 记忆翻牌 15 款木刻图腾 SVG；⑦ 铺块去噪点、圆角木板接缝、凹槽托盘、屏幕内旋转/翻转按钮、取消 5 页教程拦截；⑧ 7 份真实木质 Foley WAV；⑨ 顶栏全局静音/返回/主题切换 + 通关 `MetaDelta` 仪式与下一关按钮；⑩ 重建 `assets/logo.svg` | 全部单测/clippy/fmt/性能门禁通过 + **通过 §6 四屏实机 GUI 视觉验收门禁** |
+| **二期 v0.4（✅ 已完成）** | **内容厚度与工艺收藏**（「从 15 分钟原型变成 3–5 小时耐玩作品」） | ① 铺块拼图：20+ 多形态/带障碍阶梯棋盘 + 25+ 精选创意剪影蓝图 + 本地确定性每日种子挑战（Daily Seed，零断签惩罚）；② 推箱子：48–60 关手工精选分章关卡包（补齐 `Intermediate` / `Advanced` 机制引导弧线），支持外置 XSB/JSON 关卡包；③ 记忆翻牌：本地双人轮流亲子/好友同屏模式（2-Player Local Co-Play）；④ 解锁桌面材质（`sage_felt`、`honey_cedar` 等）实装至画布皮肤切换器 | 三款核心游戏均具备 1–2 小时以上渐进可玩深度；全部新增关卡通过求解器可解性自动测试 |
+| **三期 v0.5（✅ 已完成）** | **工坊地图可视落地 + 第 4 款游戏数独 + 蓝图创作** | ① 落地可视化「工坊印章地图 / 收藏册」UI，正式承接 `WorldMap` 与材质/图鉴浏览；② 在前三款游戏达到 v0.4 厚度后上线第 4 款木质游戏 **Sudoku（4×4 启蒙 / 6×6 进阶 / 9×9 经典）**，完整接入 `GamePlugin`、`HintProvider`、`DifficultyScorer`；③ 铺块剪影蓝图编辑器（支持本地导出/导入分享） | 4 款游戏 Trait 全对齐；工坊地图无占位空区；数独求解器与提示满足响应与唯一解约束 |
+| **四期 v1.0（规划中）** | **跨平台签名分发与零门槛 Web 试玩** | ① 跨平台签名/公证正式包（macOS Notarized DMG、Windows 签名安装包、Linux `.deb` / AppImage）；② Web/WASM 试玩 Demo（面向浏览器用户的零安装体验与引流入口） | 三大桌面端开箱即用无安全拦截警告；WASM 试玩首屏加载流畅且核心玩法可完整体验 |
 
 > **v0.4 状态（2026-12-23）：✅ 已完成并通过实机验收。** 四项交付全部落地并超出规格下限：① 铺块 24 关 4 章带障碍阶梯（`src/games/tiling/stages.rs` + `Board.blocked`）、26 款 5 分类创意蓝图（`creative.rs`）与本地确定性每日种子（`daily.rs`，零断签惩罚）；② 推箱子 54 关 4 章（Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14）+ 外置 `.xsb`/`.txt`/`.json` 关卡包（`src/games/sokoban/pack.rs`，内置 4 关 `assets/packs/workshop_bonus.xsb`）；③ 记忆翻牌本地双人同屏（轮次木牌、配对奖励回合、P1/P2 计分与胜者仪式）；④ 4 款桌面材质切换器（`SageFelt` 6 印章、`HoneyCedar` 12 印章）持久化至 `settings.json`。工程门禁：`447/447` 测试通过、`0` clippy 警告、release 求解 `0.02s`。实机记录见 §6.6。
-| **三期 v0.5** | **工坊地图可视落地 + 第 4 款游戏数独 + 蓝图创作** | ① 落地可视化「工坊印章地图 / 收藏册」UI，正式承接 `WorldMap` 与材质/图鉴浏览；② 在前三款游戏达到 v0.4 厚度后上线第 4 款木质游戏 **Sudoku（4×4 启蒙 / 6×6 进阶 / 9×9 经典）**，完整接入 `GamePlugin`、`HintProvider`、`DifficultyScorer`；③ 铺块剪影蓝图编辑器（支持本地导出/导入分享） | 4 款游戏 Trait 全对齐；工坊地图无占位空区；数独求解器与提示满足响应与唯一解约束 |
-| **四期 v1.0** | **跨平台签名分发与零门槛 Web 试玩** | ① 跨平台签名/公证正式包（macOS Notarized DMG、Windows 签名安装包、Linux `.deb` / AppImage）；② Web/WASM 试玩 Demo（面向浏览器用户的零安装体验与引流入口） | 三大桌面端开箱即用无安全拦截警告；WASM 试玩首屏加载流畅且核心玩法可完整体验 |
+>
+> **v0.5 状态（2026-12-26）：✅ 已完成并通过实机验收。** 四项交付全部落地：① **4 卡木盒首页 + 三页签「工坊收藏册」**（`src/ui/collection.rs` 正式承接 `WorldMap::workshop_v05()` 全部 4 个非空区域 / 56 关、4 款桌面材质画廊与 15 枚木刻自然图腾展柜，零占位空区、零 F2P 文案）；② **木刻数独（Wood Sudoku）**（`src/games/sudoku/` + `src/ui/sudoku.rs` + `assets/svg/game_sudoku.svg`，支持 4×4/6×6/9×9 共 18 关唯一解谜题、`0.28ms` 位图+MRV 求解器、草稿笔记、免费 L1–L4 提示、`MetaDelta` 印章仪式，全量实现 `GamePlugin`/`Game`/`HintProvider`/`DifficultyScorer`）；③ **铺块剪影蓝图编辑器**（`src/games/tiling/blueprint_io.rs` + `src/ui/tiling.rs`，交互式 6×11 网格、实时求解器可解性验证、版本化 JSON 导出/导入与金色剪影引导拼摆，新增木质 `text_input_style_mat`）；④ **v0.4 遗留微修**（推箱子外部关卡包路径与格式提示拆分为两行整齐堆叠）。工程门禁：`506/506` 测试通过、`0` clippy 警告、release 求解 `0.02s`、`0` 阻断缺陷、`0` 真实配置目录变更。实机记录见 §6.7。
 
 ### 5.2 架构不变量与工程门禁（长期坚守）
 
@@ -341,3 +344,22 @@
 - [x] **推箱子**：54 关 4 章分页选关 + 自定义关卡包页签（内置 Workshop Bonus 4 关及外置 JSON/XSB 包实时加载）正常游玩。
 - [x] **记忆翻牌双人同屏**：轮次木牌正确指示当前玩家、配对奖励回合、P1/P2 计分与胜者/平局仪式完整呈现。
 - [x] **工程门禁与零污染**：`cargo fmt -- --check`、`cargo clippy --all-targets -- -D warnings`（`0` 警告）、`cargo test`（`447/447` 通过）、`perf_under_100ms_release`（`0.02s`）、`--smoke` 全部通过；门禁执行前后真实配置目录 `~/Library/Application Support/logic-wood-puzzle/` 5 个文件 **0 变更**。
+
+### 6.7 v0.5 实机 GUI 验收记录（2026-12-26）
+
+通过 `agent-desktop` 在 macOS 上真实启动 `./target/release/logic-wood-puzzle`（隔离配置目录 `HOME=/tmp/logic-wood-qa-v05-home`，窗口 `1000×640`）逐屏实机操作并审阅全部 12 帧实机截图，v0.5 全部 4 项交付 **0 个阻断缺陷**；仓库截图同步更新 `assets/screenshots/home.png`（4 卡日光桦木首页），并新增 `assets/screenshots/collection.png`（工坊收藏册印章地图）与 `assets/screenshots/sudoku.png`（深胡桃 9×9 木刻数独）。
+
+- [x] **4 卡木盒首页与三页签「工坊收藏册」**：
+  - 零印章冷启动下 4 张手作木盒卡片（`木块拼图 0/25`、`记忆翻牌 0/4`、`推箱仓库 0/54`、`木刻数独 0/18` 及专属 `assets/svg/game_sudoku.svg` 徽章）与顶栏 `工坊印章 0 · 0★ · 收藏册` 在 `1000×640` 内零滚动条、零裁剪、零电光蓝按钮、零豆腐块完整呈现。
+  - **印章地图（`StampMap`）**：`WorldMap::workshop_v05()` 全部 4 个区域（`萌芽木坊` 12 关 / `匠心山谷` 16 关 / `大师工坊` 16 关 / `典藏秘境` 12 关，合计 56 关覆盖全部 4 款游戏）均已实装可点击印章徽章与纯工艺星级解锁条件（零占位空区、零 F2P `EXP`/`Lv.` 文案）。
+  - **桌面材质（`Materials`）**：2×2 工艺材质画廊展示全部 4 款材质与三色色板条，实机一键装配 `鼠尾草毛毡`（`SageFelt`）即时换肤并持久化至 `settings.json`。
+  - **木刻图腾（`Totems`）**：5×3 展柜完整陈列全部 15 枚木刻自然图腾 SVG、双语铭文与 `已收录` 徽章（零空白占位格）。
+- [x] **木刻数独（Wood Sudoku 4×4 / 6×6 / 9×9）**：
+  - 选关页 3 档分页（`4×4 启蒙` / `6×6 进阶` / `9×9 经典`，每档 6 关共 18 关唯一解）居中清晰；`4×4 #3` 实机验证草稿笔记（`草稿: 开`）、免费 L2 候选提示与无遮挡提示条；实机通关触发真实 `MetaDelta` 印章仪式（`木刻数独完成!`、`★★·`、`获得新工坊印章!`、`星级刷新!`、`下一关`）。
+  - `6×6 #1`（`SageFelt` 鼠尾草毛毡，`2×3` 木框粗分割线 + `1..6` 木质数字键）与 `9×9 #1`（`WarmWalnut` 深胡桃，`3×3` 木框分割线 + 高对比象牙数字 + `1..9` 数字键）在 `1000×640` 下均零裁剪、零遮挡。
+- [x] **铺块剪影蓝图编辑器**：
+  - 交互式 `6×11` 网格绘制 12 格 `3×4` 矩形，实机点击 `验证可解性` 即时返回 `可精确拼满 (需 4 块)`；`导出 JSON` 原子写入隔离目录 `blueprints/我的木刻蓝图.json` 并刷新至已保存蓝图列表；`清空网格` 后经 `载入` 无损恢复 12 格与名称；`开始拼图` 直接进入铺块画布并渲染金色 `3×4` 剪影目标轮廓；全部输入框采用定制木质 `text_input_style_mat`（0 个默认蓝框）。
+- [x] **推箱子外部关卡包路径微修（v0.4 遗留收尾）**：`外部关卡包` 页签中 `关卡包目录: <path>` 与 `支持格式: .xsb / .txt / .json` 分两行整齐堆叠，彻底消除中文换行截断（`支\n持`）。
+- [x] **工程门禁、非阻断观察项与零污染**：
+  - `cargo fmt -- --check`、`cargo clippy --all-targets -- -D warnings`（`0` 警告）、`cargo test`（`506/506` 通过）、`perf_under_100ms_release`（`0.02s`）、`--smoke` 全部通过；门禁与实机 QA 执行前后真实配置目录 `~/Library/Application Support/logic-wood-puzzle/` 5 个文件 SHA-256 与时间戳 **0 变更**。
+  - **非阻断轻度体验观察项（1 项，透明留痕）**：`src/ui/collection.rs` 中 `StampMap` 与 `Totems` 两个滚动区域共用 `iced` 默认未命名 `scrollable` 状态，若在「印章地图」向下滚动后直接切至「木刻图腾」，后者初始会保留滚动偏移量（手动回滚即可恢复；后续版本为每个 `CollectionTab` 分配独立 `scrollable::Id` 即可根除）。
