@@ -1,6 +1,6 @@
 // Compile-time embedded SVG visual assets (`assets/svg/*.svg`) and iced widget helpers.
 //
-// All 30 bespoke workshop SVGs (3 Home box emblems, 12 UI toolbar icons, 15 carved
+// All 31 bespoke workshop SVGs (4 Home box emblems, 12 UI toolbar icons, 15 carved
 // Memory Match nature totems) are embedded via `include_bytes!` for offline, zero-I/O
 // single-binary rendering through `iced::widget::svg`.
 
@@ -9,13 +9,15 @@
 use iced::widget::svg;
 use iced::{Color, Element, Length};
 
-use crate::core::GameKind;
+use crate::core::{GameKind, Language};
+use crate::games::memory::MemoryDifficulty;
 
 // === Embedded SVG byte slices ===
 
 const GAME_TILING_SVG: &[u8] = include_bytes!("../../assets/svg/game_tiling.svg");
 const GAME_MEMORY_SVG: &[u8] = include_bytes!("../../assets/svg/game_memory.svg");
 const GAME_SOKOBAN_SVG: &[u8] = include_bytes!("../../assets/svg/game_sokoban.svg");
+const GAME_SUDOKU_SVG: &[u8] = include_bytes!("../../assets/svg/game_sudoku.svg");
 
 const ICON_SOUND_ON_SVG: &[u8] = include_bytes!("../../assets/svg/icon_sound_on.svg");
 const ICON_SOUND_OFF_SVG: &[u8] = include_bytes!("../../assets/svg/icon_sound_off.svg");
@@ -67,6 +69,171 @@ const MEMORY_TOTEM_ACCENTS: [(f32, f32, f32); 15] = [
     (0.553, 0.604, 0.369), // 15 feather: olive moss (#8D9A5E)
 ];
 
+/// Bilingual metadata for a carved Memory Match nature totem (`0..15`),
+/// showcased in the v0.5 Workshop Collection Book Totem Gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TotemMeta {
+    pub id: usize,
+    pub name_zh: &'static str,
+    pub name_en: &'static str,
+    pub note_zh: &'static str,
+    pub note_en: &'static str,
+    pub unlock_difficulty: MemoryDifficulty,
+}
+
+impl TotemMeta {
+    /// Return the localized totem display name for `lang` (zero tofu glyphs).
+    pub fn localized_name(&self, lang: &Language) -> &'static str {
+        match lang {
+            Language::Chinese => self.name_zh,
+            Language::English => self.name_en,
+        }
+    }
+
+    /// Return the localized craft-workshop collector note for `lang` (zero tofu glyphs).
+    pub fn localized_note(&self, lang: &Language) -> &'static str {
+        match lang {
+            Language::Chinese => self.note_zh,
+            Language::English => self.note_en,
+        }
+    }
+}
+
+/// Canonical bilingual metadata for all 15 carved wood nature totems (`0..15`),
+/// matching `MEMORY_TOTEM_SVGS` and `MEMORY_TOTEM_ACCENTS` index-for-index.
+const TOTEM_META: [TotemMeta; 15] = [
+    TotemMeta {
+        id: 0,
+        name_zh: "桦树叶",
+        name_en: "Birch Leaf",
+        note_zh: "阳春轻脉，白桦初雕的第一枚木印",
+        note_en: "Spring veins carved into sunlit pale birch.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 1,
+        name_zh: "橡果",
+        name_en: "Acorn",
+        note_zh: "林下秋实，细刻格子帽纹的暖棕果壳",
+        note_en: "Autumn woodland seed with a cross-hatched cap.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 2,
+        name_zh: "猫头鹰",
+        name_en: "Wood Owl",
+        note_zh: "守夜灵禽，沉静木纹里睁开的圆眸",
+        note_en: "Quiet forest sentinel carved in deep grain.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 3,
+        name_zh: "林间蘑菇",
+        name_en: "Forest Mushroom",
+        note_zh: "雨后红伞，苔径边跃出的工坊小物",
+        note_en: "Terracotta cap blooming beside the mossy path.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 4,
+        name_zh: "木帆船",
+        name_en: "Cedar Sailboat",
+        note_zh: "雪松轻舟，载着微风驶过案头溪流",
+        note_en: "Carved cedar hull catching a gentle table breeze.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 5,
+        name_zh: "青松",
+        name_en: "Alpine Pine",
+        note_zh: "常青松针，层叠出山谷清冽的木香",
+        note_en: "Layered evergreens scented with mountain resin.",
+        unlock_difficulty: MemoryDifficulty::Beginner,
+    },
+    TotemMeta {
+        id: 6,
+        name_zh: "弦月",
+        name_en: "Crescent Moon",
+        note_zh: "暮色弯钩，为夜读工坊点亮柔和微光",
+        note_en: "A curved twilight arc watching the evening desk.",
+        unlock_difficulty: MemoryDifficulty::Easy,
+    },
+    TotemMeta {
+        id: 7,
+        name_zh: "晨阳",
+        name_en: "Morning Sun",
+        note_zh: "琥珀暖芒，照亮清晨木屑飞舞的案台",
+        note_en: "Amber rays warming fresh shavings at dawn.",
+        unlock_difficulty: MemoryDifficulty::Easy,
+    },
+    TotemMeta {
+        id: 8,
+        name_zh: "山花",
+        name_en: "Meadow Flower",
+        note_zh: "暖瓣舒展，采自阳光草甸的木刻花徽",
+        note_en: "Soft coral petals pressed into a wooden medallion.",
+        unlock_difficulty: MemoryDifficulty::Medium,
+    },
+    TotemMeta {
+        id: 9,
+        name_zh: "彩蝶",
+        name_en: "Woodland Butterfly",
+        note_zh: "双翼对称，红木雕纹间掠过的轻盈身影",
+        note_en: "Symmetrical rosewood wings poised in quiet flight.",
+        unlock_difficulty: MemoryDifficulty::Medium,
+    },
+    TotemMeta {
+        id: 10,
+        name_zh: "蓝鲸",
+        name_en: "Fjord Whale",
+        note_zh: "深海巨旅，顺着木纹悠然游过峡湾",
+        note_en: "Deep fjord traveler gliding along smooth wood grain.",
+        unlock_difficulty: MemoryDifficulty::Medium,
+    },
+    TotemMeta {
+        id: 11,
+        name_zh: "木屋",
+        name_en: "Craft Cottage",
+        note_zh: "陶瓦尖顶，灯火常明的林间手作小屋",
+        note_en: "A cozy timber workshop beneath warm clay eaves.",
+        unlock_difficulty: MemoryDifficulty::Medium,
+    },
+    TotemMeta {
+        id: 12,
+        name_zh: "金星",
+        name_en: "Stamp Star",
+        note_zh: "工坊金印，献给敏锐记忆与专注之眼",
+        note_en: "Gilded workshop seal earned by keen recall.",
+        unlock_difficulty: MemoryDifficulty::Hard,
+    },
+    TotemMeta {
+        id: 13,
+        name_zh: "海贝",
+        name_en: "Carved Shell",
+        note_zh: "螺旋浅砂，凝结海岸潮汐的细腻棱纹",
+        note_en: "Fluted birch-sand ridges echoing coastal tides.",
+        unlock_difficulty: MemoryDifficulty::Hard,
+    },
+    TotemMeta {
+        id: 14,
+        name_zh: "飞羽",
+        name_en: "Quill Feather",
+        note_zh: "纤毫毕现，收官全套图腾的灵巧尾羽",
+        note_en: "Fine olive-moss plume crowning the totem gallery.",
+        unlock_difficulty: MemoryDifficulty::Hard,
+    },
+];
+
+/// Return metadata for all 15 carved wood nature totems in canonical ID order (`0..15`).
+pub fn all_totem_meta() -> &'static [TotemMeta] {
+    &TOTEM_META
+}
+
+/// Look up metadata for a single carved totem by ID (`0..15`), returning `None` if out of range.
+pub fn totem_meta(id: usize) -> Option<&'static TotemMeta> {
+    TOTEM_META.get(id)
+}
+
 /// Toolbar and navigation icons embedded from `assets/svg/icon_*.svg`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiIcon {
@@ -108,7 +275,7 @@ fn game_emblem_bytes(kind: GameKind) -> &'static [u8] {
         GameKind::Tiling => GAME_TILING_SVG,
         GameKind::Memory => GAME_MEMORY_SVG,
         GameKind::Sokoban => GAME_SOKOBAN_SVG,
-        GameKind::Sudoku => GAME_TILING_SVG,
+        GameKind::Sudoku => GAME_SUDOKU_SVG,
     }
 }
 
@@ -230,5 +397,86 @@ mod tests {
         assert_eq!(memory_totem_bytes(15), memory_totem_bytes(0));
         assert_eq!(memory_totem_bytes(37), memory_totem_bytes(7));
         let _wrapped = memory_totem_handle(100);
+    }
+
+    fn is_safe_crisp_char(ch: char) -> bool {
+        if ch.is_ascii() {
+            return true;
+        }
+        if matches!(ch, '\u{00B7}' | '\u{00D7}' | '\u{2014}' | '\u{2605}') {
+            return true;
+        }
+        let cp = ch as u32;
+        (0x3000..=0x303F).contains(&cp) || (0x4E00..=0x9FFF).contains(&cp) || (0xFF00..=0xFFEF).contains(&cp)
+    }
+
+    #[test]
+    fn sudoku_emblem_is_distinct_from_tiling_and_valid_xml() {
+        let sudoku = game_emblem_bytes(GameKind::Sudoku);
+        let tiling = game_emblem_bytes(GameKind::Tiling);
+        assert_valid_svg_bytes("emblem::Sudoku", sudoku);
+        let xml = std::str::from_utf8(sudoku).expect("sudoku SVG must be UTF-8");
+        assert!(xml.contains("</svg>"), "sudoku SVG must have closing </svg> tag");
+        assert_ne!(
+            sudoku, tiling,
+            "GameKind::Sudoku must use bespoke game_sudoku.svg, not GAME_TILING_SVG"
+        );
+        assert_ne!(sudoku, game_emblem_bytes(GameKind::Memory));
+        assert_ne!(sudoku, game_emblem_bytes(GameKind::Sokoban));
+    }
+
+    #[test]
+    fn all_15_totem_meta_entries_match_ids_difficulties_and_zero_tofu() {
+        use std::collections::HashSet;
+
+        let metas = all_totem_meta();
+        assert_eq!(metas.len(), 15);
+        assert_eq!(metas.len(), MEMORY_TOTEM_SVGS.len());
+
+        let mut zh_names = HashSet::new();
+        let mut en_names = HashSet::new();
+
+        for (idx, meta) in metas.iter().enumerate() {
+            assert_eq!(meta.id, idx, "TotemMeta id must match index {idx}");
+            assert_eq!(totem_meta(idx), Some(meta));
+
+            let expected_diff = match idx {
+                0..=5 => MemoryDifficulty::Beginner,
+                6..=7 => MemoryDifficulty::Easy,
+                8..=11 => MemoryDifficulty::Medium,
+                12..=14 => MemoryDifficulty::Hard,
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                meta.unlock_difficulty, expected_diff,
+                "totem {idx} unlock_difficulty mismatch"
+            );
+
+            assert_eq!(meta.localized_name(&Language::Chinese), meta.name_zh);
+            assert_eq!(meta.localized_name(&Language::English), meta.name_en);
+            assert_eq!(meta.localized_note(&Language::Chinese), meta.note_zh);
+            assert_eq!(meta.localized_note(&Language::English), meta.note_en);
+
+            for (field, text) in [
+                ("name_zh", meta.name_zh),
+                ("name_en", meta.name_en),
+                ("note_zh", meta.note_zh),
+                ("note_en", meta.note_en),
+            ] {
+                assert!(!text.trim().is_empty(), "totem {idx} {field} must be non-empty");
+                for ch in text.chars() {
+                    assert!(
+                        is_safe_crisp_char(ch),
+                        "totem {idx} {field} contains tofu-risk char '{ch}' (U+{:04X})",
+                        ch as u32
+                    );
+                }
+            }
+
+            assert!(zh_names.insert(meta.name_zh), "duplicate name_zh: {}", meta.name_zh);
+            assert!(en_names.insert(meta.name_en), "duplicate name_en: {}", meta.name_en);
+        }
+
+        assert_eq!(totem_meta(15), None);
     }
 }

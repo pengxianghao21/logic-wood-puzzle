@@ -1,26 +1,31 @@
 // UI module: iced application shell, message routing, subscriptions, and shared workshop helpers.
 //
 // Screen-specific views, update handlers, and tests live in sibling submodules:
-//   theme.rs      — Sunlit / Walnut dual-theme semantic tokens & custom widget styles
+//   theme.rs      — Craft Material semantic tokens & custom widget styles (buttons + text_input)
 //   svg_assets.rs — Embedded SVG emblems, toolbar icons, and Memory Match carved totems
-//   home.rs       — Three-card Wooden Box Collection Home & top-level navigation
-//   meta_hud.rs   — Global Workshop top bar, Stamp badge, and Craft Tier selector
-//   tiling.rs     — Tiling Puzzle views, on-screen Rotate/Flip, hints, solver, and stamp ceremony
-//   memory.rs     — Memory Match centered SVG totem grid, hints, tick, and stamp ceremony
-//   sokoban.rs    — Sokoban full-viewport diorama, movement/undo/redo, par badge, and stamp ceremony
+//   home.rs       — Four-card Wooden Box Collection Home & top-level navigation
+//   meta_hud.rs   — Global Workshop top bar, Stamp Album badge, Material Switcher, and Craft Tier
+//   collection.rs — Full-screen Workshop Collection Book (Stamp Map, Materials, 15 Wood Totems)
+//   tiling.rs     — Tiling Puzzle views, Silhouette Blueprint Editor, hints, solver, and ceremony
+//   memory.rs     — Memory Match centered SVG totem grid, Solo & 2P Co-Play, and ceremony
+//   sokoban.rs    — Sokoban full-viewport diorama, movement/undo/redo, par badge, and ceremony
+//   sudoku.rs     — Wood Sudoku 4×4/6×6/9×9 level selector, canvas + tactile numpad, hints, ceremony
 //   draw.rs       — Procedural 2D wood canvas renderer
 
 pub mod svg_assets;
 pub mod theme;
 
+mod collection;
 #[allow(dead_code)] // Wave 2A kept legacy Sunlit-default draw_* wrappers in draw.rs (unowned by Wave 2B).
 mod draw;
 mod home;
 mod memory;
 mod meta_hud;
 mod sokoban;
+mod sudoku;
 mod tiling;
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -32,14 +37,17 @@ use crate::games::memory::{MemoryDifficulty, MemoryPhase, MemoryPlayMode, Memory
 use crate::games::sokoban::level::Direction;
 use crate::games::sokoban::state::SokobanPhase;
 use crate::games::sokoban::{LevelPack, SokobanCanvasState, SokobanState};
+use crate::games::sudoku::{SudokuCanvasState, SudokuPhase, SudokuSize, SudokuState};
 use crate::games::tiling::solver::{CancelFlag, SolveOutcome};
 use crate::games::tiling::{
-    Block, BoardPos, CreativeCategory, CreativePattern, GameMode, GamePhase, I18n, I18nKey, StageChapter,
-    TilingCanvasState, TilingState,
+    Block, BlueprintEditorState, BoardPos, CreativeCategory, CreativePattern, CustomBlueprint, GameMode, GamePhase,
+    I18n, I18nKey, StageChapter, TilingCanvasState, TilingState,
 };
 use crate::meta::{DesktopMaterial, MetaState};
 
+pub use collection::CollectionTab;
 pub use sokoban::{reload_soko_packs, SokoSelectTab};
+pub use tiling::reload_saved_blueprints;
 
 use svg_assets::{themed_icon, UiIcon};
 
@@ -166,6 +174,7 @@ pub enum SokoShellPhase {
 pub struct CanvasState {
     pub tiling: TilingCanvasState,
     pub sokoban: SokobanCanvasState,
+    pub sudoku: SudokuCanvasState,
 }
 
 /// Observable state of a background solver task, held on PuzzleApp while active.
@@ -254,6 +263,40 @@ pub enum Message {
     SokoHint,
     SokoAutoStep,
     SokoBackToLevels,
+    // --- Tiling Silhouette Blueprint Editor ---
+    OpenBlueprintEditor,
+    CloseBlueprintEditor,
+    BlueprintToggleCell(usize, usize),
+    BlueprintNameChanged(String),
+    BlueprintImportPathChanged(String),
+    BlueprintClear,
+    BlueprintVerify,
+    BlueprintPlay,
+    BlueprintExportJson,
+    BlueprintImportJson,
+    BlueprintRefreshSaved,
+    BlueprintLoadSaved(usize),
+    BlueprintPlaySaved(usize),
+    // --- Wood Sudoku ---
+    SudokuSelectSizeTab(SudokuSize),
+    SudokuSelectLevel(String),
+    SudokuSelectCell(usize, usize),
+    SudokuInputDigit(u8),
+    SudokuClearCell,
+    SudokuMoveSelection(i32, i32),
+    SudokuToggleNoteMode,
+    SudokuUndo,
+    SudokuRedo,
+    SudokuReset,
+    SudokuHint,
+    SudokuAutoStep,
+    SudokuNextLevel,
+    SudokuBackToLevels,
+    // --- Workshop Collection Book ---
+    OpenCollectionBook,
+    CloseCollectionBook,
+    CollectionSelectTab(CollectionTab),
+    CollectionLaunchLevel(GameKind, String),
     // --- Collection shell ---
     BackToHome,
     SelectTier(Tier),
@@ -314,8 +357,14 @@ pub struct PuzzleApp {
     pub soko_pack_errors: Vec<String>,
     /// Currently playing `(pack_idx, level_idx)` when launched from a custom/bonus pack.
     pub soko_active_pack: Option<(usize, usize)>,
+    pub sudoku: SudokuState,
+    pub sudoku_phase: SudokuPhase,
+    pub sudoku_size_tab: SudokuSize,
+    pub sudoku_start_time: Option<Instant>,
     pub active_game: GameKind,
     pub on_home: bool,
+    pub on_collection: bool,
+    pub collection_tab: CollectionTab,
     pub meta: MetaState,
     /// Most recent completion delta rendered in Victory Stamp Ceremony plaques.
     pub last_meta_delta: Option<MetaDelta>,
@@ -323,6 +372,11 @@ pub struct PuzzleApp {
     pub window_size: Size,
     pub pattern_select: bool,
     pub ladder_select: bool,
+    pub blueprint_editor_open: bool,
+    pub blueprint_editor: BlueprintEditorState,
+    pub blueprint_import_path: String,
+    pub saved_blueprints: Vec<(PathBuf, CustomBlueprint)>,
+    pub saved_blueprint_errors: Vec<String>,
     pub show_settings: bool,
     /// Whether the Craft Desktop Material switcher modal overlay is currently visible.
     pub show_material_picker: bool,
@@ -553,6 +607,10 @@ impl PuzzleApp {
             Message::EscapeKey => {
                 if self.show_material_picker {
                     self.show_material_picker = false;
+                } else if self.blueprint_editor_open {
+                    self.blueprint_editor_open = false;
+                } else if self.on_collection {
+                    self.handle_close_collection_book();
                 } else if !self.on_home {
                     self.handle_back_to_home();
                 }
@@ -572,7 +630,42 @@ impl PuzzleApp {
             Message::Tick => {
                 self.tick_tiling();
                 self.tick_memory();
+                self.tick_sudoku();
             }
+            // --- Workshop Collection Book ---
+            Message::OpenCollectionBook => self.handle_open_collection_book(),
+            Message::CloseCollectionBook => self.handle_close_collection_book(),
+            Message::CollectionSelectTab(tab) => self.handle_collection_select_tab(tab),
+            Message::CollectionLaunchLevel(game, key) => self.handle_collection_launch_level(game, key),
+            // --- Tiling Silhouette Blueprint Editor ---
+            Message::OpenBlueprintEditor => self.handle_open_blueprint_editor(),
+            Message::CloseBlueprintEditor => self.handle_close_blueprint_editor(),
+            Message::BlueprintToggleCell(r, c) => self.handle_blueprint_toggle_cell(r, c),
+            Message::BlueprintNameChanged(name) => self.handle_blueprint_name_changed(name),
+            Message::BlueprintImportPathChanged(path) => self.handle_blueprint_import_path_changed(path),
+            Message::BlueprintClear => self.handle_blueprint_clear(),
+            Message::BlueprintVerify => self.handle_blueprint_verify(),
+            Message::BlueprintPlay => self.handle_blueprint_play(),
+            Message::BlueprintExportJson => self.handle_blueprint_export_json(),
+            Message::BlueprintImportJson => self.handle_blueprint_import_json(),
+            Message::BlueprintRefreshSaved => self.handle_blueprint_refresh_saved(),
+            Message::BlueprintLoadSaved(idx) => self.handle_blueprint_load_saved(idx),
+            Message::BlueprintPlaySaved(idx) => self.handle_blueprint_play_saved(idx),
+            // --- Wood Sudoku ---
+            Message::SudokuSelectSizeTab(size) => self.handle_sudoku_select_size_tab(size),
+            Message::SudokuSelectLevel(key) => self.handle_sudoku_select_level(key),
+            Message::SudokuSelectCell(r, c) => self.handle_sudoku_select_cell(r, c),
+            Message::SudokuInputDigit(d) => self.handle_sudoku_input_digit(d),
+            Message::SudokuClearCell => self.handle_sudoku_clear_cell(),
+            Message::SudokuMoveSelection(dr, dc) => self.handle_sudoku_move_selection(dr, dc),
+            Message::SudokuToggleNoteMode => self.handle_sudoku_toggle_note_mode(),
+            Message::SudokuUndo => self.handle_sudoku_undo(),
+            Message::SudokuRedo => self.handle_sudoku_redo(),
+            Message::SudokuReset => self.handle_sudoku_reset(),
+            Message::SudokuHint => self.handle_sudoku_hint(),
+            Message::SudokuAutoStep => self.handle_sudoku_auto_step(),
+            Message::SudokuNextLevel => self.handle_sudoku_next_level(),
+            Message::SudokuBackToLevels => self.handle_sudoku_back_to_levels(),
             // --- Memory Match ---
             Message::MemorySetPlayMode(mode) => self.handle_memory_set_play_mode(mode),
             Message::MemorySelectDifficulty(d) => self.handle_memory_select_difficulty(d),
@@ -609,8 +702,14 @@ impl PuzzleApp {
     }
 
     fn view_active_screen(&self) -> Element<'_, Message> {
+        if self.on_collection {
+            return self.view_collection_book();
+        }
         if self.on_home {
             return self.view_collection_home();
+        }
+        if self.blueprint_editor_open {
+            return self.view_blueprint_editor();
         }
         if self.pattern_select {
             return self.view_pattern_select();
@@ -638,7 +737,11 @@ impl PuzzleApp {
             };
         }
         if self.active_game == GameKind::Sudoku {
-            return self.view_collection_home();
+            return match self.sudoku_phase {
+                SudokuPhase::LevelSelection => self.view_sudoku_level_select(),
+                SudokuPhase::Playing => self.view_sudoku_playing(),
+                SudokuPhase::Won => self.view_sudoku_won(),
+            };
         }
         match self.tiling.phase {
             GamePhase::ModeSelection => self.view_mode_selection(),
@@ -656,10 +759,19 @@ impl PuzzleApp {
             || self.tiling.win_anim.is_some()
             || self.tiling.starter_guide_cells().is_some();
         let need_memory_tick = !self.on_home
+            && !self.on_collection
             && self.active_game == GameKind::Memory
             && matches!(self.memory.phase, MemoryPhase::Preview | MemoryPhase::Playing);
-        let need_timer =
-            !self.on_home && self.active_game == GameKind::Tiling && self.tiling.phase == GamePhase::Playing;
+        let need_tiling_timer = !self.on_home
+            && !self.on_collection
+            && !self.blueprint_editor_open
+            && self.active_game == GameKind::Tiling
+            && self.tiling.phase == GamePhase::Playing;
+        let need_sudoku_timer = !self.on_home
+            && !self.on_collection
+            && self.active_game == GameKind::Sudoku
+            && self.sudoku_phase == SudokuPhase::Playing;
+        let need_timer = need_tiling_timer || need_sudoku_timer;
         let need_solver_spinner = self.solver_task.is_some();
 
         let mut subs: Vec<Subscription<Message>> =
@@ -673,7 +785,7 @@ impl PuzzleApp {
         if need_solver_spinner {
             subs.push(iced::time::every(Duration::from_millis(120)).map(|_| Message::SolverTick));
         }
-        if self.show_material_picker || !self.on_home {
+        if self.show_material_picker || !self.on_home || self.on_collection || self.blueprint_editor_open {
             subs.push(keyboard::on_key_press(|key, _mods| {
                 if key == keyboard::Key::Named(keyboard::key::Named::Escape) {
                     Some(Message::EscapeKey)
@@ -703,6 +815,13 @@ impl canvas::Program<Message> for &PuzzleApp {
             let (status, soko_msg) = self.sokoban.handle_event(&mut state.sokoban, ev, bounds, cursor);
             return (status, soko_msg.map(sokoban::sokoban_message_to_ui));
         }
+        if self.active_game == GameKind::Sudoku {
+            if self.sudoku_phase != SudokuPhase::Playing {
+                return (canvas::event::Status::Ignored, None);
+            }
+            let (status, sudoku_msg) = self.sudoku.handle_event(&mut state.sudoku, ev, bounds, cursor);
+            return (status, sudoku_msg.map(sudoku::sudoku_input_to_ui));
+        }
         self.tiling_canvas_update(&mut state.tiling, ev, bounds, cursor)
     }
 
@@ -712,7 +831,10 @@ impl canvas::Program<Message> for &PuzzleApp {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.active_game == GameKind::Memory || self.active_game == GameKind::Sokoban {
+        if matches!(
+            self.active_game,
+            GameKind::Memory | GameKind::Sokoban | GameKind::Sudoku
+        ) {
             return mouse::Interaction::Pointer;
         }
         if self.tiling.dragging.is_some() {
@@ -748,6 +870,10 @@ impl canvas::Program<Message> for &PuzzleApp {
             );
             return vec![frame.into_geometry()];
         }
+        if self.active_game == GameKind::Sudoku {
+            let _ = draw::draw_sudoku_board_material(&mut frame, &self.sudoku, state.sudoku.hover_cell, mat);
+            return vec![frame.into_geometry()];
+        }
 
         let starter_guide = self.tiling.starter_guide_cells();
         draw::draw_tiling_scene_for_material(
@@ -771,6 +897,9 @@ mod tests {
     pub(super) fn fresh_app_with_dir(dir: Option<std::path::PathBuf>) -> PuzzleApp {
         let meta = MetaState::with_data_dir(dir);
         let (soko_packs, soko_pack_errors) = reload_soko_packs(meta.data_dir.as_deref());
+        let (saved_blueprints, saved_blueprint_errors) = reload_saved_blueprints(meta.data_dir.as_deref());
+        let mut sudoku = SudokuState::from_key("sudoku_4x4_1").expect("sudoku 4x4 1 exists");
+        sudoku.phase = SudokuPhase::LevelSelection;
         let mut app = PuzzleApp {
             tiling: TilingState::new(),
             memory: MemoryState::new(),
@@ -783,13 +912,24 @@ mod tests {
             soko_packs,
             soko_pack_errors,
             soko_active_pack: None,
+            sudoku,
+            sudoku_phase: SudokuPhase::LevelSelection,
+            sudoku_size_tab: SudokuSize::Mini4x4,
+            sudoku_start_time: None,
             active_game: GameKind::Tiling,
             on_home: false,
+            on_collection: false,
+            collection_tab: CollectionTab::StampMap,
             meta,
             last_meta_delta: None,
             window_size: Size::new(1000.0, 640.0),
             pattern_select: false,
             ladder_select: false,
+            blueprint_editor_open: false,
+            blueprint_editor: BlueprintEditorState::new(),
+            blueprint_import_path: String::new(),
+            saved_blueprints,
+            saved_blueprint_errors,
             show_settings: false,
             show_material_picker: false,
             tiling_stage_chapter: StageChapter::WorkshopBasics,
@@ -1101,6 +1241,20 @@ mod tests {
             I18nKey::CategoryArchitecture,
             I18nKey::CategoryVehicles,
             I18nKey::CategoryWorkshop,
+            I18nKey::BlueprintEditor,
+            I18nKey::BlueprintEditorSub,
+            I18nKey::BlueprintNamePlaceholder,
+            I18nKey::VerifySolvable,
+            I18nKey::BlueprintSolvable,
+            I18nKey::BlueprintPlayableOnly,
+            I18nKey::BlueprintTooSmall,
+            I18nKey::PlayBlueprint,
+            I18nKey::ExportJson,
+            I18nKey::ImportJson,
+            I18nKey::SavedBlueprints,
+            I18nKey::ClearGrid,
+            I18nKey::BlueprintExported,
+            I18nKey::BlueprintImported,
         ];
 
         let memory_keys = [
@@ -1306,6 +1460,147 @@ mod tests {
                 &format!("sokoban::deadlock({lang:?})"),
                 sokoban::format_soko_deadlock_banner(lang),
             );
+            let (pf, pfmt) = sokoban::format_soko_pack_hint_lines(lang, None);
+            assert_no_tofu_glyphs(&format!("sokoban::pack_folder({lang:?})"), &pf);
+            assert_no_tofu_glyphs(&format!("sokoban::pack_format({lang:?})"), &pfmt);
+
+            // v0.5 Wood Sudoku i18n, levels, and HUD formatters
+            use crate::games::sudoku::{SudokuI18n, SudokuI18nKey};
+            let sudoku_keys = [
+                SudokuI18nKey::Title,
+                SudokuI18nKey::SelectLevel,
+                SudokuI18nKey::Size4x4,
+                SudokuI18nKey::Size6x6,
+                SudokuI18nKey::Size9x9,
+                SudokuI18nKey::Notes,
+                SudokuI18nKey::NotesOn,
+                SudokuI18nKey::NotesOff,
+                SudokuI18nKey::Erase,
+                SudokuI18nKey::Hint,
+                SudokuI18nKey::SolveStep,
+                SudokuI18nKey::Undo,
+                SudokuI18nKey::Redo,
+                SudokuI18nKey::Reset,
+                SudokuI18nKey::Back,
+                SudokuI18nKey::BackToLevels,
+                SudokuI18nKey::NextLevel,
+                SudokuI18nKey::Moves,
+                SudokuI18nKey::Time,
+                SudokuI18nKey::Filled,
+                SudokuI18nKey::ConflictWarn,
+                SudokuI18nKey::HintL1,
+                SudokuI18nKey::HintL2,
+                SudokuI18nKey::HintL3,
+                SudokuI18nKey::HintDeadEnd,
+                SudokuI18nKey::Won,
+                SudokuI18nKey::WonSub,
+                SudokuI18nKey::NewStamp,
+                SudokuI18nKey::Controls,
+            ];
+            for skey in sudoku_keys {
+                assert_no_tofu_glyphs(&format!("SudokuI18n({lang:?}, {skey:?})"), SudokuI18n::t(lang, skey));
+            }
+            for size in SudokuSize::all() {
+                assert_no_tofu_glyphs(
+                    &format!("SudokuI18n::size({lang:?}, {size:?})"),
+                    SudokuI18n::size_label(lang, size),
+                );
+            }
+            for lvl in crate::games::sudoku::level::library() {
+                assert_no_tofu_glyphs(
+                    &format!("sudoku_level({lang:?}, {})", lvl.key),
+                    lvl.localized_name(lang),
+                );
+                assert_no_tofu_glyphs(
+                    &format!("sudoku_toolbar({lang:?}, {})", lvl.key),
+                    &sudoku::format_sudoku_toolbar_title(lang, &lvl),
+                );
+                assert_no_tofu_glyphs(
+                    &format!("sudoku_clues({lang:?}, {})", lvl.key),
+                    &sudoku::format_sudoku_clues(lang, lvl.clue_count()),
+                );
+            }
+
+            // v0.5 Workshop Collection Book, WorldMap::workshop_v05, and 15 TotemMeta entries
+            assert_no_tofu_glyphs(
+                &format!("meta_hud::album_pill({lang:?})"),
+                &meta_hud::format_workshop_album_pill(lang, 6, 18),
+            );
+            assert_no_tofu_glyphs(
+                &format!("collection::title({lang:?})"),
+                collection::collection_book_title(lang),
+            );
+            for tab in [CollectionTab::StampMap, CollectionTab::Materials, CollectionTab::Totems] {
+                assert_no_tofu_glyphs(
+                    &format!("collection::tab({lang:?}, {tab:?})"),
+                    collection::collection_tab_label(lang, tab),
+                );
+            }
+            for kind in [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku] {
+                assert_no_tofu_glyphs(
+                    &format!("collection::tag({lang:?}, {kind:?})"),
+                    collection::short_game_tag(lang, kind),
+                );
+            }
+            for mat in DesktopMaterial::all() {
+                assert_no_tofu_glyphs(
+                    &format!("collection::mat_desc({lang:?}, {mat:?})"),
+                    collection::material_craft_description(lang, mat),
+                );
+            }
+            let empty_stars = std::collections::HashMap::new();
+            for region in &app.meta.map.regions {
+                assert_no_tofu_glyphs(
+                    &format!("world_map::region_name({lang:?}, {})", region.id),
+                    region.localized_name(lang),
+                );
+                assert_no_tofu_glyphs(
+                    &format!("world_map::region_sub({lang:?}, {})", region.id),
+                    region.localized_subtitle(lang),
+                );
+                if let Some(unlock_str) = app.meta.map.region_unlock_summary(region.id, lang, &empty_stars) {
+                    assert_no_tofu_glyphs(&format!("world_map::unlock({lang:?}, {})", region.id), &unlock_str);
+                }
+                for entry in &region.levels {
+                    assert_no_tofu_glyphs(
+                        &format!("world_map::entry({lang:?}, {})", entry.key),
+                        entry.localized_name(lang),
+                    );
+                }
+            }
+            for meta in svg_assets::all_totem_meta() {
+                assert_no_tofu_glyphs(
+                    &format!("totem::name({lang:?}, {})", meta.id),
+                    meta.localized_name(lang),
+                );
+                assert_no_tofu_glyphs(
+                    &format!("totem::note({lang:?}, {})", meta.id),
+                    meta.localized_note(lang),
+                );
+            }
+
+            // v0.5 Tiling Blueprint Editor status & readout strings
+            assert_no_tofu_glyphs(
+                &format!("blueprint::default_name({lang:?})"),
+                tiling::default_blueprint_name(lang),
+            );
+            assert_no_tofu_glyphs(
+                &format!("blueprint::area({lang:?})"),
+                &tiling::format_blueprint_area_readout(lang, 12, 66),
+            );
+            use crate::games::tiling::BlueprintVerifyStatus;
+            for st in [
+                BlueprintVerifyStatus::Unchecked,
+                BlueprintVerifyStatus::TooSmall,
+                BlueprintVerifyStatus::Solvable { piece_count: 4 },
+                BlueprintVerifyStatus::CoverableByFreePlay,
+                BlueprintVerifyStatus::UnsolvableExact,
+            ] {
+                assert_no_tofu_glyphs(
+                    &format!("blueprint::verify({lang:?}, {st:?})"),
+                    &tiling::format_blueprint_verify_status(lang, &st),
+                );
+            }
         }
     }
 
@@ -1316,6 +1611,8 @@ mod tests {
             "mod.rs",
             "home.rs",
             "meta_hud.rs",
+            "collection.rs",
+            "sudoku.rs",
             "tiling.rs",
             "memory.rs",
             "sokoban.rs",
@@ -1392,7 +1689,7 @@ mod tests {
     fn no_f2p_chrome_in_home_or_hud_sources() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
         let forbidden = ["Lv.", "EXP", "木币", "Coins", "连签", "Streak", "Daily Check-in"];
-        for filename in ["home.rs", "meta_hud.rs"] {
+        for filename in ["home.rs", "meta_hud.rs", "collection.rs"] {
             let path = root.join(filename);
             let raw = std::fs::read_to_string(&path).expect("read ui file");
             let prod = raw.split("#[cfg(test)]").next().unwrap_or(&raw);
@@ -1400,6 +1697,46 @@ mod tests {
                 assert!(
                     !prod.contains(term),
                     "{filename} production code must not contain F2P term {term:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zero_unstyled_text_inputs_in_ui_sources() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let files = [
+            "mod.rs",
+            "home.rs",
+            "meta_hud.rs",
+            "collection.rs",
+            "sudoku.rs",
+            "tiling.rs",
+            "memory.rs",
+            "sokoban.rs",
+        ];
+        for filename in files {
+            let path = root.join(filename);
+            let raw = std::fs::read_to_string(&path).expect("read ui file");
+            let prod = raw.split("#[cfg(test)]").next().unwrap_or(&raw);
+            let bytes = prod.as_bytes();
+            let mut idx = 0usize;
+            while let Some(rel) = prod[idx..].find("text_input(") {
+                let start = idx + rel;
+                let preceded_by_ident = start > 0
+                    && (bytes[start - 1].is_ascii_alphanumeric()
+                        || bytes[start - 1] == b'_'
+                        || bytes[start - 1] == b':');
+                idx = start + "text_input(".len();
+                if preceded_by_ident {
+                    continue;
+                }
+                let end = prod[start..].find(';').map(|off| start + off).unwrap_or(prod.len());
+                let snippet = &prod[start..end];
+                let line = prod[..start].lines().count();
+                assert!(
+                    snippet.contains(".style("),
+                    "{filename}:{line}: found unstyled text_input(...) without explicit .style(theme::*):\n{snippet}"
                 );
             }
         }

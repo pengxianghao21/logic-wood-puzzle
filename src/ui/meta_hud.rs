@@ -121,9 +121,9 @@ impl PuzzleApp {
             .into()
     }
 
-    /// Collection Home top workshop bar: clickable Workshop Stamp Album pill (opens Craft
-    /// Material Switcher) on the left, global Surfaces / Theme / Sound / Language controls
-    /// on the right (zero F2P chrome).
+    /// Collection Home top workshop bar: clickable Workshop Stamp Album pill (opens
+    /// full-screen Workshop Collection Book) on the left, global Surfaces / Theme / Sound /
+    /// Language controls on the right (zero F2P chrome).
     pub(super) fn view_workshop_top_bar(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let mat = self.meta.material;
@@ -132,7 +132,7 @@ impl PuzzleApp {
 
         let stamps = self.meta.profile.total_stamps();
         let stars = self.meta.profile.total_stars();
-        let summary = format_workshop_summary(lang, stamps, stars);
+        let summary = format_workshop_album_pill(lang, stamps, stars);
 
         let stamp_pill = button(
             row![
@@ -144,7 +144,7 @@ impl PuzzleApp {
         )
         .padding([7, 14])
         .style(theme::active_pill_button_mat(mat))
-        .on_press(Message::ToggleMaterialPicker);
+        .on_press(Message::OpenCollectionBook);
 
         let bar = row![stamp_pill, horizontal_space(), self.view_global_controls(true)]
             .spacing(12)
@@ -153,7 +153,7 @@ impl PuzzleApp {
 
         container(bar)
             .width(Length::Fill)
-            .padding([10, 16])
+            .padding([8, 14])
             .style(theme::toolbar_strip_style_mat(mat))
             .into()
     }
@@ -321,10 +321,10 @@ impl PuzzleApp {
 
         container(
             column![tier_row, text(tier_note).size(ts.caption).color(p.ink_secondary)]
-                .spacing(6)
+                .spacing(4)
                 .align_x(Alignment::Center),
         )
-        .padding([10, 18])
+        .padding([8, 16])
         .style(theme::wooden_card_style_mat(mat))
         .into()
     }
@@ -409,6 +409,14 @@ pub(super) fn format_workshop_summary(lang: &Language, stamps: usize, total_star
     match lang {
         Language::Chinese => format!("工坊印章 {stamps}  \u{00B7}  {total_stars}\u{2605}"),
         Language::English => format!("Stamps {stamps}  \u{00B7}  {total_stars}\u{2605}"),
+    }
+}
+
+/// Format the Home top-bar clickable Workshop Stamp Album pill opening the Collection Book.
+pub(super) fn format_workshop_album_pill(lang: &Language, stamps: usize, total_stars: u32) -> String {
+    match lang {
+        Language::Chinese => format!("工坊印章 {stamps} \u{00B7} {total_stars}\u{2605} \u{00B7} 收藏册"),
+        Language::English => format!("Stamps {stamps} \u{00B7} {total_stars}\u{2605} \u{00B7} Album"),
     }
 }
 

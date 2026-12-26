@@ -475,29 +475,18 @@ impl PuzzleApp {
                     .into()
             }
             SokoSelectTab::CustomPacks => {
-                let hint_text = match (lang, self.meta.data_dir.as_deref()) {
-                    (Language::Chinese, Some(dir)) => {
-                        format!(
-                            "关卡包目录: {}  \u{00B7}  支持 .xsb / .txt / .json",
-                            dir.join("packs").display()
-                        )
-                    }
-                    (Language::English, Some(dir)) => {
-                        format!(
-                            "Packs folder: {}  \u{00B7}  Supports .xsb / .txt / .json",
-                            dir.join("packs").display()
-                        )
-                    }
-                    (Language::Chinese, None) => "将 .xsb / .txt / .json 关卡包放入 packs 目录即可加载".to_string(),
-                    (Language::English, None) => "Place .xsb / .txt / .json packs in the packs/ folder".to_string(),
-                };
+                let (folder_line, format_line) = format_soko_pack_hint_lines(lang, self.meta.data_dir.as_deref());
 
                 let refresh_bar = row![
                     button(text(SokoI18n::t(lang, SokoI18nKey::RefreshPacks)).size(ts.caption + 1.0))
                         .padding([7, 16])
                         .style(theme::secondary_button_mat(mat))
                         .on_press(Message::SokoRefreshPacks),
-                    text(hint_text).size(ts.caption).color(p.ink_secondary),
+                    column![
+                        text(folder_line).size(ts.caption).color(p.ink_secondary),
+                        text(format_line).size(ts.caption).color(p.ink_secondary),
+                    ]
+                    .spacing(2),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center)
@@ -982,6 +971,29 @@ pub(super) fn soko_toolbar_labels(
         I18n::t(lang, I18nKey::Reset),
         back,
     )
+}
+
+/// Format the two stacked metadata lines for the Sokoban External Packs tab
+/// (eliminating long single-line Chinese mid-word wrapping).
+pub(super) fn format_soko_pack_hint_lines(lang: &Language, data_dir: Option<&Path>) -> (String, String) {
+    match (lang, data_dir) {
+        (Language::Chinese, Some(dir)) => (
+            format!("关卡包目录: {}", dir.join("packs").display()),
+            "支持格式: .xsb / .txt / .json".to_string(),
+        ),
+        (Language::English, Some(dir)) => (
+            format!("Pack folder: {}", dir.join("packs").display()),
+            "Supported: .xsb / .txt / .json".to_string(),
+        ),
+        (Language::Chinese, None) => (
+            "关卡包目录: packs/".to_string(),
+            "支持格式: .xsb / .txt / .json".to_string(),
+        ),
+        (Language::English, None) => (
+            "Pack folder: packs/".to_string(),
+            "Supported: .xsb / .txt / .json".to_string(),
+        ),
+    }
 }
 
 /// Localized Sokoban deadlock warning text (plain text, zero tofu glyphs).

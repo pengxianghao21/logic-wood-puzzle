@@ -5,9 +5,10 @@ mod sound;
 mod ui;
 
 use games::sokoban;
+use games::sudoku;
 use games::tiling;
 use meta::MetaState;
-use ui::{PuzzleApp, SokoSelectTab, SokoShellPhase};
+use ui::{CollectionTab, PuzzleApp, SokoSelectTab, SokoShellPhase};
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1000.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 640.0;
@@ -22,7 +23,11 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
     meta.registry.register(Box::new(tiling::TilingPlugin));
     meta.registry.register(Box::new(games::memory::MemoryPlugin));
     meta.registry.register(Box::new(sokoban::SokobanPlugin));
+    meta.registry.register(Box::new(sudoku::SudokuPlugin));
     let (soko_packs, soko_pack_errors) = ui::reload_soko_packs(meta.data_dir.as_deref());
+    let (saved_blueprints, saved_blueprint_errors) = ui::reload_saved_blueprints(meta.data_dir.as_deref());
+    let mut sudoku_state = sudoku::SudokuState::from_key("sudoku_4x4_1").expect("sudoku 4x4 1 exists");
+    sudoku_state.phase = sudoku::SudokuPhase::LevelSelection;
     PuzzleApp {
         tiling,
         memory: games::memory::MemoryState::new(),
@@ -35,13 +40,24 @@ fn build_initial_state(cjk_available: bool) -> PuzzleApp {
         soko_packs,
         soko_pack_errors,
         soko_active_pack: None,
+        sudoku: sudoku_state,
+        sudoku_phase: sudoku::SudokuPhase::LevelSelection,
+        sudoku_size_tab: sudoku::SudokuSize::Mini4x4,
+        sudoku_start_time: None,
         active_game: core::GameKind::Tiling,
         on_home: true,
+        on_collection: false,
+        collection_tab: CollectionTab::StampMap,
         meta,
         last_meta_delta: None,
         window_size: iced::Size::new(DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
         pattern_select: false,
         ladder_select: false,
+        blueprint_editor_open: false,
+        blueprint_editor: tiling::BlueprintEditorState::new(),
+        blueprint_import_path: String::new(),
+        saved_blueprints,
+        saved_blueprint_errors,
         show_settings: false,
         show_material_picker: false,
         tiling_stage_chapter: tiling::StageChapter::WorkshopBasics,
@@ -138,17 +154,27 @@ mod tests {
             .expect("Sokoban plugin must be registered");
         assert_eq!(sokoban.display_name(), "推箱仓库 / Sokoban");
         assert_eq!(sokoban.level_list().len(), 54);
-        assert_eq!(app.meta.registry.all().count(), 3, "Tiling + Memory + Sokoban");
+        let sudoku = app
+            .meta
+            .registry
+            .get(core::GameKind::Sudoku)
+            .expect("Sudoku plugin must be registered");
+        assert_eq!(sudoku.display_name(), "Wood Sudoku");
+        assert_eq!(sudoku.level_list().len(), 18);
+        assert_eq!(app.meta.registry.all().count(), 4, "Tiling + Memory + Sokoban + Sudoku");
         assert!(
             app.on_home,
-            "v0.3 startup must land directly on Collection Home (never ambush with 5-page tutorial)"
+            "v0.5 startup must land directly on Collection Home (never ambush with 5-page tutorial)"
         );
+        assert!(!app.on_collection);
+        assert!(!app.blueprint_editor_open);
         assert_eq!(
             app.tiling.phase,
             tiling::GamePhase::ModeSelection,
             "initial tiling phase must be ModeSelection, not Tutorial"
         );
         assert_eq!(app.soko_phase, ui::SokoShellPhase::LevelSelection);
+        assert_eq!(app.sudoku_phase, sudoku::SudokuPhase::LevelSelection);
         assert!(app.last_meta_delta.is_none());
     }
 }

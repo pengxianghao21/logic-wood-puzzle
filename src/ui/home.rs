@@ -1,17 +1,18 @@
-// Three-Card Wooden Box Collection Home screen view and navigation handlers.
+// Four-Card Wooden Box Collection Home screen view and navigation handlers.
 
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::core::{GameKind, Language};
 use crate::games::memory::{MemoryDifficulty, MemoryPhase};
 use crate::games::sokoban;
+use crate::games::sudoku::{self, SudokuPhase};
 use crate::games::tiling::{self, GameMode, GamePhase, I18n, I18nKey, TilingState};
 
 use super::svg_assets::{game_emblem_svg, themed_icon, UiIcon};
 use super::{theme, type_scale, Message, PuzzleApp, SokoShellPhase};
 
-const PLAYABLE_GAMES: [GameKind; 3] = [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban];
+const PLAYABLE_GAMES: [GameKind; 4] = [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku];
 
 /// Stampable Memory Match difficulties in progression order.
 const STAMPABLE_MEMORY_DIFFICULTIES: [MemoryDifficulty; 4] = [
@@ -23,12 +24,13 @@ const STAMPABLE_MEMORY_DIFFICULTIES: [MemoryDifficulty; 4] = [
 
 impl PuzzleApp {
     /// Compute `(stamped_count, total_levels, earned_stars)` for a game kind
-    /// against its actual v0.4 persisted profile level keys.
+    /// against its actual v0.5 persisted profile level keys.
     ///
     /// - `Tiling`: 25 built-in stampable keys (`"full"` + all 24 `all_stages()` keys;
     ///   stages 0..5 share `"ladder_Level1..5"` so there is zero double-counting).
     /// - `Memory`: 4 Solo difficulty keys (`memory_beginner..hard`).
     /// - `Sokoban`: all 54 built-in `sokoban::level::library()` keys.
+    /// - `Sudoku`: all 18 built-in `sudoku::level::library()` keys.
     fn game_stamp_progress(&self, kind: GameKind) -> (usize, usize, u32) {
         let keys: Vec<String> = match kind {
             GameKind::Tiling => {
@@ -44,12 +46,7 @@ impl PuzzleApp {
                 .map(|d| d.key().to_string())
                 .collect(),
             GameKind::Sokoban => sokoban::level::library().into_iter().map(|l| l.key).collect(),
-            _ => self
-                .meta
-                .registry
-                .get(kind)
-                .map(|plugin| plugin.level_list())
-                .unwrap_or_default(),
+            GameKind::Sudoku => sudoku::level::library().into_iter().map(|l| l.key).collect(),
         };
         let total = keys.len();
         let stamped = keys.iter().filter(|k| self.meta.profile.has_stamp(k)).count();
@@ -74,13 +71,13 @@ impl PuzzleApp {
             Language::English => "Open Box",
         };
 
-        let mut cards_row = row![].spacing(18).align_y(Alignment::Center);
+        let mut cards_row = row![].spacing(12).align_y(Alignment::Center);
         for kind in PLAYABLE_GAMES {
             let title = localized_game_title(lang, kind);
             let subtitle = localized_game_subtitle(lang, kind);
             let (stamped, total, stars) = self.game_stamp_progress(kind);
             let progress_str = if total > 0 {
-                format!("{stamped}/{total}  \u{00B7}  {stars}\u{2605}")
+                format!("{stamped}/{total} \u{00B7} {stars}\u{2605}")
             } else {
                 format!("{stars}\u{2605}")
             };
@@ -88,12 +85,12 @@ impl PuzzleApp {
             let progress_badge = container(
                 row![
                     themed_icon(UiIcon::Stamp, 14.0, p.accent_gold),
-                    text(progress_str).size(ts.caption).color(p.ink_primary),
+                    text(progress_str).size(13).color(p.ink_primary),
                 ]
-                .spacing(6)
+                .spacing(5)
                 .align_y(Alignment::Center),
             )
-            .padding([4, 12])
+            .padding([3, 10])
             .style(theme::stamp_badge_style_mat(mat));
 
             let cta_pill = container(text(play_cta_label).size(ts.body).color(p.ink_on_accent))
@@ -113,19 +110,19 @@ impl PuzzleApp {
                 });
 
             let card_body = column![
-                game_emblem_svg(kind, 74.0),
-                text(title).size(ts.h2).color(p.ink_primary),
-                text(subtitle).size(ts.caption).color(p.ink_secondary),
+                game_emblem_svg(kind, 64.0),
+                text(title).size(ts.h2 - 2.0).color(p.ink_primary),
+                text(subtitle).size(13).color(p.ink_secondary),
                 progress_badge,
                 cta_pill,
             ]
-            .spacing(7)
+            .spacing(6)
             .align_x(Alignment::Center)
             .width(Length::Fill);
 
             let card_btn = button(card_body)
                 .width(Length::FillPortion(1))
-                .padding([11, 14])
+                .padding([10, 10])
                 .style(theme::card_button_mat(mat))
                 .on_press(Message::SelectGame(kind));
 
@@ -133,16 +130,16 @@ impl PuzzleApp {
         }
 
         let cards_container = container(cards_row)
-            .max_width(920.0)
+            .max_width(960.0)
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center);
 
         let mut center_col = column![
             column![
                 text(I18n::t(lang, I18nKey::Title))
-                    .size(ts.display)
+                    .size(ts.display - 4.0)
                     .color(p.ink_primary),
-                text(workshop_tagline).size(ts.body).color(p.ink_secondary),
+                text(workshop_tagline).size(ts.caption + 2.0).color(p.ink_secondary),
             ]
             .spacing(2)
             .align_x(Alignment::Center),
@@ -170,7 +167,7 @@ impl PuzzleApp {
                 .align_y(Alignment::Center),
             )
             .height(Length::Fixed(48.0))
-            .padding([10, 26])
+            .padding([8, 24])
             .style(theme::primary_button_mat(mat))
             .on_press(Message::LoadGame);
             center_col = center_col.push(resume_btn);
@@ -178,12 +175,12 @@ impl PuzzleApp {
 
         center_col = center_col.push(self.view_tier_selector());
 
-        let body = container(scrollable(
+        let body = container(
             container(center_col)
                 .width(Length::Fill)
-                .padding([4, 24])
+                .padding([2, 12])
                 .align_x(iced::alignment::Horizontal::Center),
-        ))
+        )
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Center)
@@ -191,7 +188,7 @@ impl PuzzleApp {
 
         let page = column![top_bar, body]
             .spacing(6)
-            .padding([10, 16])
+            .padding([10, 14])
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -210,19 +207,19 @@ impl PuzzleApp {
         self.last_meta_delta = None;
         self.pattern_select = false;
         self.ladder_select = false;
+        self.blueprint_editor_open = false;
+        self.on_collection = false;
         self.show_material_picker = false;
-        if kind == GameKind::Sudoku {
-            // Sudoku is deferred until v0.5; stay safely on home instead of falling through.
-            self.on_home = true;
-            return;
-        }
         self.active_game = kind;
         self.on_home = false;
         match kind {
             GameKind::Memory => self.memory.phase = MemoryPhase::DifficultySelection,
             GameKind::Tiling => self.tiling.phase = GamePhase::ModeSelection,
             GameKind::Sokoban => self.soko_phase = SokoShellPhase::LevelSelection,
-            GameKind::Sudoku => unreachable!(),
+            GameKind::Sudoku => {
+                self.sudoku.phase = SudokuPhase::LevelSelection;
+                self.sudoku_phase = SudokuPhase::LevelSelection;
+            }
         }
     }
 
@@ -234,6 +231,8 @@ impl PuzzleApp {
         self.last_meta_delta = None;
         self.pattern_select = false;
         self.ladder_select = false;
+        self.blueprint_editor_open = false;
+        self.on_collection = false;
         self.show_settings = false;
         self.show_material_picker = false;
         self.on_home = true;
@@ -245,6 +244,8 @@ impl PuzzleApp {
             self.last_meta_delta = None;
             self.pattern_select = false;
             self.ladder_select = false;
+            self.blueprint_editor_open = false;
+            self.on_collection = false;
             self.show_material_picker = false;
             self.on_home = false;
         }
@@ -260,22 +261,22 @@ pub(super) fn localized_game_title(lang: &Language, kind: GameKind) -> &'static 
         (Language::English, GameKind::Memory) => "Memory Match",
         (Language::Chinese, GameKind::Sokoban) => "推箱仓库",
         (Language::English, GameKind::Sokoban) => "Sokoban",
-        (Language::Chinese, GameKind::Sudoku) => "数独 (敬请期待)",
-        (Language::English, GameKind::Sudoku) => "Sudoku (Coming Soon)",
+        (Language::Chinese, GameKind::Sudoku) => "木刻数独",
+        (Language::English, GameKind::Sudoku) => "Wood Sudoku",
     }
 }
 
 /// Concise 1-line subtitle displayed on each Collection Home wooden box card.
 pub(super) fn localized_game_subtitle(lang: &Language, kind: GameKind) -> &'static str {
     match (lang, kind) {
-        (Language::Chinese, GameKind::Tiling) => "24 关木榫 · 每日挑战与 26 款剪影",
-        (Language::English, GameKind::Tiling) => "24 stages · Daily & 26 blueprints",
-        (Language::Chinese, GameKind::Memory) => "木刻自然图腾 · 单人专注与双人同屏",
-        (Language::English, GameKind::Memory) => "Carved totems · Solo & 2P Co-Play",
-        (Language::Chinese, GameKind::Sokoban) => "木偶工匠推箱 · 54 关与扩展关卡包",
-        (Language::English, GameKind::Sokoban) => "Craftsman crates · 54 stages & packs",
-        (Language::Chinese, GameKind::Sudoku) => "经典数字木盘",
-        (Language::English, GameKind::Sudoku) => "Classic wooden number grid",
+        (Language::Chinese, GameKind::Tiling) => "24 关 · 每日与蓝图编辑",
+        (Language::English, GameKind::Tiling) => "24 stages · Daily & Editor",
+        (Language::Chinese, GameKind::Memory) => "15 木刻图腾 · 单双人",
+        (Language::English, GameKind::Memory) => "15 totems · Solo & 2P",
+        (Language::Chinese, GameKind::Sokoban) => "54 关推箱 · 扩展关卡包",
+        (Language::English, GameKind::Sokoban) => "54 stages & level packs",
+        (Language::Chinese, GameKind::Sudoku) => "18 关 · 4\u{00D7}4 / 6\u{00D7}6 / 9\u{00D7}9",
+        (Language::English, GameKind::Sudoku) => "18 puzzles · 4\u{00D7}4 to 9\u{00D7}9",
     }
 }
 
@@ -315,17 +316,18 @@ mod tests {
     }
 
     #[test]
-    fn select_game_sudoku_stays_on_home() {
+    fn select_game_sudoku_enters_level_selection() {
         let mut app = fresh_app();
         app.on_home = true;
         app.active_game = GameKind::Tiling;
         let _ = app.update(Message::SelectGame(GameKind::Sudoku));
-        assert!(app.on_home, "Sudoku must stay on home while deferred");
-        assert_ne!(app.active_game, GameKind::Sudoku);
+        assert!(!app.on_home, "SelectGame(Sudoku) must leave home");
+        assert_eq!(app.active_game, GameKind::Sudoku);
+        assert_eq!(app.sudoku_phase, SudokuPhase::LevelSelection);
     }
 
     #[test]
-    fn collection_home_shows_all_three_playable_games() {
+    fn collection_home_shows_all_four_playable_games() {
         let mut app = fresh_app();
         app.meta.registry = crate::meta::registry::Registry::new();
         app.meta.registry.register(Box::new(crate::games::tiling::TilingPlugin));
@@ -333,10 +335,11 @@ mod tests {
         app.meta
             .registry
             .register(Box::new(crate::games::sokoban::SokobanPlugin));
+        app.meta.registry.register(Box::new(crate::games::sudoku::SudokuPlugin));
         let count = app.meta.registry.all().count();
-        assert_eq!(count, 3, "registry must list all three playable games");
-        assert_eq!(PLAYABLE_GAMES.len(), 3, "Home displays exactly 3 wooden box cards");
-        assert!(!PLAYABLE_GAMES.contains(&GameKind::Sudoku));
+        assert_eq!(count, 4, "registry must list all four playable games");
+        assert_eq!(PLAYABLE_GAMES.len(), 4, "Home displays all 4 wooden box cards");
+        assert!(PLAYABLE_GAMES.contains(&GameKind::Sudoku));
     }
 
     #[test]
@@ -400,6 +403,7 @@ mod tests {
         assert_eq!(localized_game_title(&Language::Chinese, GameKind::Tiling), "木块拼图");
         assert_eq!(localized_game_title(&Language::Chinese, GameKind::Memory), "记忆翻牌");
         assert_eq!(localized_game_title(&Language::Chinese, GameKind::Sokoban), "推箱仓库");
+        assert_eq!(localized_game_title(&Language::Chinese, GameKind::Sudoku), "木刻数独");
 
         assert_eq!(
             localized_game_title(&Language::English, GameKind::Tiling),
@@ -410,6 +414,10 @@ mod tests {
             "Memory Match"
         );
         assert_eq!(localized_game_title(&Language::English, GameKind::Sokoban), "Sokoban");
+        assert_eq!(
+            localized_game_title(&Language::English, GameKind::Sudoku),
+            "Wood Sudoku"
+        );
 
         for kind in [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku] {
             let zh = localized_game_title(&Language::Chinese, kind);
@@ -428,6 +436,7 @@ mod tests {
         app.meta
             .registry
             .register(Box::new(crate::games::sokoban::SokobanPlugin));
+        app.meta.registry.register(Box::new(crate::games::sudoku::SudokuPlugin));
         app.on_home = true;
         for mat in DesktopMaterial::all() {
             app.meta.material = mat;
@@ -442,10 +451,11 @@ mod tests {
     #[test]
     fn home_card_stamp_progress_tracks_real_persisted_level_keys() {
         let mut app = fresh_app();
-        // Initially empty across all three playable games with exact v0.4 built-in stampable totals.
+        // Initially empty across all four playable games with exact v0.5 built-in stampable totals.
         assert_eq!(app.game_stamp_progress(GameKind::Tiling), (0, 25, 0));
         assert_eq!(app.game_stamp_progress(GameKind::Memory), (0, 4, 0));
         assert_eq!(app.game_stamp_progress(GameKind::Sokoban), (0, 54, 0));
+        assert_eq!(app.game_stamp_progress(GameKind::Sudoku), (0, 18, 0));
 
         // Seed completed stamps & stars using the exact persisted keys written on win.
         app.meta.profile.cleared.insert("ladder_Level1".into());
@@ -464,9 +474,15 @@ mod tests {
         app.meta.profile.cleared.insert("sokoban_advanced_14".into());
         app.meta.profile.stars.insert("sokoban_advanced_14".into(), 3);
 
+        app.meta.profile.cleared.insert("sudoku_4x4_1".into());
+        app.meta.profile.stars.insert("sudoku_4x4_1".into(), 3);
+        app.meta.profile.cleared.insert("sudoku_9x9_6".into());
+        app.meta.profile.stars.insert("sudoku_9x9_6".into(), 2);
+
         assert_eq!(app.game_stamp_progress(GameKind::Tiling), (2, 25, 5));
         assert_eq!(app.game_stamp_progress(GameKind::Memory), (1, 4, 2));
         assert_eq!(app.game_stamp_progress(GameKind::Sokoban), (2, 54, 6));
+        assert_eq!(app.game_stamp_progress(GameKind::Sudoku), (2, 18, 5));
 
         // Completing Tiling FullBoard ("full") also counts toward Tiling's 25 stampable levels.
         app.meta.profile.cleared.insert("full".into());

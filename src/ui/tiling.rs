@@ -1,21 +1,26 @@
 // Tiling Puzzle views, on-screen Rotate/Flip workbench, free progressive hints, solver lifecycle,
 // and Victory Stamp Ceremony.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, horizontal_space, row, scrollable, stack, text, Canvas, Space};
+use iced::widget::{
+    button, canvas, column, container, horizontal_space, row, scrollable, stack, text, text_input, Canvas, Space,
+};
 use iced::{Alignment, Background, Border, Element, Length, Task};
 
 use crate::core::{
     deadlock_threshold, hint_cost, star_from_hint_max, CompletionReport, GameKind, HintLevel, Language,
     ProgressionSink, Tier,
 };
+use crate::games::tiling::blueprint_io::{BLUEPRINT_COLS, BLUEPRINT_ROWS};
 use crate::games::tiling::solver::CancelFlag;
 use crate::games::tiling::{
-    all_stages, daily_puzzle_for_date, snap_to_grid, stage_by_index, stages_in_chapter, Block, BoardPos,
-    CreativeCategory, CreativePattern, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
+    all_stages, daily_puzzle_for_date, discover_blueprints_in_dir, export_blueprint_to_dir, import_blueprint_from_path,
+    snap_to_grid, stage_by_index, stages_in_chapter, Block, BlueprintVerifyStatus, BoardPos, CreativeCategory,
+    CreativePattern, CustomBlueprint, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
     PlaceAnimation, SolutionAnimation, Solver, StageChapter, TilingHintProvider, TilingInput, TilingState,
     TutorialStep, UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, STAGE_COUNT,
 };
@@ -23,6 +28,26 @@ use crate::sound::{self, SoundEffect};
 
 use super::svg_assets::{themed_icon, UiIcon};
 use super::{format_stars, theme, type_scale, Message, PuzzleApp, SolveResult, SolverKind, SolverTaskState};
+
+/// Scan `<data_dir>/blueprints` for saved `.json` custom silhouettes.
+/// Never touches disk when `data_dir` is `None` (keeps tests 100% isolated).
+pub fn reload_saved_blueprints(data_dir: Option<&Path>) -> (Vec<(PathBuf, CustomBlueprint)>, Vec<String>) {
+    let mut saved = Vec::new();
+    let mut errors = Vec::new();
+    if let Some(dir) = data_dir {
+        let bp_dir = dir.join("blueprints");
+        for (path, res) in discover_blueprints_in_dir(&bp_dir) {
+            match res {
+                Ok(bp) => saved.push((path, bp)),
+                Err(err) => errors.push(format!(
+                    "{}: {err}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )),
+            }
+        }
+    }
+    (saved, errors)
+}
 
 impl PuzzleApp {
     /// Compute the board snap position for a dragged block centered at canonical pixel `(x, y)`.
@@ -213,6 +238,157 @@ impl PuzzleApp {
             self.tiling.hint_highlight = Some(HintHighlight::Nudge { cells });
             self.tiling.hint_level = 1;
             self.tiling.show_deadlock_nudge = true;
+        }
+    }
+
+    pub(super) fn handle_open_blueprint_editor(&mut self) {
+        self.cancel_active_solver();
+        self.tiling.solution_anim = None;
+        self.last_meta_delta = None;
+        self.active_game = GameKind::Tiling;
+        self.on_home = false;
+        self.on_collection = false;
+        self.ladder_select = false;
+        self.pattern_select = false;
+        self.blueprint_editor_open = true;
+        self.handle_blueprint_refresh_saved();
+    }
+
+    pub(super) fn handle_close_blueprint_editor(&mut self) {
+        self.blueprint_editor_open = false;
+    }
+
+    pub(super) fn handle_blueprint_toggle_cell(&mut self, r: usize, c: usize) {
+        self.blueprint_editor.toggle_cell(r, c);
+        if self.meta.sound_enabled {
+            sound::play(SoundEffect::Rotate);
+        }
+    }
+
+    pub(super) fn handle_blueprint_name_changed(&mut self, name: String) {
+        self.blueprint_editor.name = name;
+        self.blueprint_editor.status_message = None;
+    }
+
+    pub(super) fn handle_blueprint_import_path_changed(&mut self, path: String) {
+        self.blueprint_import_path = path;
+    }
+
+    pub(super) fn handle_blueprint_clear(&mut self) {
+        self.blueprint_editor.clear();
+    }
+
+    pub(super) fn handle_blueprint_verify(&mut self) {
+        self.blueprint_editor.verify_now();
+    }
+
+    pub(super) fn handle_blueprint_play(&mut self) {
+        let default_name = default_blueprint_name(&self.meta.language);
+        match self.blueprint_editor.to_blueprint(default_name) {
+            Ok(bp) => {
+                self.cancel_active_solver();
+                self.last_meta_delta = None;
+                self.blueprint_editor_open = false;
+                self.pattern_select = false;
+                self.ladder_select = false;
+                self.active_game = GameKind::Tiling;
+                self.on_home = false;
+                self.on_collection = false;
+                self.tiling.start_custom_blueprint(bp);
+            }
+            Err(err) => {
+                self.blueprint_editor.status_message = Some(err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn handle_blueprint_export_json(&mut self) {
+        let lang = self.meta.language;
+        let default_name = default_blueprint_name(&lang);
+        let bp = match self.blueprint_editor.to_blueprint(default_name) {
+            Ok(bp) => bp,
+            Err(err) => {
+                self.blueprint_editor.status_message = Some(err.to_string());
+                return;
+            }
+        };
+        let Some(dir) = self.meta.data_dir.as_deref() else {
+            self.blueprint_editor.status_message = Some(match lang {
+                Language::Chinese => "未配置数据目录，无法写入文件".to_string(),
+                Language::English => "No data directory configured for export".to_string(),
+            });
+            return;
+        };
+        let bp_dir = dir.join("blueprints");
+        match export_blueprint_to_dir(&bp, &bp_dir) {
+            Ok(path) => {
+                self.handle_blueprint_refresh_saved();
+                let fname = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.blueprint_editor.status_message =
+                    Some(format!("{}: {fname}", I18n::t(&lang, I18nKey::BlueprintExported)));
+                if self.meta.sound_enabled {
+                    sound::play(SoundEffect::Place);
+                }
+            }
+            Err(err) => {
+                self.blueprint_editor.status_message = Some(err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn handle_blueprint_import_json(&mut self) {
+        let lang = self.meta.language;
+        let trimmed = self.blueprint_import_path.trim();
+        if trimmed.is_empty() {
+            self.blueprint_editor.status_message = Some(match lang {
+                Language::Chinese => "请输入要导入的 .json 文件路径".to_string(),
+                Language::English => "Enter a .json blueprint path to import".to_string(),
+            });
+            return;
+        }
+        match import_blueprint_from_path(Path::new(trimmed)) {
+            Ok(bp) => {
+                let name = bp.name.clone();
+                self.blueprint_editor.load_from_blueprint(&bp);
+                self.blueprint_editor.status_message =
+                    Some(format!("{}: {name}", I18n::t(&lang, I18nKey::BlueprintImported)));
+                if self.meta.sound_enabled {
+                    sound::play(SoundEffect::Place);
+                }
+            }
+            Err(err) => {
+                self.blueprint_editor.status_message = Some(err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn handle_blueprint_refresh_saved(&mut self) {
+        let (saved, errors) = reload_saved_blueprints(self.meta.data_dir.as_deref());
+        self.saved_blueprints = saved;
+        self.saved_blueprint_errors = errors;
+    }
+
+    pub(super) fn handle_blueprint_load_saved(&mut self, idx: usize) {
+        let lang = self.meta.language;
+        if let Some((_, bp)) = self.saved_blueprints.get(idx).cloned() {
+            let name = bp.name.clone();
+            self.blueprint_editor.load_from_blueprint(&bp);
+            self.blueprint_editor.status_message =
+                Some(format!("{}: {name}", I18n::t(&lang, I18nKey::BlueprintImported)));
+        }
+    }
+
+    pub(super) fn handle_blueprint_play_saved(&mut self, idx: usize) {
+        if let Some((_, bp)) = self.saved_blueprints.get(idx).cloned() {
+            self.cancel_active_solver();
+            self.last_meta_delta = None;
+            self.blueprint_editor_open = false;
+            self.pattern_select = false;
+            self.ladder_select = false;
+            self.active_game = GameKind::Tiling;
+            self.on_home = false;
+            self.on_collection = false;
+            self.tiling.start_custom_blueprint(bp);
         }
     }
 
@@ -428,11 +604,10 @@ impl PuzzleApp {
                         block_id: drag.block_id,
                         frames_remaining: 8,
                     });
-                    let is_creative_win =
-                        self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete();
-                    let is_challenge_win = self.tiling.creative_pattern.is_none()
-                        && self.tiling.mode != GameMode::FreePlay
-                        && self.tiling.board.is_full();
+                    let has_silhouette = self.tiling.active_target_cells().is_some();
+                    let is_creative_win = has_silhouette && self.tiling.check_creative_complete();
+                    let is_challenge_win =
+                        !has_silhouette && self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full();
                     if self.awards_completion(is_challenge_win) {
                         self.complete_tiling_level(false);
                     } else if is_creative_win {
@@ -497,7 +672,7 @@ impl PuzzleApp {
                 if self.meta.sound_enabled {
                     sound::play(SoundEffect::Rotate);
                 }
-                if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
+                if self.tiling.active_target_cells().is_some() && self.tiling.check_creative_complete() {
                     self.complete_creative_tiling();
                 }
             } else {
@@ -519,7 +694,7 @@ impl PuzzleApp {
                 if self.meta.sound_enabled {
                     sound::play(SoundEffect::Rotate);
                 }
-                if self.tiling.creative_pattern.is_some() && self.tiling.check_creative_complete() {
+                if self.tiling.active_target_cells().is_some() && self.tiling.check_creative_complete() {
                     self.complete_creative_tiling();
                 }
             } else {
@@ -911,8 +1086,8 @@ impl PuzzleApp {
                 .width(Length::Fill),
             )
             .width(Length::FillPortion(1))
-            .height(Length::Fixed(92.0))
-            .padding([14, 18])
+            .height(Length::Fixed(82.0))
+            .padding([12, 16])
             .style(theme::card_button_mat(mat))
             .on_press(msg)
             .into()
@@ -922,7 +1097,7 @@ impl PuzzleApp {
             mode_card(ladder_title, ladder_sub, Message::ShowLadderSelect),
             mode_card(creative_title, creative_sub.to_string(), Message::ShowPatternSelect),
         ]
-        .spacing(14);
+        .spacing(12);
 
         let row_bot = row![
             mode_card(
@@ -936,9 +1111,43 @@ impl PuzzleApp {
                 Message::SelectMode(GameMode::FreePlay),
             ),
         ]
-        .spacing(14);
+        .spacing(12);
 
-        let grid = container(column![daily_card, row_top, row_bot].spacing(12))
+        let editor_cta_label = match lang {
+            Language::Chinese => "打开编辑器",
+            Language::English => "Open Editor",
+        };
+        let editor_cta = container(text(editor_cta_label).size(ts.body).color(p.ink_primary))
+            .height(Length::Fixed(48.0))
+            .padding([8, 18])
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .style(theme::stamp_badge_style_mat(mat));
+
+        let blueprint_editor_card = button(
+            row![
+                column![
+                    text(I18n::t(lang, I18nKey::BlueprintEditor))
+                        .size(ts.h2)
+                        .color(p.ink_primary),
+                    text(I18n::t(lang, I18nKey::BlueprintEditorSub))
+                        .size(ts.caption)
+                        .color(p.ink_secondary),
+                ]
+                .spacing(4),
+                horizontal_space(),
+                editor_cta,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 18])
+        .style(theme::card_button_mat(mat))
+        .on_press(Message::OpenBlueprintEditor);
+
+        let grid = container(column![daily_card, row_top, row_bot, blueprint_editor_card].spacing(10))
             .max_width(760.0)
             .width(Length::Fill);
 
@@ -948,7 +1157,7 @@ impl PuzzleApp {
                 .color(p.ink_primary),
             grid,
         ]
-        .spacing(14)
+        .spacing(10)
         .align_x(Alignment::Center)
         .width(Length::Fill);
 
@@ -1152,6 +1361,10 @@ impl PuzzleApp {
                     .size(ts.h2)
                     .color(p.ink_primary),
                 horizontal_space(),
+                button(text(I18n::t(lang, I18nKey::BlueprintEditor)).size(ts.toolbar))
+                    .padding([8, 14])
+                    .style(theme::primary_button_mat(mat))
+                    .on_press(Message::OpenBlueprintEditor),
                 self.view_global_controls(false),
             ]
             .spacing(12)
@@ -1265,6 +1478,319 @@ impl PuzzleApp {
             .into()
     }
 
+    /// Dedicated interactive 6×11 Silhouette Blueprint Editor screen fitting 1000×640 cleanly.
+    pub(super) fn view_blueprint_editor(&self) -> Element<'_, Message> {
+        let lang = &self.meta.language;
+        let mat = self.meta.material;
+        let p = theme::palette_for_material(mat);
+        let ts = type_scale(self.meta.tier);
+
+        let top_bar = container(
+            row![
+                button(
+                    row![
+                        themed_icon(UiIcon::Back, 18.0, p.ink_primary),
+                        text(I18n::t(lang, I18nKey::Back)).size(ts.toolbar).color(p.ink_primary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 14])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::CloseBlueprintEditor),
+                text(I18n::t(lang, I18nKey::BlueprintEditor))
+                    .size(ts.h2)
+                    .color(p.ink_primary),
+                horizontal_space(),
+                self.view_global_controls(false),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([10, 14])
+        .style(theme::toolbar_strip_style_mat(mat));
+
+        // Left/Center: Interactive 6×11 wooden grid (66 clickable wooden cell buttons).
+        let mut grid_rows = column![].spacing(4).align_x(Alignment::Center);
+        for r in 0..BLUEPRINT_ROWS {
+            let mut cell_row = row![].spacing(4).align_y(Alignment::Center);
+            for c in 0..BLUEPRINT_COLS {
+                let selected = self.blueprint_editor.grid[r][c];
+                let cell_btn = button(text(""))
+                    .width(Length::Fixed(44.0))
+                    .height(Length::Fixed(44.0))
+                    .padding(0)
+                    .style(theme::blueprint_cell_button_mat(mat, selected))
+                    .on_press(Message::BlueprintToggleCell(r, c));
+                cell_row = cell_row.push(cell_btn);
+            }
+            grid_rows = grid_rows.push(cell_row);
+        }
+
+        let grid_well = container(grid_rows)
+            .padding(12)
+            .style(theme::recessed_well_style_mat(mat));
+
+        let selected_count = self.blueprint_editor.cell_count();
+        let total_slots = BLUEPRINT_ROWS * BLUEPRINT_COLS;
+        let area_label = format_blueprint_area_readout(lang, selected_count, total_slots);
+
+        let grid_footer = row![
+            container(text(area_label).size(ts.caption + 1.0).color(p.ink_primary))
+                .padding([6, 12])
+                .style(theme::stamp_badge_style_mat(mat)),
+            horizontal_space(),
+            button(text(I18n::t(lang, I18nKey::ClearGrid)).size(ts.caption + 1.0))
+                .padding([7, 14])
+                .style(theme::alert_button_mat(mat))
+                .on_press_maybe(if selected_count > 0 {
+                    Some(Message::BlueprintClear)
+                } else {
+                    None
+                }),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fixed(548.0));
+
+        let grid_tip = match lang {
+            Language::Chinese => "点击木格雕刻或擦除轮廓，再校验可解性或直接拼摆",
+            Language::English => "Click slots to carve or clear your 6x11 silhouette",
+        };
+
+        let left_pane = column![
+            text(I18n::t(lang, I18nKey::BlueprintEditorSub))
+                .size(ts.caption + 1.0)
+                .color(p.ink_secondary),
+            grid_well,
+            grid_footer,
+            text(grid_tip).size(ts.caption).color(p.ink_secondary),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center);
+
+        // Right Craft Panel: name input, verify status, Play / Export / Import, Saved Blueprints.
+        let name_heading = match lang {
+            Language::Chinese => "蓝图名称",
+            Language::English => "Blueprint Name",
+        };
+        let name_input = text_input(
+            I18n::t(lang, I18nKey::BlueprintNamePlaceholder),
+            &self.blueprint_editor.name,
+        )
+        .on_input(Message::BlueprintNameChanged)
+        .padding([8, 12])
+        .size(ts.caption + 1.0)
+        .style(theme::text_input_style_mat(mat));
+
+        let verify_text = format_blueprint_verify_status(lang, &self.blueprint_editor.verify_status);
+        let verify_pill: Element<'_, Message> = match self.blueprint_editor.verify_status {
+            BlueprintVerifyStatus::Solvable { .. } | BlueprintVerifyStatus::CoverableByFreePlay => {
+                container(text(verify_text).size(ts.caption).color(p.ink_primary))
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .style(theme::stamp_badge_style_mat(mat))
+                    .into()
+            }
+            BlueprintVerifyStatus::TooSmall | BlueprintVerifyStatus::UnsolvableExact => {
+                container(text(verify_text).size(ts.caption).color(p.ink_primary))
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .style(theme::alert_banner_style_mat(mat))
+                    .into()
+            }
+            BlueprintVerifyStatus::Unchecked => text(verify_text).size(ts.caption).color(p.ink_secondary).into(),
+        };
+
+        let verify_row = row![
+            button(text(I18n::t(lang, I18nKey::VerifySolvable)).size(ts.caption + 1.0))
+                .padding([8, 14])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::BlueprintVerify),
+            verify_pill,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        let can_use_blueprint = selected_count > 0;
+        let btn_play = button(
+            container(text(I18n::t(lang, I18nKey::PlayBlueprint)).size(ts.body))
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(48.0))
+        .padding([10, 16])
+        .style(theme::primary_button_mat(mat))
+        .on_press_maybe(if can_use_blueprint {
+            Some(Message::BlueprintPlay)
+        } else {
+            None
+        });
+
+        let btn_export = button(
+            container(text(I18n::t(lang, I18nKey::ExportJson)).size(ts.caption + 1.0))
+                .width(Length::Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+        )
+        .width(Length::Fill)
+        .padding([8, 14])
+        .style(theme::secondary_button_mat(mat))
+        .on_press_maybe(if can_use_blueprint {
+            Some(Message::BlueprintExportJson)
+        } else {
+            None
+        });
+
+        let mut panel_col = column![
+            text(name_heading).size(ts.caption + 1.0).color(p.ink_secondary),
+            name_input,
+            verify_row,
+            btn_play,
+            btn_export,
+        ]
+        .spacing(8)
+        .width(Length::Fill);
+
+        if let Some(ref status) = self.blueprint_editor.status_message {
+            let banner = container(text(status.as_str()).size(ts.caption).color(p.ink_primary))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(theme::stamp_badge_style_mat(mat));
+            panel_col = panel_col.push(banner);
+        }
+
+        // Import & Saved Blueprints section.
+        let import_placeholder = match lang {
+            Language::Chinese => "输入 .json 蓝图路径...",
+            Language::English => "Enter .json blueprint path...",
+        };
+        let import_input = text_input(import_placeholder, &self.blueprint_import_path)
+            .on_input(Message::BlueprintImportPathChanged)
+            .padding([7, 10])
+            .size(13)
+            .style(theme::text_input_style_mat(mat));
+
+        let refresh_label = match lang {
+            Language::Chinese => "刷新",
+            Language::English => "Refresh",
+        };
+        let saved_heading = format!(
+            "{} ({})",
+            I18n::t(lang, I18nKey::SavedBlueprints),
+            self.saved_blueprints.len()
+        );
+
+        let import_row = row![
+            import_input,
+            button(text(I18n::t(lang, I18nKey::ImportJson)).size(13))
+                .padding([7, 10])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::BlueprintImportJson),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        let saved_header = row![
+            text(saved_heading).size(ts.caption + 1.0).color(p.ink_primary),
+            horizontal_space(),
+            button(text(refresh_label).size(12))
+                .padding([5, 10])
+                .style(theme::ghost_button_mat(mat))
+                .on_press(Message::BlueprintRefreshSaved),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+        panel_col = panel_col.push(saved_header).push(import_row);
+
+        for err in &self.saved_blueprint_errors {
+            panel_col = panel_col.push(
+                container(text(err.as_str()).size(12).color(p.ink_primary))
+                    .width(Length::Fill)
+                    .padding([5, 8])
+                    .style(theme::alert_banner_style_mat(mat)),
+            );
+        }
+
+        if self.saved_blueprints.is_empty() {
+            let empty_hint = match lang {
+                Language::Chinese => "尚未导出蓝图 · 导出后将自动出现在这里",
+                Language::English => "No saved blueprints yet · Export to list here",
+            };
+            panel_col = panel_col.push(text(empty_hint).size(12).color(p.ink_secondary));
+        } else {
+            let edit_lbl = match lang {
+                Language::Chinese => "载入",
+                Language::English => "Load",
+            };
+            let play_lbl = match lang {
+                Language::Chinese => "拼摆",
+                Language::English => "Play",
+            };
+            for (idx, (_, bp)) in self.saved_blueprints.iter().enumerate() {
+                let cells_tag = match lang {
+                    Language::Chinese => format!("{} 格", bp.cells.len()),
+                    Language::English => format!("{} cells", bp.cells.len()),
+                };
+                let item = container(
+                    row![
+                        column![
+                            text(bp.name.as_str()).size(13).color(p.ink_primary),
+                            text(cells_tag).size(11).color(p.ink_secondary),
+                        ]
+                        .spacing(2),
+                        horizontal_space(),
+                        button(text(edit_lbl).size(12))
+                            .padding([5, 9])
+                            .style(theme::secondary_button_mat(mat))
+                            .on_press(Message::BlueprintLoadSaved(idx)),
+                        button(text(play_lbl).size(12))
+                            .padding([5, 9])
+                            .style(theme::primary_button_mat(mat))
+                            .on_press(Message::BlueprintPlaySaved(idx)),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(theme::toolbar_strip_style_mat(mat));
+                panel_col = panel_col.push(item);
+            }
+        }
+
+        let right_panel = container(scrollable(panel_col.padding([2, 4])).height(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([12, 14])
+            .style(theme::wooden_card_style_mat(mat));
+
+        let main_row = row![left_pane, right_panel]
+            .spacing(16)
+            .align_y(Alignment::Start)
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        let page = column![top_bar, main_row]
+            .spacing(10)
+            .padding([10, 14])
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+        container(page)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::tabletop_page_style_mat(mat))
+            .into()
+    }
+
     pub(super) fn view_playing(&self) -> Element<'_, Message> {
         let lang = &self.meta.language;
         let mat = self.meta.material;
@@ -1282,6 +1808,8 @@ impl PuzzleApp {
             GameMode::FreePlay => {
                 if let Some(ref pattern) = self.tiling.creative_pattern {
                     pattern.name(lang).to_string()
+                } else if let Some(ref bp) = self.tiling.custom_blueprint {
+                    bp.name.clone()
                 } else {
                     I18n::t(lang, I18nKey::Free).to_string()
                 }
@@ -1617,6 +2145,8 @@ impl PuzzleApp {
 
         let heading = if let Some(ref pattern) = self.tiling.creative_pattern {
             format!("{} ({})", I18n::t(lang, I18nKey::CreativeComplete), pattern.name(lang))
+        } else if let Some(ref bp) = self.tiling.custom_blueprint {
+            format!("{} ({})", I18n::t(lang, I18nKey::CreativeComplete), bp.name)
         } else if matches!(self.tiling.mode, GameMode::Daily(_)) {
             I18n::t(lang, I18nKey::DailyComplete).to_string()
         } else {
@@ -1628,7 +2158,7 @@ impl PuzzleApp {
             .spacing(14)
             .align_x(Alignment::Center);
 
-        if self.tiling.creative_pattern.is_some() {
+        if self.tiling.creative_pattern.is_some() || self.tiling.custom_blueprint.is_some() {
             modal_col = modal_col.push(text(time_str).size(ts.body).color(p.ink_primary));
         } else {
             let stars = star_from_hint_max(self.tiling.max_hint_used);
@@ -1732,6 +2262,44 @@ impl PuzzleApp {
         .spacing(12)
         .align_y(Alignment::Center)
         .into()
+    }
+}
+
+/// Default fallback blueprint name when the user leaves the name field empty.
+pub(super) fn default_blueprint_name(lang: &Language) -> &'static str {
+    match lang {
+        Language::Chinese => "我的木刻蓝图",
+        Language::English => "Custom Silhouette",
+    }
+}
+
+/// Live selected-cell readout for the Blueprint Editor grid footer (zero tofu glyphs).
+pub(super) fn format_blueprint_area_readout(lang: &Language, selected: usize, total: usize) -> String {
+    match lang {
+        Language::Chinese => format!("已选 {selected} / {total} 格"),
+        Language::English => format!("Selected {selected} / {total} cells"),
+    }
+}
+
+/// Localized verification status pill text for the Blueprint Editor (zero tofu glyphs).
+pub(super) fn format_blueprint_verify_status(lang: &Language, status: &BlueprintVerifyStatus) -> String {
+    match (lang, status) {
+        (Language::Chinese, BlueprintVerifyStatus::Unchecked) => "尚未校验".to_string(),
+        (Language::English, BlueprintVerifyStatus::Unchecked) => "Not verified yet".to_string(),
+        (Language::Chinese, BlueprintVerifyStatus::TooSmall) => "请至少绘制 3 格".to_string(),
+        (Language::English, BlueprintVerifyStatus::TooSmall) => "Select at least 3 cells".to_string(),
+        (Language::Chinese, BlueprintVerifyStatus::Solvable { piece_count }) => {
+            format!("可精确拼满 (需 {piece_count} 块)")
+        }
+        (Language::English, BlueprintVerifyStatus::Solvable { piece_count }) => {
+            format!("Exact cover ({piece_count} pieces)")
+        }
+        (Language::Chinese, BlueprintVerifyStatus::CoverableByFreePlay) => "支持创意模式拼摆".to_string(),
+        (Language::English, BlueprintVerifyStatus::CoverableByFreePlay) => "Playable in Creative Mode".to_string(),
+        (Language::Chinese, BlueprintVerifyStatus::UnsolvableExact) => "精确无解 \u{00B7} 可作创意底图".to_string(),
+        (Language::English, BlueprintVerifyStatus::UnsolvableExact) => {
+            "No exact cover \u{00B7} Creative OK".to_string()
+        }
     }
 }
 
@@ -2625,5 +3193,103 @@ mod tests {
                 drop(app.view());
             }
         }
+    }
+
+    #[test]
+    fn blueprint_editor_toggle_verify_play_and_json_export_import_roundtrip() {
+        use crate::meta::DesktopMaterial;
+
+        let dir = TempTestDir::new("blueprint-editor-ui");
+        let mut app = fresh_app_with_dir(Some(dir.path()));
+        app.active_game = GameKind::Tiling;
+        app.on_home = false;
+        app.tiling.phase = GamePhase::ModeSelection;
+
+        // Open Blueprint Editor -> starts clean.
+        let _ = app.update(Message::OpenBlueprintEditor);
+        assert!(app.blueprint_editor_open);
+        assert_eq!(app.blueprint_editor.cell_count(), 0);
+        assert!(app.saved_blueprints.is_empty());
+
+        // Draw an exact solvable 2×3 rectangle (6 cells, easily covered by wooden pieces).
+        for r in 0..2 {
+            for c in 0..3 {
+                let _ = app.update(Message::BlueprintToggleCell(r, c));
+            }
+        }
+        assert_eq!(app.blueprint_editor.cell_count(), 6);
+        let _ = app.update(Message::BlueprintNameChanged("木盒小框".into()));
+        let _ = app.update(Message::BlueprintVerify);
+        assert!(
+            matches!(
+                app.blueprint_editor.verify_status,
+                BlueprintVerifyStatus::Solvable { .. }
+            ),
+            "2x3 rectangle must verify as Solvable, got {:?}",
+            app.blueprint_editor.verify_status
+        );
+
+        // Export JSON to isolated <TempDir>/blueprints/ and verify saved_blueprints refreshes.
+        let _ = app.update(Message::BlueprintExportJson);
+        assert_eq!(app.saved_blueprints.len(), 1);
+        let exported_path = app.saved_blueprints[0].0.clone();
+        assert!(exported_path.exists());
+        assert_eq!(app.saved_blueprints[0].1.name, "木盒小框");
+
+        // Smoke-render Blueprint Editor across all 4 materials & 2 languages.
+        for mat in DesktopMaterial::all() {
+            app.meta.material = mat;
+            app.meta.theme = mat.theme_mode();
+            for lang in [Language::Chinese, Language::English] {
+                app.meta.language = lang;
+                drop(app.view());
+            }
+        }
+
+        // Clear grid and import back from exported path.
+        let _ = app.update(Message::BlueprintClear);
+        assert_eq!(app.blueprint_editor.cell_count(), 0);
+        let _ = app.update(Message::BlueprintImportPathChanged(
+            exported_path.to_string_lossy().into_owned(),
+        ));
+        let _ = app.update(Message::BlueprintImportJson);
+        assert_eq!(app.blueprint_editor.cell_count(), 6);
+        assert_eq!(app.blueprint_editor.name, "木盒小框");
+
+        // Launch Play Blueprint -> enters FreePlay with custom_blueprint active.
+        let _ = app.update(Message::BlueprintPlay);
+        assert!(!app.blueprint_editor_open);
+        assert_eq!(app.tiling.phase, GamePhase::Playing);
+        assert_eq!(app.tiling.mode, GameMode::FreePlay);
+        assert_eq!(
+            app.tiling.custom_blueprint.as_ref().map(|b| b.name.as_str()),
+            Some("木盒小框")
+        );
+        drop(app.view());
+
+        // Completing the custom blueprint enters Won without awarding stamps.
+        let targets = app.tiling.active_target_cells().expect("custom blueprint targets");
+        for &(r, c) in &targets[..targets.len() - 1] {
+            app.tiling.board.grid[r][c] = Some(999);
+        }
+        let (last_r, last_c) = *targets.last().unwrap();
+        let filler_id = app
+            .tiling
+            .tray_blocks
+            .iter()
+            .find(|(_, b)| b.block_type == crate::games::tiling::block::BlockType::Filler)
+            .expect("1x1 Filler exists")
+            .0;
+        let _ = app.update(Message::StartDrag(filler_id, 100.0, 100.0));
+        if let Some(ref mut drag) = app.tiling.dragging {
+            drag.snap_pos = Some(BoardPos {
+                row: last_r,
+                col: last_c,
+            });
+        }
+        let _ = app.update(Message::EndDrag);
+        assert_eq!(app.tiling.phase, GamePhase::Won);
+        assert!(app.meta.profile.cleared.is_empty());
+        drop(app.view());
     }
 }

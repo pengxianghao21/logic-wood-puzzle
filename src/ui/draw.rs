@@ -13,6 +13,8 @@ use crate::games::memory::{Card, CardState, MemoryState, PlayerTurn};
 use crate::games::sokoban::input as soko_input;
 use crate::games::sokoban::level::{Cell, Direction};
 use crate::games::sokoban::state::SokobanState;
+use crate::games::sudoku::input::compute_sudoku_board_layout;
+use crate::games::sudoku::{SudokuBoardLayout, SudokuPhase, SudokuState};
 use crate::games::tiling::animation::{
     ParticleKind, WinAnimation, WinPhase, BREATHE_END, PARTICLE_END, WIN_TOTAL_FRAMES,
 };
@@ -947,6 +949,7 @@ fn draw_tiling_scene_impl<F: CanvasTarget>(
     dragging: Option<&DragState>,
     hint: Option<&HintHighlight>,
     creative: Option<&CreativePattern>,
+    custom_target_cells: Option<&[(usize, usize)]>,
     place_anim: Option<&PlaceAnimation>,
     win_anim: Option<&WinAnimation>,
     starter_guide: Option<&[(usize, usize)]>,
@@ -966,7 +969,11 @@ fn draw_tiling_scene_impl<F: CanvasTarget>(
 
         draw_wood_panel_impl(frame, BOARD_OFFSET_X, BOARD_OFFSET_Y, board_w, board_h, mat);
         draw_board_cells_impl(frame, board, mat);
-        draw_creative_pattern_impl(frame, board, creative, mat);
+        if creative.is_some() {
+            draw_creative_pattern_impl(frame, board, creative, mat);
+        } else if let Some(target_cells) = custom_target_cells {
+            draw_target_cells_overlay_impl(frame, target_cells, Some(board), mat);
+        }
         draw_grid_lines_impl(frame, board, mat);
 
         if let Some(ghost_cells) = starter_guide {
@@ -1017,6 +1024,7 @@ pub fn draw_tiling_scene_material(
         dragging,
         hint,
         creative,
+        None,
         place_anim,
         win_anim,
         starter_guide,
@@ -1027,8 +1035,46 @@ pub fn draw_tiling_scene_material(
     )
 }
 
+/// Internal `CanvasTarget` implementation backing `draw_tiling_scene_for_material`
+/// so headless tests exercise custom blueprint silhouette overlays directly.
+fn draw_tiling_scene_for_material_impl<F: CanvasTarget>(
+    frame: &mut F,
+    tiling: &TilingState,
+    canvas_state: &TilingCanvasState,
+    meta: &MetaState,
+    mat: DesktopMaterial,
+    starter_ghost: Option<&[(usize, usize)]>,
+    selected_block: Option<usize>,
+) -> TilingSceneLayout {
+    let label = I18n::t(&meta.language, I18nKey::Tray);
+    let font = cjk_font(meta.cjk_available);
+    let custom_targets = if tiling.creative_pattern.is_none() {
+        tiling.custom_blueprint.as_ref().map(|bp| bp.cells.as_slice())
+    } else {
+        None
+    };
+    draw_tiling_scene_impl(
+        frame,
+        &tiling.board,
+        &tiling.tray_blocks,
+        canvas_state,
+        tiling.dragging.as_ref(),
+        tiling.hint_highlight.as_ref(),
+        tiling.creative_pattern.as_ref(),
+        custom_targets,
+        tiling.place_anim.as_ref(),
+        tiling.win_anim.as_ref(),
+        starter_ghost,
+        selected_block,
+        Some((label, font)),
+        tiling.elapsed_secs,
+        mat,
+    )
+}
+
 /// Draw the complete centered Tiling workbench from `&TilingState` and `&MetaState` with
-/// localized Tray header and live starter-guide pulse, parameterized by `DesktopMaterial`.
+/// localized Tray header, live starter-guide pulse, and custom blueprint silhouette
+/// target overlay, parameterized by `DesktopMaterial`.
 #[allow(dead_code)]
 pub fn draw_tiling_scene_for_material(
     frame: &mut canvas::Frame,
@@ -1039,24 +1085,7 @@ pub fn draw_tiling_scene_for_material(
     starter_ghost: Option<&[(usize, usize)]>,
     selected_block: Option<usize>,
 ) -> TilingSceneLayout {
-    let label = I18n::t(&meta.language, I18nKey::Tray);
-    let font = cjk_font(meta.cjk_available);
-    draw_tiling_scene_impl(
-        frame,
-        &tiling.board,
-        &tiling.tray_blocks,
-        canvas_state,
-        tiling.dragging.as_ref(),
-        tiling.hint_highlight.as_ref(),
-        tiling.creative_pattern.as_ref(),
-        tiling.place_anim.as_ref(),
-        tiling.win_anim.as_ref(),
-        starter_ghost,
-        selected_block,
-        Some((label, font)),
-        tiling.elapsed_secs,
-        mat,
-    )
+    draw_tiling_scene_for_material_impl(frame, tiling, canvas_state, meta, mat, starter_ghost, selected_block)
 }
 
 /// Draw the complete centered Tiling workbench in legacy `ThemeMode` (`Sunlit` / `Walnut`).
@@ -1636,6 +1665,102 @@ pub fn draw_creative_pattern_themed(frame: &mut canvas::Frame, tiling: &TilingSt
 /// Default `Sunlit` creative pattern target overlay.
 pub fn draw_creative_pattern(frame: &mut canvas::Frame, tiling: &TilingState) {
     draw_creative_pattern_themed(frame, tiling, ThemeMode::Sunlit);
+}
+
+/// Internal golden silhouette target cell overlay renderer (e.g. user-authored
+/// `CustomBlueprint`). Skips out-of-bounds, permanently blocked, and already-filled
+/// cells when `board` is provided.
+fn draw_target_cells_overlay_impl<F: CanvasTarget>(
+    frame: &mut F,
+    cells: &[(usize, usize)],
+    board: Option<&Board>,
+    mat: DesktopMaterial,
+) {
+    if cells.is_empty() {
+        return;
+    }
+    let p = palette_for_material(mat);
+    let fill_color = with_alpha(p.accent_gold, if mat.is_dark() { 0.24 } else { 0.22 });
+    let border_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(p.accent_gold, 0.78))
+        .with_width(1.8);
+    let perimeter_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(p.accent_gold, 0.95))
+        .with_width(2.4)
+        .with_line_cap(canvas::LineCap::Round);
+
+    let is_active_target = |tr: usize, tc: usize| -> bool {
+        if !cells.contains(&(tr, tc)) {
+            return false;
+        }
+        match board {
+            Some(b) => tr < b.rows && tc < b.active_cols && !b.is_blocked(tr, tc),
+            None => true,
+        }
+    };
+
+    for &(r, c) in cells {
+        if let Some(b) = board {
+            if r >= b.rows || c >= b.active_cols || b.is_blocked(r, c) || b.grid[r][c].is_some() {
+                continue;
+            }
+        }
+        let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
+        let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
+        let cell = rounded_rect_path(x + 2.5, y + 2.5, CELL_SIZE - 5.0, CELL_SIZE - 5.0, 5.0);
+        frame.fill(&cell, fill_color);
+        frame.stroke(&cell, border_stroke);
+
+        // Crisp golden outer silhouette perimeter edges along exposed target boundaries.
+        let has_top = r > 0 && is_active_target(r - 1, c);
+        let has_bottom = r.checked_add(1).is_some_and(|nr| is_active_target(nr, c));
+        let has_left = c > 0 && is_active_target(r, c - 1);
+        let has_right = c.checked_add(1).is_some_and(|nc| is_active_target(r, nc));
+        let inset = 1.2;
+        if !has_top {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + inset, y + inset),
+                    Point::new(x + CELL_SIZE - inset, y + inset),
+                ),
+                perimeter_stroke,
+            );
+        }
+        if !has_bottom {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + inset, y + CELL_SIZE - inset),
+                    Point::new(x + CELL_SIZE - inset, y + CELL_SIZE - inset),
+                ),
+                perimeter_stroke,
+            );
+        }
+        if !has_left {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + inset, y + inset),
+                    Point::new(x + inset, y + CELL_SIZE - inset),
+                ),
+                perimeter_stroke,
+            );
+        }
+        if !has_right {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(x + CELL_SIZE - inset, y + inset),
+                    Point::new(x + CELL_SIZE - inset, y + CELL_SIZE - inset),
+                ),
+                perimeter_stroke,
+            );
+        }
+    }
+}
+
+/// Draw a golden silhouette target overlay for a slice of `(row, col)` cells on the
+/// canonical Tiling board grid, harmonized with `DesktopMaterial`.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v05`) Blueprint playback & preview.
+pub fn draw_target_cells_overlay_material(frame: &mut canvas::Frame, cells: &[(usize, usize)], mat: DesktopMaterial) {
+    draw_target_cells_overlay_impl(frame, cells, None, mat);
 }
 
 /// Internal bounce-glow animation when a block snaps onto the board.
@@ -3067,6 +3192,435 @@ pub fn draw_sokoban_board_with_hover(
     draw_sokoban_board_themed(frame, state, hover_cell, None, ThemeMode::Sunlit);
 }
 
+// === Wood Sudoku Tactile Canvas Renderer (4×4, 6×6, 9×9 × 4 Materials) ===
+
+/// Internal material-aware Wood Sudoku board renderer backed by `CanvasTarget`
+/// for pixel-exact parity with `compute_sudoku_board_layout` and headless testing.
+fn draw_sudoku_board_impl<F: CanvasTarget>(
+    frame: &mut F,
+    state: &SudokuState,
+    hover_cell: Option<(usize, usize)>,
+    mat: DesktopMaterial,
+) -> Option<SudokuBoardLayout> {
+    let dim = state.dim();
+    let layout = compute_sudoku_board_layout(dim, frame.size())?;
+    let p = palette_for_material(mat);
+    let size = state.size();
+
+    let box_rows = layout.box_rows;
+    let box_cols = layout.box_cols;
+    let box_bands = dim / box_rows;
+    let box_stacks = dim / box_cols;
+    let sub_w = box_cols as f32 * layout.cell_size;
+    let sub_h = box_rows as f32 * layout.cell_size;
+
+    // Layer 1: Outer carved wooden frame & corner medallions (gleaming softly when won).
+    draw_wood_panel_impl(
+        frame,
+        layout.origin_x,
+        layout.origin_y,
+        layout.board_w,
+        layout.board_h,
+        mat,
+    );
+    let win_gleam = if state.phase == SudokuPhase::Won { 0.85 } else { 0.0 };
+    draw_corner_medallions(
+        frame,
+        layout.origin_x,
+        layout.origin_y,
+        layout.board_w,
+        layout.board_h,
+        win_gleam,
+        mat,
+    );
+
+    // Layer 2: Sub-box checkerboard tint trays + thick carved wood joinery divider bars.
+    let box_even_bg = if mat.is_dark() {
+        blend_color(p.board_recess, p.card_surface, 0.16)
+    } else {
+        blend_color(p.board_recess, p.card_surface, 0.28)
+    };
+    let box_odd_bg = if mat.is_dark() {
+        blend_color(p.board_recess, p.cell_slot, 0.50)
+    } else {
+        blend_color(p.board_recess, p.cell_slot, 0.56)
+    };
+    let box_border = canvas::Stroke::default()
+        .with_color(with_alpha(p.board_frame_edge, if mat.is_dark() { 0.55 } else { 0.42 }))
+        .with_width(1.0);
+
+    for band in 0..box_bands {
+        for stack in 0..box_stacks {
+            let bx = layout.origin_x + stack as f32 * (sub_w + layout.box_gap);
+            let by = layout.origin_y + band as f32 * (sub_h + layout.box_gap);
+            let box_fill = if (band + stack) % 2 == 0 {
+                box_even_bg
+            } else {
+                box_odd_bg
+            };
+            let box_path = rounded_rect_path(bx, by, sub_w, sub_h, 4.0);
+            frame.fill(&box_path, box_fill);
+            frame.stroke(&box_path, box_border);
+        }
+    }
+
+    // Thick carved wood joinery divider bars separating sub-boxes (2×2 / 2×3 / 3×3).
+    let joinery_fill = if mat.is_dark() {
+        darken(p.board_frame_edge, 0.28)
+    } else {
+        darken(p.board_frame_edge, 0.22)
+    };
+    let joinery_highlight = canvas::Stroke::default()
+        .with_color(with_alpha(lighten(p.board_frame, 0.30), 0.48))
+        .with_width(0.9)
+        .with_line_cap(canvas::LineCap::Round);
+    let bar_thickness = layout.box_gap.max(2.4);
+    let bar_pad = (bar_thickness - layout.box_gap) * 0.5;
+
+    for stack in 1..box_stacks {
+        let div_x = layout.origin_x + stack as f32 * sub_w + (stack - 1) as f32 * layout.box_gap - bar_pad;
+        frame.fill_rectangle(
+            Point::new(div_x, layout.origin_y),
+            Size::new(bar_thickness, layout.board_h),
+            joinery_fill,
+        );
+        frame.stroke(
+            &canvas::Path::line(
+                Point::new(div_x + 0.6, layout.origin_y + 2.0),
+                Point::new(div_x + 0.6, layout.origin_y + layout.board_h - 2.0),
+            ),
+            joinery_highlight,
+        );
+    }
+    for band in 1..box_bands {
+        let div_y = layout.origin_y + band as f32 * sub_h + (band - 1) as f32 * layout.box_gap - bar_pad;
+        frame.fill_rectangle(
+            Point::new(layout.origin_x, div_y),
+            Size::new(layout.board_w, bar_thickness),
+            joinery_fill,
+        );
+        frame.stroke(
+            &canvas::Path::line(
+                Point::new(layout.origin_x + 2.0, div_y + 0.6),
+                Point::new(layout.origin_x + layout.board_w - 2.0, div_y + 0.6),
+            ),
+            joinery_highlight,
+        );
+    }
+    // Subtle brass/wood mortise dowels at joinery bar crossings.
+    let dowel_r = (bar_thickness * 0.45).clamp(1.2, 2.3);
+    let dowel_col = with_alpha(p.accent_gold, if mat.is_dark() { 0.60 } else { 0.55 });
+    for band in 1..box_bands {
+        let cy = layout.origin_y + band as f32 * sub_h + (band - 1) as f32 * layout.box_gap + layout.box_gap * 0.5;
+        for stack in 1..box_stacks {
+            let cx =
+                layout.origin_x + stack as f32 * sub_w + (stack - 1) as f32 * layout.box_gap + layout.box_gap * 0.5;
+            frame.fill(&canvas::Path::circle(Point::new(cx, cy), dowel_r), dowel_col);
+        }
+    }
+
+    // Precompute selection context for peer and matching-digit washes.
+    let selected = state.selected;
+    let selected_val = selected.map(|(sr, sc)| state.value_at(sr, sc)).unwrap_or(0);
+    let selected_box = selected.map(|(sr, sc)| size.box_index(sr, sc));
+
+    // Typography for centered digits & pencil marks (crisp sans-serif scaled to cell_size).
+    let base_font = cjk_font(false);
+    let clue_font = iced::Font {
+        weight: iced::font::Weight::Bold,
+        ..base_font
+    };
+    let player_font = iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..base_font
+    };
+    let note_font = iced::Font {
+        weight: iced::font::Weight::Medium,
+        ..base_font
+    };
+    let note_highlight_font = iced::Font {
+        weight: iced::font::Weight::Bold,
+        ..base_font
+    };
+
+    let digit_px = (layout.cell_size * 0.54).clamp(12.0, 46.0);
+    let ghost_px = (layout.cell_size * 0.50).clamp(11.0, 42.0);
+    let player_digit_ink = if mat.is_dark() { p.accent_gold } else { p.btn_primary_bg };
+    let ghost_ink = with_alpha(
+        blend_color(p.accent_sage, p.accent_gold, 0.35),
+        if mat.is_dark() { 0.72 } else { 0.66 },
+    );
+
+    // Layer 3 & 4: Individual cell slots, clue plaques, highlights, digits & pencil notes.
+    let cell_pad = (layout.cell_size * 0.045).clamp(1.2, 2.6);
+    let plaque_depth = (layout.cell_size * 0.030).clamp(0.9, 1.8);
+    let groove_shadow = canvas::Stroke::default()
+        .with_color(shadow_tint_for_material(mat, if mat.is_dark() { 0.28 } else { 0.11 }))
+        .with_width(0.95)
+        .with_line_cap(canvas::LineCap::Round);
+
+    for r in 0..dim {
+        for c in 0..dim {
+            let rect = layout.cell_rect(r, c);
+            let cx = rect.x + cell_pad;
+            let cy = rect.y + cell_pad;
+            let cs = (rect.width - cell_pad * 2.0).max(2.0);
+            let rad = (cs * 0.14).clamp(2.4, 6.2);
+            let cell_path = rounded_rect_path(cx, cy, cs, cs, rad);
+
+            let val = state.value_at(r, c);
+            let is_fixed = state.is_fixed(r, c);
+            let is_selected = selected == Some((r, c));
+            let is_peer = !is_selected
+                && selected.is_some_and(|(sr, sc)| sr == r || sc == c || selected_box == Some(size.box_index(r, c)));
+            let is_same_digit = !is_selected && selected_val != 0 && val == selected_val;
+            let is_hover = hover_cell == Some((r, c));
+            let is_conflict = state.is_conflict(r, c);
+            let is_hint = state.hint_cell == Some((r, c));
+            let box_alt = ((r / box_rows) + (c / box_cols)) % 2 == 1;
+
+            // 3a. Base cell surface: inlaid wood plaque for clues vs recessed playable slot.
+            if is_fixed {
+                frame.fill(
+                    &rounded_rect_path(cx, cy + plaque_depth, cs, cs, rad),
+                    shadow_tint_for_material(mat, if mat.is_dark() { 0.42 } else { 0.18 }),
+                );
+                let plaque_fill = blend_color(p.cell_slot, p.board_frame, if box_alt { 0.46 } else { 0.34 });
+                frame.fill(&cell_path, plaque_fill);
+                if cs > rad * 2.4 {
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(cx + rad, cy + 1.0), Point::new(cx + cs - rad, cy + 1.0)),
+                        canvas::Stroke::default()
+                            .with_color(with_alpha(lighten(plaque_fill, 0.34), 0.50))
+                            .with_width(1.2)
+                            .with_line_cap(canvas::LineCap::Round),
+                    );
+                }
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(with_alpha(p.board_frame_edge, 0.62))
+                        .with_width(1.0),
+                );
+            } else {
+                let slot_fill = if mat.is_dark() {
+                    blend_color(p.card_surface, p.cell_slot, if box_alt { 0.52 } else { 0.24 })
+                } else {
+                    blend_color(p.card_surface, p.cell_slot, if box_alt { 0.34 } else { 0.14 })
+                };
+                frame.fill(&cell_path, slot_fill);
+                if cs > rad * 2.4 {
+                    frame.stroke(
+                        &canvas::Path::line(Point::new(cx + rad, cy + 0.9), Point::new(cx + cs - rad, cy + 0.9)),
+                        groove_shadow,
+                    );
+                }
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(with_alpha(p.card_border, 0.68))
+                        .with_width(0.85),
+                );
+            }
+
+            // 3b. Subtle row / column / sub-box peer crosshair wash.
+            if is_peer {
+                frame.fill(
+                    &cell_path,
+                    with_alpha(p.accent_gold, if mat.is_dark() { 0.11 } else { 0.10 }),
+                );
+            }
+
+            // 3c. Soft warm gold wash for cells sharing the selected non-zero digit.
+            if is_same_digit {
+                frame.fill(
+                    &cell_path,
+                    with_alpha(p.accent_gold, if mat.is_dark() { 0.28 } else { 0.24 }),
+                );
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(with_alpha(p.accent_gold, 0.66))
+                        .with_width(1.5),
+                );
+            }
+
+            // 3d. Hover cue on pointer target cell.
+            if is_hover && !is_selected {
+                frame.fill(&cell_path, with_alpha(p.accent_gold, 0.13));
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(with_alpha(p.board_frame_edge, 0.78))
+                        .with_width(1.4),
+                );
+            }
+
+            // 3e. Terracotta conflict wash + crisp alert border.
+            if is_conflict {
+                frame.fill(
+                    &cell_path,
+                    with_alpha(p.accent_alert, if mat.is_dark() { 0.26 } else { 0.20 }),
+                );
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(p.accent_alert)
+                        .with_width((layout.cell_size * 0.048).clamp(1.6, 2.6)),
+                );
+            }
+
+            // 3f. Hint halo on `state.hint_cell` (+ sage-gold accent when exact hint active).
+            let exact_ghost = state
+                .hint_exact
+                .filter(|&(hr, hc, d)| hr == r && hc == c && val == 0 && d >= 1 && (d as usize) <= dim)
+                .map(|(_, _, d)| d);
+            if is_hint || exact_ghost.is_some() {
+                frame.fill(
+                    &cell_path,
+                    with_alpha(p.accent_gold, if mat.is_dark() { 0.22 } else { 0.18 }),
+                );
+                let halo_path = rounded_rect_path(cx - 1.2, cy - 1.2, cs + 2.4, cs + 2.4, rad + 1.2);
+                frame.stroke(
+                    &halo_path,
+                    canvas::Stroke::default()
+                        .with_color(p.accent_gold)
+                        .with_width((layout.cell_size * 0.062).clamp(2.2, 3.6)),
+                );
+                if exact_ghost.is_some() {
+                    let inner_hint = rounded_rect_path(
+                        cx + 2.2,
+                        cy + 2.2,
+                        (cs - 4.4).max(1.0),
+                        (cs - 4.4).max(1.0),
+                        (rad - 1.0).max(1.5),
+                    );
+                    frame.stroke(
+                        &inner_hint,
+                        canvas::Stroke {
+                            style: canvas::Style::Solid(with_alpha(p.accent_sage, 0.78)),
+                            width: 1.4,
+                            line_cap: canvas::LineCap::Round,
+                            line_join: canvas::LineJoin::Round,
+                            line_dash: canvas::LineDash {
+                                segments: &[4.0, 3.0],
+                                offset: 0,
+                            },
+                        },
+                    );
+                }
+            }
+
+            // 3g. Golden selection frame on `state.selected`.
+            if is_selected {
+                frame.fill(
+                    &cell_path,
+                    with_alpha(p.accent_gold, if mat.is_dark() { 0.20 } else { 0.15 }),
+                );
+                frame.stroke(
+                    &rounded_rect_path(cx - 1.2, cy - 1.2, cs + 2.4, cs + 2.4, rad + 1.2),
+                    canvas::Stroke::default()
+                        .with_color(with_alpha(p.accent_gold, 0.34))
+                        .with_width(2.0),
+                );
+                frame.stroke(
+                    &cell_path,
+                    canvas::Stroke::default()
+                        .with_color(p.accent_gold)
+                        .with_width((layout.cell_size * 0.065).clamp(2.4, 3.6)),
+                );
+            }
+
+            // 4. Digits, exact-hint ghost digit, or mini pencil-note sub-grid.
+            let center = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            if val != 0 {
+                let (color, font) = if is_fixed {
+                    (p.ink_primary, clue_font)
+                } else if is_conflict {
+                    (p.accent_alert, player_font)
+                } else {
+                    (player_digit_ink, player_font)
+                };
+                frame.fill_text(canvas::Text {
+                    content: val.to_string(),
+                    position: center,
+                    color,
+                    size: iced::Pixels(digit_px),
+                    font,
+                    horizontal_alignment: iced::alignment::Horizontal::Center,
+                    vertical_alignment: iced::alignment::Vertical::Center,
+                    ..canvas::Text::default()
+                });
+            } else if let Some(ghost_digit) = exact_ghost {
+                frame.fill_text(canvas::Text {
+                    content: ghost_digit.to_string(),
+                    position: center,
+                    color: ghost_ink,
+                    size: iced::Pixels(ghost_px),
+                    font: clue_font,
+                    horizontal_alignment: iced::alignment::Horizontal::Center,
+                    vertical_alignment: iced::alignment::Vertical::Center,
+                    ..canvas::Text::default()
+                });
+            } else {
+                let notes = state.notes_at(r, c);
+                if notes != 0 {
+                    // Mini sub-grid dimensions mirror sub-box dimensions:
+                    // 2×2 for 4×4, 2×3 for 6×6, 3×3 for 9×9.
+                    let note_rows = box_rows;
+                    let note_cols = box_cols;
+                    let inner_pad = (cs * 0.08).clamp(1.5, 4.5);
+                    let inner_s = (cs - inner_pad * 2.0).max(2.0);
+                    let slot_w = inner_s / note_cols as f32;
+                    let slot_h = inner_s / note_rows as f32;
+                    let note_px = (slot_w.min(slot_h) * 0.72).clamp(7.5, 16.0);
+
+                    for d in 1..=dim {
+                        if (notes & (1u16 << d)) != 0 {
+                            let idx = d - 1;
+                            let nr = idx / note_cols;
+                            let nc = idx % note_cols;
+                            let nx = cx + inner_pad + (nc as f32 + 0.5) * slot_w;
+                            let ny = cy + inner_pad + (nr as f32 + 0.5) * slot_h;
+                            let matches_sel = selected_val as usize == d;
+                            let (col, fnt) = if matches_sel {
+                                (player_digit_ink, note_highlight_font)
+                            } else {
+                                (p.ink_secondary, note_font)
+                            };
+                            frame.fill_text(canvas::Text {
+                                content: d.to_string(),
+                                position: Point::new(nx, ny),
+                                color: col,
+                                size: iced::Pixels(note_px),
+                                font: fnt,
+                                horizontal_alignment: iced::alignment::Horizontal::Center,
+                                vertical_alignment: iced::alignment::Vertical::Center,
+                                ..canvas::Text::default()
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Some(layout)
+}
+
+/// Draw the tactile Wood Sudoku board (4×4 / 6×6 / 9×9) harmonized with `DesktopMaterial`
+/// (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`). Returns the exact
+/// `SudokuBoardLayout` shared with `crate::games::sudoku::input` for pixel-exact hit-testing.
+#[allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v05`) Wood Sudoku canvas screen.
+pub fn draw_sudoku_board_material(
+    frame: &mut canvas::Frame,
+    state: &SudokuState,
+    hover_cell: Option<(usize, usize)>,
+    mat: DesktopMaterial,
+) -> Option<SudokuBoardLayout> {
+    draw_sudoku_board_impl(frame, state, hover_cell, mat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3404,6 +3958,7 @@ mod tests {
                 Some(&CreativePattern::Heart),
                 None,
                 None,
+                None,
                 Some(&starter_guide),
                 Some(0),
                 None,
@@ -3461,5 +4016,174 @@ mod tests {
                 assert!(frame.fills > 0 && frame.strokes > 0 && frame.rects > 0);
             }
         }
+    }
+
+    #[test]
+    fn draw_sudoku_board_across_all_sizes_and_materials() {
+        use crate::games::sudoku::SudokuSize;
+
+        let level_keys = [
+            (SudokuSize::Mini4x4, "sudoku_4x4_1"),
+            (SudokuSize::Mid6x6, "sudoku_6x6_1"),
+            (SudokuSize::Classic9x9, "sudoku_9x9_1"),
+        ];
+
+        for (expected_size, key) in level_keys {
+            let mut state = SudokuState::from_key(key).expect("built-in sudoku level exists");
+            assert_eq!(state.size(), expected_size);
+            let dim = state.dim();
+
+            // Locate a fixed clue cell and three distinct empty cells so we exercise:
+            // fixed plaques, player digit with conflict, pencil notes, selection + same-digit wash,
+            // hover cue, hint_cell halo, and hint_exact ghost digit simultaneously.
+            let mut fixed_cell = None;
+            let mut empty_cells = Vec::new();
+            for r in 0..dim {
+                for c in 0..dim {
+                    if state.is_fixed(r, c) && fixed_cell.is_none() {
+                        fixed_cell = Some((r, c));
+                    } else if state.value_at(r, c) == 0 {
+                        empty_cells.push((r, c));
+                    }
+                }
+            }
+            let (fr, fc) = fixed_cell.expect("puzzle has fixed clues");
+            let clue_val = state.value_at(fr, fc);
+            assert!(empty_cells.len() >= 3, "{key} must have at least 3 empty cells");
+
+            // 1. Place a deliberate conflict on an empty cell sharing a row/col/box with a clue if possible,
+            //    otherwise place a valid digit in empty_cells[0].
+            let conflict_cell = empty_cells
+                .iter()
+                .copied()
+                .find(|&(r, c)| r == fr || c == fc || expected_size.box_index(r, c) == expected_size.box_index(fr, fc))
+                .unwrap_or(empty_cells[0]);
+            state.select_cell(Some(conflict_cell));
+            assert!(state.input_digit(clue_val));
+
+            // 2. Add pencil notes to a second distinct empty cell.
+            let notes_cell = empty_cells
+                .iter()
+                .copied()
+                .find(|&pos| pos != conflict_cell)
+                .expect("distinct empty cell for notes");
+            state.toggle_note_mode();
+            state.select_cell(Some(notes_cell));
+            for d in 1..=(dim as u8) {
+                assert!(state.input_digit(d));
+            }
+            state.toggle_note_mode();
+
+            // 3. Configure an exact hint ghost digit on a third distinct empty cell.
+            let hint_cell = empty_cells
+                .iter()
+                .copied()
+                .find(|&pos| pos != conflict_cell && pos != notes_cell)
+                .expect("distinct empty cell for hint");
+            let hint_digit = state.level.solution[hint_cell.0 * dim + hint_cell.1];
+            state.hint_cell = Some(hint_cell);
+            state.hint_exact = Some((hint_cell.0, hint_cell.1, hint_digit));
+            state.hint_level = 3;
+
+            // 4. Select the fixed clue cell so peer highlight & same-digit matching wash both run.
+            state.select_cell(Some((fr, fc)));
+
+            let viewport = Size::new(968.0, 560.0);
+            let expected_layout = compute_sudoku_board_layout(dim, viewport).expect("valid layout");
+            let expected_texts = state.filled_count() + 1 + dim; // filled digits + 1 ghost + `dim` pencil notes
+
+            for mat in DesktopMaterial::all() {
+                let mut frame = TestFrame::new(viewport.width, viewport.height);
+                draw_wood_background_impl(&mut frame, viewport.width, viewport.height, mat);
+                let layout = draw_sudoku_board_impl(&mut frame, &state, Some(notes_cell), mat)
+                    .expect("sudoku layout should succeed");
+                assert_eq!(layout, expected_layout, "{key} ({mat:?}): exact layout parity");
+                assert!(frame.fills > 0 && frame.strokes > 0 && frame.rects > 0);
+                assert_eq!(
+                    frame.texts, expected_texts,
+                    "{key} ({mat:?}): expected {expected_texts} rendered digits/notes/ghost"
+                );
+            }
+
+            // Zero-size viewport safely returns None with zero draw calls.
+            let mut zero_frame = TestFrame::new(0.0, 0.0);
+            assert_eq!(
+                draw_sudoku_board_impl(&mut zero_frame, &state, None, DesktopMaterial::SunlitBirch),
+                None
+            );
+            assert_eq!(zero_frame.fills, 0);
+            assert_eq!(zero_frame.texts, 0);
+        }
+    }
+
+    #[test]
+    fn draw_tiling_scene_for_material_with_custom_blueprint_across_all_materials() {
+        use crate::games::tiling::CustomBlueprint;
+
+        let bp_cells = vec![(1, 2), (1, 3), (1, 4), (2, 2), (2, 3), (2, 4), (3, 3)];
+        let bp = CustomBlueprint::new("Workshop Lantern", bp_cells.clone()).expect("valid blueprint");
+
+        let mut tiling_bp = TilingState::new();
+        tiling_bp.start_custom_blueprint(bp);
+        assert!(tiling_bp.creative_pattern.is_none());
+        assert!(tiling_bp.custom_blueprint.is_some());
+
+        let mut tiling_plain = TilingState::new();
+        tiling_plain.start_game(crate::games::tiling::GameMode::FreePlay);
+        assert!(tiling_plain.creative_pattern.is_none());
+        assert!(tiling_plain.custom_blueprint.is_none());
+
+        let canvas_state = TilingCanvasState::default();
+        let meta = MetaState::with_data_dir(None);
+
+        for mat in DesktopMaterial::all() {
+            let mut frame_plain = TestFrame::new(968.0, 520.0);
+            let mut frame_bp = TestFrame::new(968.0, 520.0);
+
+            let layout_plain = draw_tiling_scene_for_material_impl(
+                &mut frame_plain,
+                &tiling_plain,
+                &canvas_state,
+                &meta,
+                mat,
+                None,
+                None,
+            );
+            let layout_bp =
+                draw_tiling_scene_for_material_impl(&mut frame_bp, &tiling_bp, &canvas_state, &meta, mat, None, None);
+
+            assert_eq!(layout_bp, layout_plain);
+            assert_eq!(frame_bp.save_depth, 0);
+            assert!(
+                frame_bp.fills > frame_plain.fills,
+                "{mat:?}: custom blueprint must render golden silhouette fills (bp={}, plain={})",
+                frame_bp.fills,
+                frame_plain.fills
+            );
+            assert!(
+                frame_bp.strokes > frame_plain.strokes,
+                "{mat:?}: custom blueprint must render golden silhouette outlines (bp={}, plain={})",
+                frame_bp.strokes,
+                frame_plain.strokes
+            );
+        }
+
+        // Direct overlay helper skips permanently blocked cells cleanly.
+        let blocked_board = Board::with_obstacles(11, &bp_cells);
+        let mut skipped_frame = TestFrame::new(968.0, 520.0);
+        draw_target_cells_overlay_impl(
+            &mut skipped_frame,
+            &bp_cells,
+            Some(&blocked_board),
+            DesktopMaterial::SageFelt,
+        );
+        assert_eq!(skipped_frame.fills, 0, "blocked blueprint cells must be skipped");
+        assert_eq!(skipped_frame.strokes, 0, "blocked blueprint cells must draw no borders");
+
+        // Standalone overlay helper (without board filter) renders all provided cells.
+        let mut raw_frame = TestFrame::new(968.0, 520.0);
+        draw_target_cells_overlay_impl(&mut raw_frame, &bp_cells, None, DesktopMaterial::HoneyCedar);
+        assert_eq!(raw_frame.fills, bp_cells.len());
+        assert!(raw_frame.strokes >= bp_cells.len());
     }
 }

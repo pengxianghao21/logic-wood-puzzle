@@ -7,7 +7,7 @@
 
 #![allow(dead_code)] // Exported for Wave 2B (`ui-screens-ux-v04`) screens and Wave 2A canvas rendering.
 
-use iced::widget::{button, container};
+use iced::widget::{button, container, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, Vector};
 
 use crate::games::tiling::block::BlockType;
@@ -1071,6 +1071,179 @@ pub fn alert_banner_style(mode: ThemeMode) -> impl Fn(&Theme) -> container::Styl
     alert_banner_style_mat(material_for_theme_mode(mode))
 }
 
+/// Custom warm wooden `text_input` style parameterized by `DesktopMaterial`
+/// (zero default iced electric-blue focus outline).
+pub fn text_input_style_mat(mat: DesktopMaterial) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    let p = palette_for_material(mat);
+    let focused_bg = if mat.is_dark() {
+        lighten(p.card_surface, 0.05)
+    } else {
+        p.card_surface
+    };
+    let placeholder_col = with_alpha(p.ink_secondary, 0.72);
+    let selection_col = with_alpha(p.accent_gold, 0.35);
+    move |_theme, status| match status {
+        text_input::Status::Active => text_input::Style {
+            background: Background::Color(p.card_surface),
+            border: Border {
+                color: p.card_border,
+                width: 1.5,
+                radius: 10.0.into(),
+            },
+            icon: p.ink_secondary,
+            placeholder: placeholder_col,
+            value: p.ink_primary,
+            selection: selection_col,
+        },
+        text_input::Status::Hovered => text_input::Style {
+            background: Background::Color(p.card_surface),
+            border: Border {
+                color: p.board_frame_edge,
+                width: 1.5,
+                radius: 10.0.into(),
+            },
+            icon: p.ink_primary,
+            placeholder: placeholder_col,
+            value: p.ink_primary,
+            selection: selection_col,
+        },
+        text_input::Status::Focused => text_input::Style {
+            background: Background::Color(focused_bg),
+            border: Border {
+                color: p.accent_gold,
+                width: 2.0,
+                radius: 10.0.into(),
+            },
+            icon: p.accent_gold,
+            placeholder: placeholder_col,
+            value: p.ink_primary,
+            selection: selection_col,
+        },
+        text_input::Status::Disabled => text_input::Style {
+            background: Background::Color(p.btn_disabled_bg),
+            border: Border {
+                color: with_alpha(p.card_border, 0.50),
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            icon: p.btn_disabled_ink,
+            placeholder: p.btn_disabled_ink,
+            value: p.btn_disabled_ink,
+            selection: selection_col,
+        },
+    }
+}
+
+/// Tactile wooden cell button for the interactive 6×11 Silhouette Blueprint Editor grid.
+pub fn blueprint_cell_button_mat(
+    mat: DesktopMaterial,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let p = palette_for_material(mat);
+    let selected_bg = blend_color(p.btn_primary_bg, p.accent_gold, 0.32);
+    let selected_hover = lighten(selected_bg, 0.10);
+    let selected_pressed = darken(selected_bg, 0.10);
+    let empty_hover = blend_color(p.cell_slot, p.accent_gold, 0.24);
+    let empty_pressed = p.board_frame;
+    move |_theme, status| {
+        if selected {
+            match status {
+                button::Status::Active => button::Style {
+                    background: Some(Background::Color(selected_bg)),
+                    text_color: p.ink_on_accent,
+                    border: Border {
+                        color: darken(p.btn_primary_bg, 0.14),
+                        width: 1.5,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow {
+                        color: shadow_tint_for_material(mat, 0.20),
+                        offset: Vector::new(0.0, 1.5),
+                        blur_radius: 3.0,
+                    },
+                },
+                button::Status::Hovered => button::Style {
+                    background: Some(Background::Color(selected_hover)),
+                    text_color: p.ink_on_accent,
+                    border: Border {
+                        color: p.accent_gold,
+                        width: 1.8,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow {
+                        color: shadow_tint_for_material(mat, 0.24),
+                        offset: Vector::new(0.0, 2.0),
+                        blur_radius: 4.0,
+                    },
+                },
+                button::Status::Pressed => button::Style {
+                    background: Some(Background::Color(selected_pressed)),
+                    text_color: p.ink_on_accent,
+                    border: Border {
+                        color: darken(p.btn_primary_bg, 0.22),
+                        width: 1.5,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+                button::Status::Disabled => button::Style {
+                    background: Some(Background::Color(p.btn_disabled_bg)),
+                    text_color: p.btn_disabled_ink,
+                    border: Border {
+                        color: with_alpha(p.card_border, 0.45),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+            }
+        } else {
+            match status {
+                button::Status::Active => button::Style {
+                    background: Some(Background::Color(p.cell_slot)),
+                    text_color: p.ink_secondary,
+                    border: Border {
+                        color: with_alpha(p.board_frame_edge, 0.55),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+                button::Status::Hovered => button::Style {
+                    background: Some(Background::Color(empty_hover)),
+                    text_color: p.ink_primary,
+                    border: Border {
+                        color: p.accent_gold,
+                        width: 1.5,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+                button::Status::Pressed => button::Style {
+                    background: Some(Background::Color(empty_pressed)),
+                    text_color: p.ink_primary,
+                    border: Border {
+                        color: p.btn_primary_bg,
+                        width: 1.5,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+                button::Status::Disabled => button::Style {
+                    background: Some(Background::Color(p.btn_disabled_bg)),
+                    text_color: p.btn_disabled_ink,
+                    border: Border {
+                        color: with_alpha(p.card_border, 0.40),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                },
+            }
+        }
+    }
+}
+
 /// Co-Play player turn pill container (`is_player_one`: true = warm caramel accent,
 /// false = moss sage accent; bold border & soft fill when `active`, quiet muted frame when waiting).
 pub fn coplay_player_pill_style(
@@ -1397,6 +1570,26 @@ mod tests {
                 let s = memory_card_button_mat(mat, visual)(&theme, button::Status::Active);
                 assert!(s.background.is_some());
             }
+
+            // Wooden text_input style avoids electric blue on focus across all 4 materials.
+            let ti_style = text_input_style_mat(mat);
+            let ti_active = ti_style(&theme, text_input::Status::Active);
+            let ti_focused = ti_style(&theme, text_input::Status::Focused);
+            let ti_disabled = ti_style(&theme, text_input::Status::Disabled);
+            assert!(
+                ti_focused.border.color.r > ti_focused.border.color.b + 0.25,
+                "{mat:?}: focused text_input border must be warm gold, not electric blue"
+            );
+            assert!(ti_focused.border.width > ti_active.border.width);
+            assert!(color_distance(ti_active.value, ti_disabled.value) > 0.05);
+
+            // Blueprint cell buttons distinguish selected vs empty slots.
+            let cell_on = blueprint_cell_button_mat(mat, true)(&theme, button::Status::Active);
+            let cell_off = blueprint_cell_button_mat(mat, false)(&theme, button::Status::Active);
+            assert!(
+                color_distance(bg_color(cell_on.background), bg_color(cell_off.background)) > 0.12,
+                "{mat:?}: blueprint selected vs unselected cells must be visually distinct"
+            );
         }
     }
 }
