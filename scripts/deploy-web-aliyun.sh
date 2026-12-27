@@ -69,7 +69,7 @@ cleanup() {
 trap cleanup EXIT
 
 TAR_PATH="$TMP_DIR/web-dist.tar.gz"
-tar -C web/dist -czf "$TAR_PATH" .
+COPYFILE_DISABLE=1 tar -C web/dist -czf "$TAR_PATH" .
 TAR_B64="$(base64 < "$TAR_PATH" | tr -d '\n')"
 TAR_BYTES="$(wc -c < "$TAR_PATH" | tr -d ' ')"
 echo "==> Packed web/dist (${TAR_BYTES} bytes tar.gz); preparing chunked upload..."
@@ -143,8 +143,10 @@ rm -rf /tmp/lwp-web-stage/extracted && mkdir -p /tmp/lwp-web-stage/extracted
 tar -xzf /tmp/lwp-web-stage/dist.tar.gz -C /tmp/lwp-web-stage/extracted
 rm -rf "${WEB_ROOT:?}"/*
 cp -a /tmp/lwp-web-stage/extracted/. "$WEB_ROOT"/
-chown -R www-data:www-data "$WEB_ROOT" 2>/dev/null || true
-chmod -R a+rX "$WEB_ROOT"
+find "$WEB_ROOT" -name '._*' -delete
+chown -R root:www-data "$WEB_ROOT" 2>/dev/null || true
+find "$WEB_ROOT" -type d -exec chmod 0755 {} +
+find "$WEB_ROOT" -type f -exec chmod 0644 {} +
 rm -rf /tmp/lwp-web-stage
 
 if ! command -v nginx >/dev/null 2>&1; then
@@ -157,6 +159,14 @@ if ! grep -q 'application/wasm' /etc/nginx/mime.types; then
     sed -i '/^}/i \    application/wasm                                 wasm;' /etc/nginx/mime.types
 fi
 
+cat > /etc/nginx/conf.d/logic-wood-ratelimit.conf <<'NGINX_HTTP'
+server_tokens off;
+limit_req_zone \$binary_remote_addr zone=lwp_req:10m rate=15r/s;
+limit_conn_zone \$binary_remote_addr zone=lwp_conn:10m;
+limit_req_status 429;
+limit_conn_status 429;
+NGINX_HTTP
+
 cat > /etc/nginx/sites-available/logic-wood-puzzle <<'NGINX'
 server {
     listen 80 default_server;
@@ -165,26 +175,46 @@ server {
 
     root __WEB_ROOT__;
     index index.html;
+    autoindex off;
+
+    if (\$request_method !~ ^(GET|HEAD)\$) {
+        return 405;
+    }
+
+    limit_req zone=lwp_req burst=40 nodelay;
+    limit_conn lwp_conn 20;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'" always;
 
     gzip on;
     gzip_vary on;
     gzip_min_length 256;
     gzip_types text/plain text/css application/javascript application/json image/svg+xml application/wasm;
 
+    location ~ /\. {
+        return 404;
+    }
+
     location = /logic-wood {
         return 301 /logic-wood/;
     }
 
     location ^~ /logic-wood/ {
-        rewrite ^/logic-wood/(.*)$ /\$1 last;
+        rewrite ^/logic-wood/(.*)\$ /\$1 last;
     }
 
     location / {
         try_files \$uri \$uri/ /index.html;
     }
 
-    location ~* \.(wasm|svg|wav|css|js)$ {
-        add_header Cache-Control "public, max-age=86400";
+    location ~* \.(wasm|svg|wav|css|js)\$ {
+        add_header Cache-Control "public, max-age=86400" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "no-referrer" always;
     }
 }
 NGINX
