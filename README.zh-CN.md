@@ -1,6 +1,8 @@
-# 益智木质拼图 Logic Wood Puzzle
+# 益智木质拼图 Logic Wood Puzzle (`v1.0.0`)
 
 [English](README.md) | 简体中文
+
+> **正式版 `v1.0.0`** · 跨平台桌面端（macOS / Windows / Linux）& 离线零安装 Web/WASM 试玩 · `507` 桌面测试 + `11` WASM 测试全通过
 
 ## 系统概览
 
@@ -33,24 +35,26 @@ flowchart LR
     - **推箱子（`src/games/sokoban`）**：[`./src/games/sokoban/README.md`](./src/games/sokoban/README.md) — XSB 解析器（校验箱子数 == 目标数）、54 关 4 章手工关卡（Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14）与懒计算 BFS 最优步数、外置 `.xsb`/`.txt`/`.json` 关卡包与内置 4 关 `assets/packs/workshop_bonus.xsb`（`pack.rs`）、推箱/撤销/重做、循环安全的双箱 / 2×2 冻结死锁检测、有界 BFS `SokobanHintProvider`（L1–L4）、`SokobanDifficultyScorer`、键盘/点击 `SokobanMessage`、i18n 与最佳步数辅助。
     - **木刻数独（`src/games/sudoku`）**：[`./src/games/sudoku/README.md`](./src/games/sudoku/README.md) — 4×4 启蒙（`2×2` 宫）/ 6×6 进阶（`2×3` 宫）/ 9×9 经典（`3×3` 宫）共 18 关唯一解谜题（`level.rs`）、栈定位图 + MRV 求解器（`0.28ms`，`solver.rs`）、自动同步剪枝的草稿笔记、无损撤销/重做、实时冲突检测、`SudokuHintProvider`（L1–L4 + `DeadEnd`）、`SudokuDifficultyScorer`、居中自适应 `SudokuInput` 与零豆腐块双语 `SudokuI18n`。
   - **Meta 层（`src/meta`）**：[`./src/meta/README.md`](./src/meta/README.md) — `MetaState`（`ProgressionSink`）、工坊印章册与材质里程碑解锁的原子持久化玩家档案（含 `.corrupt` 隔离）、持久化用户设置 `Settings`（`settings.json`：`language`、`sound_enabled`、`tier`、`theme`、`material: DesktopMaterial`，原子写入 + `.corrupt` 隔离）、全量填充的 4 区域 `WorldMap::workshop_v05()`（56 关覆盖全部 4 款游戏，零占位空区）与 `Registry`。
-  - **UI 壳层与画布渲染（`src/ui`）**：[`./src/ui/README.md`](./src/ui/README.md) — 按界面拆分的 `PuzzleApp`（`mod.rs`、`theme.rs`、`svg_assets.rs`、`home.rs`、`meta_hud.rs`、`collection.rs`、`tiling.rs`、`memory.rs`、`sokoban.rs`、`sudoku.rs`、`draw.rs`；102 变体 `Message`、4 款实装工艺桌面材质与定制木质 `text_input_style_mat`、31 枚定制 SVG、4 卡木盒首页、三页签**工坊收藏册**、铺块 24 关/26 蓝图/每日种子/**剪影蓝图编辑器**、记忆翻牌单人+双人轮次木牌、推箱子 5 页签 54 关+自定义关卡包、**木刻数独**三档选关与实体木质数字键、零豆腐块字形约束、后台求解器生命周期）。
-- **构建脚本与 CI/打包（`scripts` / `.github/workflows`）**：[`./scripts/README.md`](./scripts/README.md) — macOS 未签名 `.app` 打包脚本（由 `1024×1024` 方形 `assets/icon.svg` 经 `--keep-aspect-ratio` 生成标准 10 尺寸 `assets/logo.icns`，自动注入 `Cargo.toml` 版本号并在退出时清理临时目录）与 `Info.plist.template`；CI 运行三平台（Linux / macOS / Windows）Clippy 矩阵；Linux RPM 打包通过 `fpm` 直接复用已构建的 `.deb` 产物。
+  - **UI 壳层与画布渲染（`src/ui`）**：[`./src/ui/README.md`](./src/ui/README.md) — 按界面拆分的 `PuzzleApp`（`mod.rs`、`theme.rs`、`svg_assets.rs`、`home.rs`、`meta_hud.rs`、`collection.rs`、`tiling.rs`、`memory.rs`、`sokoban.rs`、`sudoku.rs`、`draw.rs`；102 变体 `Message`、4 款实装工艺桌面材质与定制木质 `text_input_style_mat`、31 枚定制 SVG、4 卡木盒首页、三页签**工坊收藏册**（每页签独立 `scrollable::Id` 滚动隔离）、铺块 24 关/26 蓝图/每日种子/**剪影蓝图编辑器**、记忆翻牌单人+双人轮次木牌、推箱子 5 页签 54 关+自定义关卡包、**木刻数独**三档选关与实体木质数字键、零豆腐块字形约束、后台求解器生命周期）。
+- **Web/WASM 浏览器试玩（`web`）**：[`./web/README.md`](./web/README.md) — 完全离线、零外部 CDN 的零安装浏览器试玩 Demo，由独立零依赖纯 Rust `wasm32-unknown-unknown` 引擎驱动（`web/wasm/`，`32.09 KiB` gzipped WASM / `59.26 KiB` 核心壳+WASM gzipped / `165.25 KiB` 含 32 SVG 与 7 WAV 全量包，完整支持 4 款游戏与 4 种工艺桌面材质）。
+- **构建、打包与签名管线（`scripts` / `packaging` / `.github/workflows`）**：[`./scripts/README.md`](./scripts/README.md) 与 [`./docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md) — 跨平台 `v1.0.0` 发版基础设施：macOS `.app` 与签名/公证 `.dmg`（`build-macos-app.sh`、`package-macos-dmg.sh`、`Info.plist.template`、`packaging/macos/entitlements.plist`）、Windows 静态 CRT NSIS/WiX 安装包与双后端 Authenticode 签名（`packaging/windows/installer.nsi`、`packaging/windows/logic-wood-puzzle.wxs`、`scripts/sign-windows.ps1`、`assets/icon.ico`）、Linux `.deb`（6 档 hicolor PNG + `Recommends: fonts-noto-cjk`）/ AppImage（`build-linux-appimage.sh` 固定 `linuxdeploy` SHA-256）/ `.rpm`（`fpm` 转换），以及 Web/WASM 构建脚本（`build-web-demo.sh`）。
 
 ## 验证命令
 
-- 单元测试与集成测试：`cargo test`（共 **`506`** 个测试，`0` 失败、`0` 忽略）
+- 桌面端单元测试与集成测试：`cargo test`（共 **`507`** 个测试，`0` 失败、`0` 忽略）
+- WASM 引擎单元测试：`cargo test --manifest-path web/wasm/Cargo.toml`（共 **`11`** 个测试，`0` 失败、`0` 忽略）
 - Release 求解性能预算：`cargo test --release -- perf_under_100ms_release`（实测 `0.02s`，远低于 `< 100ms` 预算；木刻数独 MRV 求解器耗时 `0.28ms`）
-- 代码检查与格式：`cargo clippy --all-targets -- -D warnings`（`0` 警告，三平台 CI 矩阵）与 `cargo fmt -- --check`
+- 代码检查、格式与脚本校验：`cargo clippy --all-targets -- -D warnings` + `cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`（`0` 警告）、`cargo fmt -- --check`、`bash -n scripts/*.sh`
 
 ## 截图
 
-| 合集首页 (v0.5 日光工坊·四卡) | 合集首页 (深胡桃夜间) | 工坊收藏册 (印章地图) |
+| 合集首页 (日光工坊·四卡) | 合集首页 (深胡桃夜间) | 工坊收藏册 (印章地图) |
 |:-:|:-:|:-:|
 | ![合集首页](assets/screenshots/home.png) | ![合集首页 (Walnut)](assets/screenshots/home_walnut.png) | ![工坊收藏册](assets/screenshots/collection.png) |
 | **木块拼图（Tiling Puzzle）** | **记忆翻牌（Memory Match）** | **推箱仓库（Sokoban）** |
 | ![木块拼图](assets/screenshots/tiling.png) | ![记忆翻牌](assets/screenshots/memory.png) | ![推箱仓库](assets/screenshots/sokoban.png) |
-| **木刻数独（9×9 经典）** | | |
-| ![木刻数独](assets/screenshots/sudoku.png) | | |
+| **木刻数独（9×9 经典）** | **Web / WASM 浏览器试玩 (v1.0)** | |
+| ![木刻数独](assets/screenshots/sudoku.png) | ![Web WASM 试玩](assets/screenshots/web_demo.png) | |
 
 ## 游戏
 
@@ -87,13 +91,13 @@ flowchart LR
 - **草稿笔记与实体木质操作**：可切换草稿模式（填数时自动清理同行/列/宫草稿）、无损撤销/重做、实时冲突高亮、键盘方向键与数字输入，以及屏幕底部实体木质数字键栏（`1..=dim` + `草稿` + `擦除`）
 - **免费 L1–L4 提示与 `MetaDelta` 印章仪式**：渐进提示（`SudokuHintProvider`）与完整工坊印章/星级/材质解锁仪式及一键「下一关」
 
-## 工坊收藏册与工艺 Meta（v0.5）
+## 工坊收藏册与工艺 Meta（v1.0）
 隐私优先、零 F2P 摩擦的跨游戏工艺 Meta 层（`ProgressionSink::complete_level`、免费渐进提示、工坊印章册、统一 0–3★ 记录、萌新/匠人/大师档位与 `settings.json` 持久化）已完整接入全部四款游戏，并由全屏**工坊收藏册（Workshop Collection Book）**直观呈现：
 - **页签 1 — 印章地图（`StampMap`）**：正式渲染 `WorldMap::workshop_v05()` 全部 4 个工艺区域（**萌芽木坊** 12 关 / **匠心山谷** 16 关 / **大师工坊** 16 关 / **典藏秘境** 12 关，共 **56 关**覆盖四款游戏），展示印章徽章、星级进度、纯工艺星级解锁条件，支持一键直达任意已开放关卡。
 - **页签 2 — 桌面材质（`Materials`）**：2×2 工艺画廊展示全部 4 款桌面皮肤（`SunlitBirch`、`WarmWalnut`、6 印章解锁 `SageFelt`、12 印章解锁 `HoneyCedar`），附三色色板条与一键换肤（持久化至 `settings.json`）。
 - **页签 3 — 木刻图腾（`Totems`）**：5×3 展柜完整陈列全部 **15 枚木刻自然图腾 SVG**、双语工艺铭文与关联记忆翻牌通关印章的 `已收录` 徽章。
 
-## 提示系统与跨游戏 Trait 全对齐（LOG-8 + v0.5）
+## 提示系统与跨游戏 Trait 全对齐（LOG-8 + v1.0）
 全部四款可玩游戏均已实现 `crate::core::GamePlugin`、`crate::core::Game`、`crate::core::HintProvider`（L1–L4）与 `crate::core::DifficultyScorer`，且 `src/games/` 零 `crate::ui` 反向依赖。四款游戏统一提供**免费**分档位提示（`hint_cost == 0`，仅 `Tier::Master` 禁用 L3/L4 作为无剧透自律挑战），通关统一按 `star_from_hint_max` 结算星级：
 - **木块拼图**（`TilingHintProvider`）：
   - **L1 nudge（轻推）**—— 高亮最受约束的区域（廉价启发式，不调用求解器）
@@ -109,7 +113,7 @@ flowchart LR
 
 铺块、推箱子与木刻数独提示均从玩家当前局面实时重新求解，死局会被检测并温和上报。
 
-## 视觉系统与工艺桌面材质（v0.5）
+## 视觉系统与工艺桌面材质（v1.0）
 手绘**阳光手作益智木盒（Sunlit Craft Workshop）**美学（主规格：[`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md)），内置 **4 款实装工艺桌面材质**，可通过首页「材质」切换器或工坊收藏册一键换肤并持久化至 `settings.json`：
 - **`SunlitBirch`（日光原木）**（默认浅色）与 **`WarmWalnut`（深胡桃夜色）** — 开箱即用
 - **`SageFelt`（鼠尾草毛毡）**（累计 **6 枚工坊印章**自动解锁）与 **`HoneyCedar`（蜂蜜雪松）**（累计 **12 枚工坊印章**自动解锁）
@@ -190,38 +194,85 @@ cargo build --release
 .\target\release\logic-wood-puzzle.exe
 ```
 
+### Web / WASM 零安装浏览器试玩
+
+无需安装桌面客户端，在任意现代浏览器中纯离线试玩全部 4 款木质游戏（详情见 [`web/README.md`](./web/README.md)）：
+
+```bash
+rustup target add wasm32-unknown-unknown
+./scripts/build-web-demo.sh
+python3 -m http.server -d web/dist 8080
+```
+
+- 独立零依赖纯 Rust `wasm32-unknown-unknown` 引擎（`web/wasm/`）：`logic_wood_wasm.wasm` gzip 后仅 **`32.09 KiB`**（原始 `80.70 KiB`），核心壳层 + WASM gzip 后 **`59.26 KiB`**，含 32 枚 SVG 与 7 份木质 Foley WAV 的完整离线包 **`165.25 KiB`**，零外部 URL / CDN 请求。
+
+### 跨平台打包与发版签名
+
+完整的跨平台构建、代码签名、公证与静态站点部署手册见 [`docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md) 与 [`scripts/README.md`](./scripts/README.md)：
+
+- **macOS（`.app` & `.dmg`）**：`./scripts/package-macos-dmg.sh --dry-run`（本地 ad-hoc 验签 + 只读挂载 `--smoke`；CI 在 `v*` 标签且配置 Apple Secrets 时自动执行 Hardened Runtime 签名、`notarytool` 公证与 `stapler` 装订）。
+- **Windows（NSIS / WiX v4 MSI & 便携 `.zip`）**：静态链接 MSVC CRT（`+crt-static`），配套 `assets/icon.ico`、`packaging/windows/installer.nsi` 与 `packaging/windows/logic-wood-puzzle.wxs`（升级与卸载均保留 `%APPDATA%\logic-wood-puzzle`），通过 `scripts/sign-windows.ps1` 支持 `signtool.exe` 与 Azure Trusted Signing 双后端签名（含 `-DryRun`）。
+- **Linux（`.deb` / AppImage / `.rpm`）**：`cargo deb`（打包 `assets/icons/hicolor/` 6 档 PNG + 矢量 SVG + `.desktop`，声明 `Recommends: fonts-noto-cjk` 且无 CJK 字体时自动回退英文）、`./scripts/build-linux-appimage.sh`（锁定 `linuxdeploy` SHA-256）及 CI `fpm` 转换 `.rpm`。
+
 ## 测试
 
 ```bash
 cargo test
 cargo test --release -- perf_under_100ms_release
+cargo test --manifest-path web/wasm/Cargo.toml
+cargo clippy --all-targets -- -D warnings
+cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
+bash -n scripts/*.sh
 ```
 
-**506 个测试**全过（`0` 失败、`0` 忽略、三平台 CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、四款游戏 Trait 全对齐测试、铺块 24 关/26 蓝图/每日种子/剪影蓝图编辑器 JSON 与求解测试、推箱子 54 关与外置关卡包解析测试、记忆翻牌双人同屏测试、木刻数独 4×4/6×6/9×9 唯一解与 MRV 求解/提示测试、4 区域 `WorldMap::workshop_v05()` 与工坊收藏册测试、桌面材质解锁与持久化测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
+**507 个桌面测试** + **11 个 WASM 引擎测试**全过（`0` 失败、`0` 忽略、三平台桌面 + `wasm32` CI 矩阵 `0` clippy 警告；`perf_under_100ms_release` 实测 `0.02s`）—— 含单元测试、属性测试（[proptest](https://github.com/proptest-rs/proptest)）、四款游戏 Trait 全对齐测试、铺块 24 关/26 蓝图/每日种子/剪影蓝图编辑器 JSON 与求解测试、推箱子 54 关与外置关卡包解析测试、记忆翻牌双人同屏测试、木刻数独 4×4/6×6/9×9 唯一解与 MRV 求解/提示测试、4 区域 `WorldMap::workshop_v05()` 与工坊收藏册（含三页签独立 `scrollable::Id` 滚动隔离）测试、桌面材质解锁与持久化测试、纯 Rust WASM 引擎求解/死锁/FFI 测试、画布绘制与输入测试、档案与设置持久化及音频测试、meta 层回归套件、跨游戏胜利条件及 UI / 零豆腐块字形集成测试。
 
 ## 项目结构
 
 ```text
 assets/
 ├── audio/                           # 7 份内嵌木质 Foley WAV 音效
+├── icons/hicolor/                   # 6 档 Linux hicolor PNG 应用图标（16/32/48/128/256/512）
 ├── packs/                           # 内置外置格式推箱子关卡包
 │   └── workshop_bonus.xsb           #   4 关 Workshop Bonus 扩展包 (.xsb)
 ├── svg/                             # 31 枚定制 SVG（4 枚木盒卡片含 game_sudoku.svg、12 枚顶栏图标、15 枚木刻图腾）
+├── icon.ico                         # 多分辨率 Windows 应用与安装器图标
 ├── icon.svg                         # 专属 1024×1024 方形木牌应用图标源文件
 ├── logo.svg                         # 矢量品牌图（保留用于 README / 横幅）
 ├── logo.icns                        # 标准 10 尺寸 macOS 应用图标包
-├── logic-wood-puzzle.desktop        # Linux 桌面入口文件
-└── screenshots/                     # 已验证的 release 构建实机截图
-    ├── home.png                     #   合集首页 (v0.5 日光桦木四卡 + 收藏册入口)
+├── logic-wood-puzzle.desktop        # Linux FreeDesktop 桌面入口（4 款游戏 + StartupWMClass）
+└── screenshots/                     # 已验证的 release 实机与浏览器截图
+    ├── home.png                     #   合集首页 (日光桦木四卡 + 收藏册入口)
     ├── home_walnut.png              #   合集首页 (深胡桃夜色)
     ├── collection.png               #   工坊收藏册 (4 区域印章地图)
     ├── tiling.png                   #   木块拼图 (Rotate/Flip buttons & 19-block tray)
     ├── memory.png                   #   记忆翻牌 (15 carved wooden nature totems)
     ├── sokoban.png                  #   推箱仓库 (carved wooden puppet & single-line toolbar)
-    └── sudoku.png                   #   木刻数独 (深胡桃 9×9 经典)
+    ├── sudoku.png                   #   木刻数独 (深胡桃 9×9 经典)
+    └── web_demo.png                 #   Web / WASM 零安装浏览器试玩 (Sunlit Craft Workshop)
+packaging/
+├── macos/
+│   └── entitlements.plist           # macOS 最小 Hardened Runtime 权限配置 (<dict/>)
+└── windows/
+    ├── installer.nsi                # Windows NSIS 安装脚本（保留 %APPDATA%\logic-wood-puzzle）
+    └── logic-wood-puzzle.wxs        # Windows WiX v4 MSI 定义（固定 UpgradeCode）
 scripts/
-├── build-macos-app.sh               # 未签名 macOS .app 打包脚本（icon.svg -> 10 尺寸 .icns，注入版本号）
-└── Info.plist.template              # macOS bundle 属性清单模板
+├── README.md                        # 构建、打包与签名脚本契约文档
+├── build-macos-app.sh               # macOS .app 打包脚本（单架构/通用、10 尺寸 .icns、注入版本号）
+├── package-macos-dmg.sh             # macOS DMG 打包、codesign/notarytool/stapler 与 --dry-run 校验
+├── Info.plist.template              # macOS bundle 属性清单模板 (v1.0.0)
+├── sign-windows.ps1                 # Windows Authenticode 双后端签名脚本 (signtool & Trusted Signing)
+├── build-linux-appimage.sh          # Linux AppImage 打包（锁定 linuxdeploy SHA-256 + 隔离 --smoke）
+└── build-web-demo.sh                # Web/WASM 离线构建与体积预算门禁脚本
+web/
+├── README.md                        # Web/WASM 架构决策、产物体积预算与本地预览指南
+├── index.html                       # 离线 Sunlit Craft Workshop 浏览器页面壳层
+├── style.css                        # 4 款工艺桌面材质 Web 调色板与样式
+├── app.js                           # 浏览器交互与 WASM C-ABI 胶水层（零外部 URL）
+├── .gitignore                       # 忽略 dist/、wasm/target/、wasm/Cargo.lock
+└── wasm/                            # 独立零依赖 Rust wasm32-unknown-unknown 引擎工作区
+    ├── Cargo.toml                   #   独立 [workspace] 配置（opt-level="z"、LTO、strip）
+    └── src/lib.rs                   #   4 款游戏求解器、死锁检测、C-ABI 导出与 11 个单测
 src/
 ├── main.rs                          # 应用入口、--smoke、字体加载、材质主题、四款插件注册
 ├── sound.rs                         # 7 份内嵌木质 Foley WAV 的懒启动常驻 rodio 音频线程
@@ -255,7 +306,7 @@ src/
     ├── svg_assets.rs                #   31 枚内嵌定制 SVG 资源 + 15 图腾双语 `TotemMeta`
     ├── home.rs                      #   四卡合集首页（纯本地化标题、材质切换器、收藏册入口、继续存档、顶层导航）
     ├── meta_hud.rs                  #   首页 Meta HUD、印章收藏册药丸、材质切换器、档位切换、持久化设置处理
-    ├── collection.rs                #   三页签工坊收藏册（`StampMap`、`Materials`、15 图腾 `Totems`）
+    ├── collection.rs                #   三页签工坊收藏册（`StampMap`、`Materials`、15 图腾 `Totems`，独立页签滚动 ID 隔离）
     ├── tiling.rs                    #   铺块视图（24 关阶梯/26 创意蓝图/每日种子/剪影蓝图编辑器/游玩）、求解器生命周期
     ├── memory.rs                    #   记忆翻牌视图（单人 + 双人同屏轮次木牌与胜者仪式）、真实 dt 计时
     ├── sokoban.rs                   #   推箱子视图（5 页签 54 关+自定义关卡包、紧凑工具栏、死锁/提示条）
@@ -263,6 +314,7 @@ src/
     └── draw.rs                      #   4 材质 Canvas 绘制（雕刻障碍木栓、自定义蓝图轮廓、记忆翻牌、推箱子、木刻数独棋盘）
 docs/
 ├── MASTER-SPEC.md                   # 主产品与设计规格（v0.3–v1.0 单一权威真相源）
+├── RELEASE-SIGNING.md               # v1.0 跨平台打包、签名、公证与 Web 静态部署运维手册
 ├── design-collection.md             # 合辑增量架构设计
 ├── user-guide.md                    # 玩家指南
 └── archive/                         # v0.3 之前归档历史设计文档
@@ -271,10 +323,11 @@ docs/
 ## 技术栈
 
 - **语言**：Rust（`1.87+`）
-- **GUI**：[iced](https://github.com/iced-rs/iced) 0.13（Elm Architecture，启用 `canvas`/`tokio`/`svg`，4 款定制工艺材质主题）
+- **桌面 GUI**：[iced](https://github.com/iced-rs/iced) 0.13（Elm Architecture，启用 `canvas`/`tokio`/`svg`，4 款定制工艺材质主题）
+- **Web 试玩**：独立零依赖纯 Rust `wasm32-unknown-unknown` 引擎（`web/wasm/`，gzip 后 `32.09 KiB`）+ 离线 HTML/CSS/JS 壳层
 - **渲染**：iced Canvas 程序化木质绘制 + 31 枚编译期嵌入定制 SVG（`assets/svg/`）
 - **音频**：[rodio](https://github.com/RustAudio/rodio) 0.19（常驻线程解码 7 份编译期嵌入木质 Foley WAV）
-- **测试**：[proptest](https://github.com/proptest-rs/proptest)（属性测试）+ 集成/回归套件
+- **测试**：[proptest](https://github.com/proptest-rs/proptest)（属性测试）+ 集成/回归套件（`507` 桌面 + `11` WASM 测试）
 - **架构**：Model-View-Update (Elm) + 四游戏 `GamePlugin` 注册表
 
 ## 许可证

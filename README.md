@@ -1,6 +1,8 @@
-# Logic Wood Puzzle
+# Logic Wood Puzzle (`v1.0.0`)
 
 English | [简体中文](README.zh-CN.md)
+
+> **Release `v1.0.0`** · Cross-platform Desktop (macOS / Windows / Linux) & Offline Zero-Install Web/WASM Demo · `507` Desktop + `11` WASM Tests Passing
 
 ## System Overview
 
@@ -33,8 +35,9 @@ flowchart LR
     - **Sokoban (`src/games/sokoban`)**: [`./src/games/sokoban/README.md`](./src/games/sokoban/README.md) — XSB parser (`boxes == goals`), 54 handcrafted 4-chapter levels (Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14) with lazy BFS par solver, external `.xsb`/`.txt`/`.json` level packs + bundled 4-level `assets/packs/workshop_bonus.xsb` (`pack.rs`), push/undo/redo, cycle-safe two-box / 2×2 freeze-deadlock detection, bounded BFS `SokobanHintProvider` (L1–L4), `SokobanDifficultyScorer`, keyboard/click `SokobanMessage` input, i18n, and `best_steps` helpers.
     - **Wood Sudoku (`src/games/sudoku`)**: [`./src/games/sudoku/README.md`](./src/games/sudoku/README.md) — 4×4 Starter (`2×2` boxes), 6×6 Artisan (`2×3` boxes), and 9×9 Classic (`3×3` boxes) wooden Sudoku with 18 curated unique-solution puzzles (`level.rs`), stack-allocated bitmask + MRV solver (`0.28ms` solve/verify, `solver.rs`), pencil notes with automatic peer pruning, lossless undo/redo, real-time conflict detection, `SudokuHintProvider` (L1–L4 + `DeadEnd`), `SudokuDifficultyScorer`, centered responsive `SudokuInput`, and zero-tofu bilingual `SudokuI18n`.
   - **Meta Layer (`src/meta`)**: [`./src/meta/README.md`](./src/meta/README.md) — `MetaState` (`ProgressionSink`), player `Profile` atomic Workshop Stamp Album & material-unlock persistence with corrupt quarantine, persisted user `Settings` (`settings.json`: `language`, `sound_enabled`, `tier`, `theme`, `material: DesktopMaterial`, atomic writes + `.corrupt` quarantine), populated 4-region `WorldMap::workshop_v05()` (56 levels spanning all 4 games, zero empty stubs), and `Registry`.
-  - **UI Shell & Canvas Renderer (`src/ui`)**: [`./src/ui/README.md`](./src/ui/README.md) — Screen-split `PuzzleApp` Elm shell (`mod.rs`, `theme.rs`, `svg_assets.rs`, `home.rs`, `meta_hud.rs`, `collection.rs`, `tiling.rs`, `memory.rs`, `sokoban.rs`, `sudoku.rs`, `draw.rs`; 102-variant `Message`, 4 live Craft Desktop Materials `SunlitBirch`/`WarmWalnut`/`SageFelt`/`HoneyCedar`, custom `text_input_style_mat`, 31 embedded bespoke SVGs, 4-card Home, 3-tab **Workshop Collection Book**, Tiling 24-stage / 26-blueprint / Daily Seed / **Silhouette Blueprint Editor**, Memory Solo + 2P Co-Play, Sokoban 5-tab 54-level & custom-pack selector, **Wood Sudoku** 3-size selector + tactile numpad + Victory Ceremony, zero-tofu glyph invariant, and background solver lifecycle).
-- **Build Scripts (`scripts`)**: [`./scripts/README.md`](./scripts/README.md) — macOS unsigned `.app` bundle builder (`build-macos-app.sh`, generating standard 10-size `assets/logo.icns` from square 1024×1024 `assets/icon.svg` with `--keep-aspect-ratio`, dynamic `Cargo.toml` version injection, and `EXIT` trap cleanup) and bundle manifest template (`Info.plist.template`).
+  - **UI Shell & Canvas Renderer (`src/ui`)**: [`./src/ui/README.md`](./src/ui/README.md) — Screen-split `PuzzleApp` Elm shell (`mod.rs`, `theme.rs`, `svg_assets.rs`, `home.rs`, `meta_hud.rs`, `collection.rs`, `tiling.rs`, `memory.rs`, `sokoban.rs`, `sudoku.rs`, `draw.rs`; 102-variant `Message`, 4 live Craft Desktop Materials `SunlitBirch`/`WarmWalnut`/`SageFelt`/`HoneyCedar`, custom `text_input_style_mat`, 31 embedded bespoke SVGs, 4-card Home, 3-tab **Workshop Collection Book** with isolated per-tab `scrollable::Id` scroll states, Tiling 24-stage / 26-blueprint / Daily Seed / **Silhouette Blueprint Editor**, Memory Solo + 2P Co-Play, Sokoban 5-tab 54-level & custom-pack selector, **Wood Sudoku** 3-size selector + tactile numpad + Victory Ceremony, zero-tofu glyph invariant, and background solver lifecycle).
+- **Web/WASM Browser Demo (`web`)**: [`./web/README.md`](./web/README.md) — Offline, zero-CDN browser demo powered by an isolated zero-dependency pure-Rust `wasm32-unknown-unknown` puzzle & solver crate (`web/wasm/`, `32.09 KiB` gzipped WASM / `59.26 KiB` core shell+WASM gzipped / `165.25 KiB` total bundle incl. 32 SVGs & 7 WAVs, all 4 games & 4 Craft Materials).
+- **Build, Packaging & Signing Scripts (`scripts` / `packaging`)**: [`./scripts/README.md`](./scripts/README.md) & [`./docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md) — Cross-platform `v1.0.0` release pipelines: macOS `.app` + signed/notarized `.dmg` (`build-macos-app.sh`, `package-macos-dmg.sh`, `Info.plist.template`, `packaging/macos/entitlements.plist`), Windows static-CRT NSIS/WiX installers + dual-backend Authenticode signing (`packaging/windows/installer.nsi`, `packaging/windows/logic-wood-puzzle.wxs`, `scripts/sign-windows.ps1`, `assets/icon.ico`), Linux `.deb` (`Recommends: fonts-noto-cjk` + 6 hicolor PNGs), AppImage (`build-linux-appimage.sh` with pinned `linuxdeploy` SHA-256) & `.rpm`, plus the Web/WASM demo builder (`build-web-demo.sh`).
 
 ## Global Invariants
 
@@ -49,23 +52,24 @@ flowchart LR
 - **Local User Data Directory Persistence** `[src/meta/state.rs:MetaState::data_dir]`, `[src/meta/profile.rs:write_atomic]`, `[src/meta/profile.rs:Profile::load]`, `[src/meta/settings.rs:Settings::load]`, `[src/games/tiling/persistence.rs:TilingState::save_game]`, `[src/games/tiling/blueprint_io.rs:export_blueprint_to_dir]`, `[src/ui/tiling.rs:PuzzleApp::mark_tutorial_done]`: Creates and atomically writes (sibling temp file + rename) JSON files under `<dirs::data_dir()>/logic-wood-puzzle/` (`profile.json`, `settings.json`, `best_times.json`, `best_steps.json`, `save.json`, `blueprints/<slug>.json`) plus the `tutorial_done` marker (honoring `meta.data_dir` so `None` performs zero disk I/O in tests). `Profile::load` and `Settings::load` quarantine corrupt/future-version files to `profile.json.corrupt` / `settings.json.corrupt`; `TilingState::load_game` deletes `save.json` upon successful load or renames invalid saves to `save.json.broken-<unix_ts>` and logs to stderr.
 - **Background Concurrency & Hardware I/O** `[src/ui/tiling.rs:PuzzleApp::spawn_solver_task]`, `[src/sound.rs:play]`, `[src/main.rs:load_cjk_font]`, `[src/main.rs:main]`: Spawns blocking Tiling solver jobs on Tokio's blocking pool, lazily spawns one persistent audio worker thread (`OnceLock<mpsc::Sender<SoundEffect>>`) decoding embedded wooden Foley WAVs to the default `rodio` output device, reads platform system font files (leaking the loaded CJK font buffer for process lifetime and registering its family name in GUI mode), and drives the OS window/event loop (except under `--smoke`, which prints to stdout and exits without writing to disk).
 - **System Clocks & Timers** `[src/meta/state.rs:MetaState::checkin_now]`, `[src/games/memory/state.rs:MemoryState::start_game]`, `[src/games/tiling/state.rs:TilingState::tick_timer]`, `[src/ui/mod.rs:PuzzleApp::subscription]`: Reads local calendar date (`chrono::Local`, with backwards-clock guard), wall clock (`SystemTime::now()`), and monotonic clock (`Instant::now()`), and registers periodic `iced` timer subscriptions (`16ms` for animations and active Memory Match rounds, `120ms` for solver spinner, `1s` for Tiling and Wood Sudoku gameplay ticks).
-- **Packaging & CI Pipelines** `[scripts/build-macos-app.sh]`, `[.github/workflows/ci.yml]`, `[.github/workflows/packaging.yml]`: `build-macos-app.sh` compiles into `target/release/`, replaces `target/release/bundle/osx/Logic Wood Puzzle.app`, injects `[package].version` from `Cargo.toml` into `Contents/Info.plist`, cleans temporary iconset dirs via an `EXIT` trap, and rebuilds standard 10-size `assets/logo.icns` from square `1024×1024` `assets/icon.svg` with `--keep-aspect-ratio`. CI runs a 3-OS `cargo clippy --all-targets -- -D warnings` + test matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`), and Linux RPM packaging reuses the built `.deb` artifact via `fpm` instead of rebuilding from source.
+- **Packaging & CI Pipelines** `[scripts/build-macos-app.sh]`, `[scripts/package-macos-dmg.sh]`, `[scripts/sign-windows.ps1]`, `[scripts/build-linux-appimage.sh]`, `[scripts/build-web-demo.sh]`, `[.github/workflows/ci.yml]`, `[.github/workflows/packaging.yml]`: macOS packaging compiles `target/release/bundle/osx/Logic Wood Puzzle.app` and `Logic-Wood-Puzzle-<version>-<arch>.dmg` (ad-hoc dry-run locally; Hardened Runtime + `notarytool`/`stapler` in CI on `v*` tags when Apple signing secrets are configured). Windows packaging builds static-CRT binaries (`+crt-static`), NSIS (`installer.nsi`) / WiX v4 MSI (`logic-wood-puzzle.wxs`) installers preserving `%APPDATA%\logic-wood-puzzle`, and runs `scripts/sign-windows.ps1` (`signtool.exe` or Azure Trusted Signing, `-DryRun` fallback). Linux packaging builds `.deb` (6 hicolor PNGs + scalable SVG + `.desktop` + `Recommends: fonts-noto-cjk`), AppImage (pinned `linuxdeploy` SHA-256), and `.rpm` (converted from `.deb` via `fpm`). CI runs a 3-OS Clippy + test matrix, shell syntax lint (`bash -n scripts/*.sh`), WASM unit tests + `wasm32` release build, and tag releases publish `SHA256SUMS.txt` alongside all installers and the Web/WASM bundle.
 
 ## System Verification
 
-- Tests: `cargo test` (**`506`** passing tests, `0` failed, `0` ignored)
+- Desktop tests: `cargo test` (**`507`** passing tests, `0` failed, `0` ignored)
+- WASM engine tests: `cargo test --manifest-path web/wasm/Cargo.toml` (**`11`** passing tests, `0` failed, `0` ignored)
 - Release solver perf budget: `cargo test --release -- perf_under_100ms_release` (`0.02s`, well under `< 100ms`; Wood Sudoku MRV solver runs in `0.28ms`)
-- Lint & format: `cargo clippy --all-targets -- -D warnings` (`0` warnings, 3-OS CI matrix) and `cargo fmt -- --check`
+- Lint & format: `cargo clippy --all-targets -- -D warnings` + `cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings` (`0` warnings), `cargo fmt -- --check`, and `bash -n scripts/*.sh`
 
 ## Screenshots
 
-| Collection Home (v0.5 Sunlit 4-Card) | Collection Home (Walnut) | Workshop Collection Book (Stamp Map) |
+| Collection Home (Sunlit 4-Card) | Collection Home (Walnut) | Workshop Collection Book (Stamp Map) |
 |:-:|:-:|:-:|
 | ![Collection Home](assets/screenshots/home.png) | ![Home Walnut](assets/screenshots/home_walnut.png) | ![Workshop Collection Book](assets/screenshots/collection.png) |
 | **Tiling Puzzle** | **Memory Match** | **Sokoban** |
 | ![Tiling Puzzle](assets/screenshots/tiling.png) | ![Memory Match](assets/screenshots/memory.png) | ![Sokoban](assets/screenshots/sokoban.png) |
-| **Wood Sudoku (9×9 Classic)** | | |
-| ![Wood Sudoku](assets/screenshots/sudoku.png) | | |
+| **Wood Sudoku (9×9 Classic)** | **Web / WASM Browser Demo (v1.0)** | |
+| ![Wood Sudoku](assets/screenshots/sudoku.png) | ![Web WASM Demo](assets/screenshots/web_demo.png) | |
 
 ## Games
 
@@ -102,13 +106,13 @@ Tactile wooden Sudoku — the collection's fourth game, achieving full `core::Ga
 - **Pencil notes & tactile controls**: toggleable Notes mode with automatic peer pruning, lossless undo/redo, real-time conflict highlight, keyboard navigation/input, and an on-screen wooden numpad (`1..=dim` + Notes + Erase)
 - **Free L1–L4 hints & `MetaDelta` Stamp Ceremony**: progressive hints (`SudokuHintProvider`) and full Workshop Stamp / star / material-unlock ceremony with one-click Next Level
 
-## Workshop Collection Book & Craft Meta (v0.5)
+## Workshop Collection Book & Craft Meta (v1.0)
 A privacy-first, zero-F2P cross-game Craft Meta layer (`ProgressionSink::complete_level`, free progressive hints, Workshop Stamp Album, unified 0–3★ records, `Sprout` / `Artisan` / `Master` tiers, and persisted `settings.json`) is wired across all four games and surfaced through the full-screen **Workshop Collection Book (`工坊收藏册`)**:
 - **Tab 1 — Stamp Map (`印章地图`)**: Visually renders all 4 populated `WorldMap::workshop_v05()` craft regions (**Sprout Grove** 12, **Artisan Valley** 16, **Master Peak** 16, **Craft Sanctuary** 12 — **56 levels** across Tiling, Memory, Sokoban, and Wood Sudoku) with live stamp medallions, star counters, craft-framed star gates, and 1-click level launch.
 - **Tab 2 — Materials (`桌面材质`)**: 2×2 craft gallery of all 4 tabletop skins (`SunlitBirch`, `WarmWalnut`, `SageFelt` at 6 stamps, `HoneyCedar` at 12 stamps) with 3-swatch bars and 1-click live equip persisted to `settings.json`.
 - **Tab 3 — Wood Totems (`木刻图腾`)**: 5×3 cabinet showcasing all **15 carved wooden nature totem SVGs** with bilingual craft notes and collection badges tied to Memory Match stamps.
 
-## Hint System & Full Cross-Game Trait Parity (LOG-8 + v0.5)
+## Hint System & Full Cross-Game Trait Parity (LOG-8 + v1.0)
 All four playable games implement `crate::core::GamePlugin`, `crate::core::Game`, `crate::core::HintProvider` (L1–L4), and `crate::core::DifficultyScorer` with zero `crate::ui` reverse dependencies under `src/games/`. Every game provides **free** tier-aware hints (`hint_cost == 0`, with `Tier::Master` disabling L3/L4 as a no-spoiler challenge mode) and unified star scoring (`star_from_hint_max`):
 - **Tiling Puzzle** (`TilingHintProvider`):
   - **L1 nudge** — highlight the most-constrained region (cheap heuristic, no solver)
@@ -124,7 +128,7 @@ All four playable games implement `crate::core::GamePlugin`, `crate::core::Game`
 
 Tiling, Sokoban, and Wood Sudoku hints re-solve from the player's current live state and cleanly report dead ends.
 
-## Visual System & Craft Desktop Materials (v0.5)
+## Visual System & Craft Desktop Materials (v1.0)
 Hand-drawn **Sunlit Craft Workshop** aesthetic (spec: [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md)) with **4 live Craft Desktop Material skins** switchable from both the Home Material Switcher and the Workshop Collection Book, persisted in `settings.json`:
 - **`SunlitBirch`** (default daytime warm linen & birch wood) and **`WarmWalnut`** (evening dark walnut) — unlocked out of the box
 - **`SageFelt`** (botanical sage-linen felt, unlocks at **6 Workshop stamps**) and **`HoneyCedar`** (warm glowing honey-cedar, unlocks at **12 Workshop stamps**)
@@ -205,38 +209,85 @@ cargo build --release
 .\target\release\logic-wood-puzzle.exe
 ```
 
+### Web / WASM Zero-Install Browser Demo
+
+Play all four wooden games in any modern browser with zero installation and zero external CDN calls (details in [`web/README.md`](./web/README.md)):
+
+```bash
+rustup target add wasm32-unknown-unknown
+./scripts/build-web-demo.sh
+python3 -m http.server -d web/dist 8080
+```
+
+- Pure-Rust `wasm32-unknown-unknown` engine (`web/wasm/`, zero `[dependencies]`): **`32.09 KiB`** gzipped WASM (`80.70 KiB` raw), **`59.26 KiB`** core shell + WASM gzipped, **`165.25 KiB`** total offline bundle including 32 SVGs & 7 wooden Foley WAVs.
+
+### Cross-Platform Packaging & Release Signing
+
+Full build, signing, notarization, and static-hosting runbook: [`docs/RELEASE-SIGNING.md`](./docs/RELEASE-SIGNING.md) & [`scripts/README.md`](./scripts/README.md).
+
+- **macOS (`.app` & `.dmg`)**: `./scripts/package-macos-dmg.sh --dry-run` (local ad-hoc signing + mounted `--smoke`; CI executes Apple Developer ID Hardened Runtime signing, `notarytool`, and `stapler` on `v*` tags when Apple secrets are configured).
+- **Windows (NSIS / WiX v4 MSI & Portable `.zip`)**: static-CRT builds (`+crt-static`) with `assets/icon.ico`, `packaging/windows/installer.nsi` & `packaging/windows/logic-wood-puzzle.wxs` (preserving `%APPDATA%\logic-wood-puzzle`), and dual-backend Authenticode signing via `scripts/sign-windows.ps1` (`signtool.exe` or Azure Trusted Signing, plus `-DryRun`).
+- **Linux (`.deb` / AppImage / `.rpm`)**: `cargo deb` (`assets/icons/hicolor/` 6-size PNGs + `Recommends: fonts-noto-cjk` with automatic English fallback when CJK fonts are absent), `./scripts/build-linux-appimage.sh` (pinned `linuxdeploy` SHA-256), and CI `.rpm` conversion via `fpm`.
+
 ## Testing
 
 ```bash
 cargo test
 cargo test --release -- perf_under_100ms_release
+cargo test --manifest-path web/wasm/Cargo.toml
+cargo clippy --all-targets -- -D warnings
+cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
+bash -n scripts/*.sh
 ```
 
-**506 tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS CI matrix; `perf_under_100ms_release` completes in `0.02s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full 4-game trait parity tests, Tiling 24-stage / 26-blueprint / Daily Seed / Silhouette Blueprint Editor JSON & solver tests, 54-level Sokoban & external pack parser tests, Memory 2P Co-Play tests, Wood Sudoku 4×4/6×6/9×9 unique-solution & MRV solver/hint tests, populated 4-region `WorldMap::workshop_v05()` & Workshop Collection Book tests, Craft Desktop Material unlock/persistence tests, canvas renderer & input tests, profile/settings persistence & audio tests, meta-layer regression suites, and cross-game victory & UI/no-tofu-glyph integration tests.
+**507 desktop tests** + **11 WASM engine tests** pass (`0` failed, `0` ignored, `0` clippy warnings across the 3-OS desktop + `wasm32` CI matrix; `perf_under_100ms_release` completes in `0.02s`) — unit tests, property tests ([proptest](https://github.com/proptest-rs/proptest)), full 4-game trait parity tests, Tiling 24-stage / 26-blueprint / Daily Seed / Silhouette Blueprint Editor JSON & solver tests, 54-level Sokoban & external pack parser tests, Memory 2P Co-Play tests, Wood Sudoku 4×4/6×6/9×9 unique-solution & MRV solver/hint tests, populated 4-region `WorldMap::workshop_v05()` & Workshop Collection Book (including per-tab scroll-ID isolation) tests, Craft Desktop Material unlock/persistence tests, pure-Rust WASM engine solver/deadlock/FFI tests, canvas renderer & input tests, profile/settings persistence & audio tests, meta-layer regression suites, and cross-game victory & UI/no-tofu-glyph integration tests.
 
 ## Project Structure
 
 ```text
 assets/
 ├── audio/                           # 7 embedded wooden Foley WAVs
+├── icons/hicolor/                   # 6-size Linux hicolor PNG app icons (16, 32, 48, 128, 256, 512)
 ├── packs/                           # Bundled external Sokoban level packs
 │   └── workshop_bonus.xsb           #   4-level Workshop Bonus pack (.xsb)
 ├── svg/                             # 31 bespoke SVGs (4 game boxes incl. game_sudoku.svg, 12 toolbar icons, 15 nature totems)
+├── icon.ico                         # Multi-resolution Windows app & installer icon
 ├── icon.svg                         # Dedicated 1024×1024 square wooden app icon source
 ├── logo.svg                         # Vector brand artwork (preserved for README/banners)
 ├── logo.icns                        # Standard 10-size macOS app icon bundle
-├── logic-wood-puzzle.desktop        # Linux desktop entry
-└── screenshots/                     # Verified release-build screenshots
-    ├── home.png                     #   Collection Home (v0.5 Sunlit Birch 4-Card + Collection Book pill)
+├── logic-wood-puzzle.desktop        # Linux FreeDesktop entry (4 games + StartupWMClass)
+└── screenshots/                     # Verified release-build & browser screenshots
+    ├── home.png                     #   Collection Home (Sunlit Birch 4-Card + Collection Book pill)
     ├── home_walnut.png              #   Collection Home (Warm Walnut)
     ├── collection.png               #   Workshop Collection Book (4-region Stamp Map)
     ├── tiling.png                   #   Tiling Puzzle (Rotate/Flip buttons & 19-block tray)
     ├── memory.png                   #   Memory Match (15 carved wooden nature totems)
     ├── sokoban.png                  #   Sokoban (carved wooden puppet & single-line toolbar)
-    └── sudoku.png                   #   Wood Sudoku (9×9 Classic on Warm Walnut)
+    ├── sudoku.png                   #   Wood Sudoku (9×9 Classic on Warm Walnut)
+    └── web_demo.png                 #   Web / WASM zero-install browser demo (Sunlit Craft Workshop)
+packaging/
+├── macos/
+│   └── entitlements.plist           # Minimal Hardened Runtime entitlements (<dict/>)
+└── windows/
+    ├── installer.nsi                # NSIS Windows installer (preserves %APPDATA%\logic-wood-puzzle)
+    └── logic-wood-puzzle.wxs        # WiX v4 MSI installer definition (fixed UpgradeCode)
 scripts/
-├── build-macos-app.sh               # Unsigned macOS .app packager (icon.svg -> 10-size .icns, Cargo.toml version)
-└── Info.plist.template              # macOS bundle plist template
+├── README.md                        # Build, packaging & signing script contracts
+├── build-macos-app.sh               # macOS .app packager (host/universal, 10-size .icns, Cargo.toml version)
+├── package-macos-dmg.sh             # macOS DMG builder, codesign/notarytool/stapler & --dry-run verifier
+├── Info.plist.template              # macOS bundle plist template (v1.0.0)
+├── sign-windows.ps1                 # Windows Authenticode signer (signtool.exe & Azure Trusted Signing, -DryRun)
+├── build-linux-appimage.sh          # Linux AppImage packager (pinned linuxdeploy SHA-256 + isolated --smoke)
+└── build-web-demo.sh                # Web/WASM release builder, offline bundler & payload budget gate
+web/
+├── README.md                        # Web/WASM architecture, payload budgets & local preview guide
+├── index.html                       # Offline Sunlit Craft Workshop browser shell
+├── style.css                        # 4-material Craft Desktop palettes for web
+├── app.js                           # Browser UI & WASM C-ABI glue (zero external URLs)
+├── .gitignore                       # Ignores dist/, wasm/target/, wasm/Cargo.lock
+└── wasm/                            # Isolated zero-dependency Rust wasm32-unknown-unknown engine
+    ├── Cargo.toml                   #   Standalone [workspace] crate (opt-level="z", LTO, strip)
+    └── src/lib.rs                   #   4-game solvers, deadlock detector, C-ABI exports & 11 unit tests
 src/
 ├── main.rs                          # App entry, --smoke CLI, font loading, material theme, 4-plugin registration
 ├── sound.rs                         # 7 embedded wooden Foley WAVs on a lazy persistent rodio worker thread
@@ -270,7 +321,7 @@ src/
     ├── svg_assets.rs                #   31 embedded bespoke SVGs + 15-totem bilingual `TotemMeta`
     ├── home.rs                      #   4-card Collection Home (localized titles, Material Switcher, Collection Book pill, Continue save)
     ├── meta_hud.rs                  #   Home Meta HUD, Stamp Album pill, Material Switcher, Tier switcher, persisted settings handlers
-    ├── collection.rs                #   3-tab Workshop Collection Book (`StampMap`, `Materials`, 15-totem `Totems`)
+    ├── collection.rs                #   3-tab Workshop Collection Book (`StampMap`, `Materials`, 15-totem `Totems`, isolated per-tab scroll IDs)
     ├── tiling.rs                    #   Tiling views (24 stages, 26 blueprints, Daily Seed, Silhouette Blueprint Editor, gameplay), solver lifecycle
     ├── memory.rs                    #   Memory Match views (Solo + 2P Co-Play turn plaque & winner ceremony), real-dt tick
     ├── sokoban.rs                   #   Sokoban views (5-tab 54-level & custom-pack selector, compact toolbar, deadlock/hint banner)
@@ -278,6 +329,7 @@ src/
     └── draw.rs                      #   4-material Canvas renderer (carved obstacle pegs, blueprint overlay, Memory grid, Sokoban diorama, Wood Sudoku board)
 docs/
 ├── MASTER-SPEC.md                   # Canonical product & design specification (v0.3–v1.0)
+├── RELEASE-SIGNING.md               # Cross-platform v1.0 packaging, signing, notarization & static web runbook
 ├── design-collection.md             # Collection-level incremental architecture
 ├── user-guide.md                    # Player user guide (zh-CN)
 └── archive/                         # Archived pre-v0.3 specs & historical design docs
@@ -286,10 +338,11 @@ docs/
 ## Tech Stack
 
 - **Language**: Rust (`1.87+`)
-- **GUI**: [iced](https://github.com/iced-rs/iced) 0.13 (Elm Architecture, `canvas` + `tokio` + `svg` features, 4 custom Craft Material themes)
+- **Desktop GUI**: [iced](https://github.com/iced-rs/iced) 0.13 (Elm Architecture, `canvas` + `tokio` + `svg` features, 4 custom Craft Material themes)
+- **Web Demo**: Isolated pure-Rust `wasm32-unknown-unknown` crate (`web/wasm/`, zero dependencies, `32.09 KiB` gzipped) + offline HTML/CSS/JS shell
 - **Rendering**: iced Canvas procedural wood renderer + 31 compile-time embedded bespoke SVGs (`assets/svg/`)
 - **Audio**: [rodio](https://github.com/RustAudio/rodio) 0.19 (7 compile-time embedded wooden Foley WAVs decoded on a lazy persistent worker thread)
-- **Testing**: [proptest](https://github.com/proptest-rs/proptest) (property testing) + integration/regression suites
+- **Testing**: [proptest](https://github.com/proptest-rs/proptest) (property testing) + integration/regression suites (`507` desktop + `11` WASM tests)
 - **Architecture**: Model-View-Update (Elm) with a 4-game `GamePlugin` registry
 
 ## License

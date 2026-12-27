@@ -1,6 +1,6 @@
 # Logic Wood Puzzle — 主产品与设计规格（MASTER-SPEC）
 
-> **状态**：单一权威真相源（Canonical Source of Truth），自 **v0.3「Sunlit Craft Workshop（阳光手作益智木盒）」** 起生效；**v0.4「内容厚度与工艺收藏」已于 2026-12-23 完成实机 GUI 验收**，**v0.5「工坊收藏册、木刻数独与蓝图创作」已于 2026-12-26 完成实机 GUI 验收**（见 §5.1、§6.6 与 §6.7）。
+> **状态**：单一权威真相源（Canonical Source of Truth），自 **v0.3「Sunlit Craft Workshop（阳光手作益智木盒）」** 起生效；**v0.4（2026-12-23）**、**v0.5（2026-12-26）** 与 **v1.0.0「跨平台签名分发与零门槛 Web/WASM 试玩」（2026-12-27）** 均已完成交付与验收（见 §5.1、§6.6、§6.7 与 §6.8）。
 > **文档语言策略**：遵循 `CLAUDE.md` 单语权威规则，正文以中文编写，所有代码标识符、文件路径、色值令牌与枚举名均使用精确英文。
 > **替代说明**：所有早期实体玩具、Liquid Glass、暗木重皮与 F2P 经济历史文档均已归档至 [`docs/archive/`](archive/README.md)，**不再作为开发或验收依据**。代码分层细节与玩家操作手册分别由 [`docs/design-collection.md`](design-collection.md) 和 [`docs/user-guide.md`](user-guide.md) 与本规格保持同步。
 
@@ -29,7 +29,7 @@
 
 ### 1.3 平台策略与当前核心品类
 
-- **平台锁定**：**Desktop-First（macOS / Windows / Linux）**，基于 Rust (`1.87+`) + `iced 0.13`（Elm Architecture）。全面打磨鼠标拖拽、键盘快捷键与桌面触屏/触控板人体工学；**不**强行用 `iced` 开发原生 iOS/Android 客户端（v1.0 阶段可追加 Web/WASM 试玩入口）。
+- **平台锁定**：**Desktop-First（macOS / Windows / Linux）**，基于 Rust (`1.87+`) + `iced 0.13`（Elm Architecture）。全面打磨鼠标拖拽、键盘快捷键与桌面触屏/触控板人体工学；**不**强行用 `iced` 开发原生 iOS/Android 客户端（v1.0 已追加零外部依赖纯 Rust `wasm32-unknown-unknown` 浏览器试玩入口，见 [`web/README.md`](../web/README.md)）。
 - **当前核心 4 款木质游戏（v0.5 全量 Trait 对齐：`GamePlugin` + `Game` + `HintProvider` + `DifficultyScorer`）**：
   1. **铺块拼图（Tiling Puzzle，旗舰核心）**：6×11 榉木底盘 + 19 块（11 类）莫兰迪实木积木，含阶梯闯关、全盘挑战、24 关 4 章多形态/带障碍阶梯棋盘（`Board.blocked`）、26 款 5 分类创意剪影蓝图、本地确定性每日种子挑战（v0.4）与**剪影蓝图编辑器**（`blueprint_io.rs`，支持实时求解器可解性验证、JSON 导出/导入与自定义蓝图拼摆，v0.5）。
   2. **记忆翻牌（Memory Match）**：15 款木刻自然图腾 SVG 卡片，4 档棋盘规模（4×3 / 4×4 / 6×4 / 6×5），兼具视觉审美与色盲安全；支持单人模式与本地双人同屏轮流模式（v0.4），15 枚图腾同步收录于工坊收藏册图鉴（v0.5）。
@@ -253,11 +253,13 @@
 | **一期 v0.3（✅ 已完成）** | **视觉、音效与交互换血**（「从开发工具变成真正的木质游戏」） | ① `ThemeMode::Sunlit`（默认）+ `ThemeMode::Walnut`（夜间）并持久化；② `src/ui/theme.rs` 全定制控件（**0 个默认 iced 蓝按钮**）；③ 3 款游戏全局居中自适应画布；④ 首页 3 张 SVG 木盒卡片 + 印章摘要（去除 `Lv.0`/金币/连签）；⑤ 推箱子木偶工匠 + 加固木箱 + 苔藓目标 + 关卡/`par` 显示；⑥ 记忆翻牌 15 款木刻图腾 SVG；⑦ 铺块去噪点、圆角木板接缝、凹槽托盘、屏幕内旋转/翻转按钮、取消 5 页教程拦截；⑧ 7 份真实木质 Foley WAV；⑨ 顶栏全局静音/返回/主题切换 + 通关 `MetaDelta` 仪式与下一关按钮；⑩ 重建 `assets/logo.svg` | 全部单测/clippy/fmt/性能门禁通过 + **通过 §6 四屏实机 GUI 视觉验收门禁** |
 | **二期 v0.4（✅ 已完成）** | **内容厚度与工艺收藏**（「从 15 分钟原型变成 3–5 小时耐玩作品」） | ① 铺块拼图：20+ 多形态/带障碍阶梯棋盘 + 25+ 精选创意剪影蓝图 + 本地确定性每日种子挑战（Daily Seed，零断签惩罚）；② 推箱子：48–60 关手工精选分章关卡包（补齐 `Intermediate` / `Advanced` 机制引导弧线），支持外置 XSB/JSON 关卡包；③ 记忆翻牌：本地双人轮流亲子/好友同屏模式（2-Player Local Co-Play）；④ 解锁桌面材质（`sage_felt`、`honey_cedar` 等）实装至画布皮肤切换器 | 三款核心游戏均具备 1–2 小时以上渐进可玩深度；全部新增关卡通过求解器可解性自动测试 |
 | **三期 v0.5（✅ 已完成）** | **工坊地图可视落地 + 第 4 款游戏数独 + 蓝图创作** | ① 落地可视化「工坊印章地图 / 收藏册」UI，正式承接 `WorldMap` 与材质/图鉴浏览；② 在前三款游戏达到 v0.4 厚度后上线第 4 款木质游戏 **Sudoku（4×4 启蒙 / 6×6 进阶 / 9×9 经典）**，完整接入 `GamePlugin`、`HintProvider`、`DifficultyScorer`；③ 铺块剪影蓝图编辑器（支持本地导出/导入分享） | 4 款游戏 Trait 全对齐；工坊地图无占位空区；数独求解器与提示满足响应与唯一解约束 |
-| **四期 v1.0（规划中）** | **跨平台签名分发与零门槛 Web 试玩** | ① 跨平台签名/公证正式包（macOS Notarized DMG、Windows 签名安装包、Linux `.deb` / AppImage）；② Web/WASM 试玩 Demo（面向浏览器用户的零安装体验与引流入口） | 三大桌面端开箱即用无安全拦截警告；WASM 试玩首屏加载流畅且核心玩法可完整体验 |
+| **四期 v1.0（✅ 2026-12-27 已交付）** | **跨平台签名分发与零门槛 Web 试玩** | ① 跨平台签名/公证与多形态分发管线（macOS `.app` + DMG + Hardened Runtime/`notarytool`/`stapler` 管线、Windows NSIS/WiX + 静态 CRT + `sign-windows.ps1` 双后端 Authenticode 签名、Linux `.deb` 含 6 档 hicolor PNG 与 `fonts-noto-cjk` 推荐 / AppImage / `.rpm`）；② 收藏册三页签独立滚动隔离修复；③ 纯 Rust `wasm32-unknown-unknown` 零外部依赖离线 Web/WASM 试玩 Demo（4 款游戏 + 4 种材质，32.09 KiB gzipped WASM） | 本地 macOS ad-hoc 干跑验签/挂载 `--smoke` 与打包 `.app` 实机 GUI 验收通过、Chromium 零报错实测通过、桌面+WASM 全门禁与零配置污染通过；Apple Developer ID 公证与 Windows Authenticode 商业签名已就绪于 GitHub Actions（配置 Secrets 后按 `v*` 标签自动执行，见 [`docs/RELEASE-SIGNING.md`](RELEASE-SIGNING.md)） |
 
 > **v0.4 状态（2026-12-23）：✅ 已完成并通过实机验收。** 四项交付全部落地并超出规格下限：① 铺块 24 关 4 章带障碍阶梯（`src/games/tiling/stages.rs` + `Board.blocked`）、26 款 5 分类创意蓝图（`creative.rs`）与本地确定性每日种子（`daily.rs`，零断签惩罚）；② 推箱子 54 关 4 章（Intro 12 / Beginner 14 / Intermediate 14 / Advanced 14）+ 外置 `.xsb`/`.txt`/`.json` 关卡包（`src/games/sokoban/pack.rs`，内置 4 关 `assets/packs/workshop_bonus.xsb`）；③ 记忆翻牌本地双人同屏（轮次木牌、配对奖励回合、P1/P2 计分与胜者仪式）；④ 4 款桌面材质切换器（`SageFelt` 6 印章、`HoneyCedar` 12 印章）持久化至 `settings.json`。工程门禁：`447/447` 测试通过、`0` clippy 警告、release 求解 `0.02s`。实机记录见 §6.6。
 >
 > **v0.5 状态（2026-12-26）：✅ 已完成并通过实机验收。** 四项交付全部落地：① **4 卡木盒首页 + 三页签「工坊收藏册」**（`src/ui/collection.rs` 正式承接 `WorldMap::workshop_v05()` 全部 4 个非空区域 / 56 关、4 款桌面材质画廊与 15 枚木刻自然图腾展柜，零占位空区、零 F2P 文案）；② **木刻数独（Wood Sudoku）**（`src/games/sudoku/` + `src/ui/sudoku.rs` + `assets/svg/game_sudoku.svg`，支持 4×4/6×6/9×9 共 18 关唯一解谜题、`0.28ms` 位图+MRV 求解器、草稿笔记、免费 L1–L4 提示、`MetaDelta` 印章仪式，全量实现 `GamePlugin`/`Game`/`HintProvider`/`DifficultyScorer`）；③ **铺块剪影蓝图编辑器**（`src/games/tiling/blueprint_io.rs` + `src/ui/tiling.rs`，交互式 6×11 网格、实时求解器可解性验证、版本化 JSON 导出/导入与金色剪影引导拼摆，新增木质 `text_input_style_mat`）；④ **v0.4 遗留微修**（推箱子外部关卡包路径与格式提示拆分为两行整齐堆叠）。工程门禁：`506/506` 测试通过、`0` clippy 警告、release 求解 `0.02s`、`0` 阻断缺陷、`0` 真实配置目录变更。实机记录见 §6.7。
+>
+> **v1.0 状态（2026-12-27）：✅ 2026-12-27 已交付并通过本地干跑与实机/浏览器验收。** 核心交付全部落地：① **跨平台打包与签名发布管线**（`Cargo.toml` 升级至 `1.0.0`，新增 macOS `.app`/DMG + `packaging/macos/entitlements.plist` + `scripts/package-macos-dmg.sh`、Windows NSIS/WiX v4 + `assets/icon.ico` + `scripts/sign-windows.ps1`、Linux `.deb` 6 档 hicolor PNG + `fonts-noto-cjk` 推荐 / `scripts/build-linux-appimage.sh` / `.rpm`、CI/Release 校验和与 [`docs/RELEASE-SIGNING.md`](RELEASE-SIGNING.md) 运维手册）；② **收藏册三页签滚动隔离修复**（`src/ui/collection.rs` 分配独立 `CollectionTab::scrollable_id()` 与固定槽位并经打包 `.app` 实机 GUI 验证）；③ **零安装离线 Web/WASM 试玩 Demo**（`web/wasm/` 纯 Rust `wasm32-unknown-unknown` 零依赖引擎 + `web/` Sunlit Craft Workshop 浏览器壳层 + `scripts/build-web-demo.sh`，Chromium 零报错实测覆盖全部 4 款游戏与 4 种材质）。本地环境已完成 macOS ad-hoc 干跑验签与挂载 `--smoke`；Apple Developer ID `notarytool`/`stapler` 公证与 Windows Authenticode 商业签名将在配置 GitHub Actions Secrets 后于 `v*` 标签发版时自动执行。详录见 §6.8。
 
 ### 5.2 架构不变量与工程门禁（长期坚守）
 
@@ -362,4 +364,23 @@
 - [x] **推箱子外部关卡包路径微修（v0.4 遗留收尾）**：`外部关卡包` 页签中 `关卡包目录: <path>` 与 `支持格式: .xsb / .txt / .json` 分两行整齐堆叠，彻底消除中文换行截断（`支\n持`）。
 - [x] **工程门禁、非阻断观察项与零污染**：
   - `cargo fmt -- --check`、`cargo clippy --all-targets -- -D warnings`（`0` 警告）、`cargo test`（`506/506` 通过）、`perf_under_100ms_release`（`0.02s`）、`--smoke` 全部通过；门禁与实机 QA 执行前后真实配置目录 `~/Library/Application Support/logic-wood-puzzle/` 5 个文件 SHA-256 与时间戳 **0 变更**。
-  - **非阻断轻度体验观察项（1 项，透明留痕）**：`src/ui/collection.rs` 中 `StampMap` 与 `Totems` 两个滚动区域共用 `iced` 默认未命名 `scrollable` 状态，若在「印章地图」向下滚动后直接切至「木刻图腾」，后者初始会保留滚动偏移量（手动回滚即可恢复；后续版本为每个 `CollectionTab` 分配独立 `scrollable::Id` 即可根除）。
+  - **非阻断轻度体验观察项（1 项，透明留痕，已于 v1.0 根治）**：`src/ui/collection.rs` 中 `StampMap` 与 `Totems` 两个滚动区域在 v0.5 时共用 `iced` 默认未命名 `scrollable` 状态，若在「印章地图」向下滚动后直接切至「木刻图腾」，后者初始会保留滚动偏移量；已于 **v1.0** 为 3 个 `CollectionTab` 分配独立 `scrollable::Id` 与固定槽位并经打包 `.app` 实机验证修复（见 §6.8）。
+
+### 6.8 v1.0 跨平台打包、收藏册滚动修复与 Web/WASM 试玩实测验收记录（2026-12-27）
+
+本阶段围绕正式 `v1.0.0` 发版基础设施、v0.5 遗留滚动状态修复与浏览器零安装试玩完成实测验收，所有本地干跑验证与 CI 凭据门控签名边界均如实记录：
+
+- [x] **macOS v1.0.0 `.app` + DMG 干跑验收与收藏册三页签滚动隔离实机验证**：
+  - `./scripts/package-macos-dmg.sh --dry-run` 产出 `Logic Wood Puzzle.app`（`CFBundleShortVersionString` / `CFBundleVersion` 均注入 `1.0.0`）与压缩 UDZO 镜像 `Logic-Wood-Puzzle-1.0.0-arm64.dmg`（`6.41 MiB`，含 `/Applications` 软链）；完成 ad-hoc 签名并严格通过 `codesign --verify --deep --strict --verbose=2`，只读挂载 DMG 在隔离 `HOME` 下执行 `--smoke` 通过并干净卸载。
+  - 在隔离 `HOME=/tmp/logic-wood-qa-v10-home` 下实机启动已打包的 `target/release/bundle/osx/Logic Wood Puzzle.app/Contents/MacOS/logic-wood-puzzle`（`1000×672`，零崩溃、零豆腐块），实测「工坊收藏册」三页签独立滚动隔离修复（`src/ui/collection.rs` 为 `StampMap`/`Materials`/`Totems` 分配独立 `CollectionTab::scrollable_id()` 并采用独立固定槽位避免 `iced 0.13` 跨页签继承滚动偏移）：将 `印章地图` 滚至视口中下部（`v10_collection_map_scrolled.png`）后直接点击切换至 `木刻图腾`，滚动条立即归顶（`y = 0`，`v10_collection_totems_top.png`，首行提示与首排 5 枚图腾完全无裁剪）；切换至 `桌面材质` 顶对齐呈现 2×2 全部 4 款材质（`v10_collection_materials_top.png`）。
+  - **商业证书签名边界透明说明**：本地无商业签名证书，Apple Developer ID `codesign --options runtime` + `xcrun notarytool submit --wait` + `xcrun stapler staple` 公证与 Windows Authenticode 签名均已接入 `.github/workflows/packaging.yml`，在配置仓库 Secrets 后随 `v*` 标签自动执行（完整运维与 Gatekeeper 核对清单见 [`docs/RELEASE-SIGNING.md`](RELEASE-SIGNING.md)）。
+- [x] **Windows（NSIS / WiX）与 Linux（`.deb` / AppImage / `.rpm`）分发管线**：
+  - **Windows**：新增多分辨率 `assets/icon.ico`、NSIS 安装脚本 `packaging/windows/installer.nsi`、WiX v4 MSI 定义 `packaging/windows/logic-wood-puzzle.wxs`（固定 `UpgradeCode`，覆盖升级与卸载均明确保留 `%APPDATA%\logic-wood-puzzle`）以及支持 `signtool.exe`（PFX / 证书库 + RFC 3161 时间戳）与 Azure Trusted Signing 双后端的 `scripts/sign-windows.ps1`（含 `-DryRun` 校验）；CI 启用 `RUSTFLAGS="-C target-feature=+crt-static"` 免除 VC++ Redistributable 依赖。
+  - **Linux**：新增 6 档 hicolor PNG 图标（`assets/icons/hicolor/{16,32,48,128,256,512}.png`）、完善 `assets/logic-wood-puzzle.desktop`（含 4 款游戏关键词与 `StartupWMClass`，CI 以 `desktop-file-validate` 校验）；`Cargo.toml` `[package.metadata.deb]` 打包全量图标与元数据并声明 `Recommends: fonts-noto-cjk`（无 CJK 字体时自动优雅回退英文）；新增 `scripts/build-linux-appimage.sh`（锁定 `linuxdeploy` `1-alpha-20251107-1` SHA-256 校验与隔离 `--smoke`）；`.rpm` 由 CI 通过 `fpm` 复用 `.deb` 产物转换并映射原生依赖；发版作业统一生成 `SHA256SUMS.txt`。
+- [x] **Web / WASM 零安装离线浏览器试玩 Demo（Chromium 实测通过）**：
+  - 新增独立零依赖纯 Rust 工作区 `web/wasm/`（`wasm32-unknown-unknown` 紧凑 C-ABI 引擎，覆盖木刻数独 4×4/6×6/9×9 MRV 求解、推箱子 4 关冻结死锁检测与有界 BFS、铺块拼图 3 关含木钉障碍 `u128` 位图回溯求解、记忆翻牌 4×3/4×4 确定性洗牌单/双人模式）与离线 Sunlit Craft Workshop 壳层（`web/{index.html,style.css,app.js}` + `./scripts/build-web-demo.sh`，见 [`web/README.md`](../web/README.md)）。
+  - 实测产物体积远低于预算：`logic_wood_wasm.wasm` gzip 后 **`32.09 KiB`**（原始 `80.70 KiB`，预算 `< 120 KiB`），核心壳层 + WASM gzip 后 **`59.26 KiB`**（预算 `< 250 KiB`），完整离线目录 `web/dist/`（含 32 枚 SVG 与 7 份木质 Foley WAV）gzip 后 **`165.25 KiB`**，外部 URL / CDN 引用严格为 **`0`**。
+  - 在 Chromium 实机浏览器完成端到端验收：`0` 条控制台错误、`0` 个失败网络请求，4 款游戏均可实时交互求解与通关，4 款桌面材质（`SunlitBirch`/`WarmWalnut`/`SageFelt`/`HoneyCedar`）即时换肤无误，验证截图已存档至 `assets/screenshots/web_demo.png`。
+- [x] **最终工程门禁与 SHA-256 零配置污染证明**：
+  - `cargo fmt -- --check`、`cargo clippy --all-targets --offline -- -D warnings`（`0` 警告）、`cargo test --offline`（**`507/507`** 通过，新增收藏册独立 `scrollable::Id` 回归测试）、`cargo test --release --offline -- perf_under_100ms_release`（实测 `0.02s`，`≤ 0.03s`，远低于 `< 100ms` 预算）、`cargo run --offline -- --smoke`、`cargo test --manifest-path web/wasm/Cargo.toml`（**`11/11`** 通过）、`cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`（`0` 警告）、`bash -n scripts/*.sh` 全部通过。
+  - 全部门禁与打包/实机 QA 执行前后，真实配置目录 `~/Library/Application Support/logic-wood-puzzle/` 内全部 5 个文件（`best_steps.json`、`best_times.json`、`profile.json`、`save.json`、`tutorial_done`）`ls -laT` 与 `shasum -a 256` 摘要逐字节一致（**0 变更**）。
