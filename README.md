@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 **A warm, 100% offline wooden puzzle box — four classic logic games in one native desktop app and a zero-install WebAssembly demo. No ads, no accounts, no paywalls.**
 
+> **[Play Online Now (Zero-Install Web/WASM Demo) →](https://pengxianghao21.github.io/logic-wood-puzzle/)** · **[Download Desktop App →](https://github.com/pengxianghao21/logic-wood-puzzle/releases)**
+
 ![Logic Wood Puzzle — Sunlit Craft Workshop Home](assets/screenshots/home.png)
 
 | Tiling Puzzle | Memory Match | Sokoban | Wood Sudoku |
@@ -20,9 +22,13 @@ English | [简体中文](README.zh-CN.md)
 
 ## Quick Start
 
-### Option 1: Download Prebuilt Desktop App (Recommended)
+### Option 1: Play Online Instantly (Zero Install)
 
-Download the latest package for your OS from [GitHub Releases](https://github.com/pengxianghao21/logic-wood-puzzle/releases):
+Open **[https://pengxianghao21.github.io/logic-wood-puzzle/](https://pengxianghao21.github.io/logic-wood-puzzle/)** in any modern browser — runs 100% locally via pure-Rust WebAssembly (`~165 KiB` gzipped, zero trackers, works offline after load).
+
+### Option 2: Download Prebuilt Desktop App (Full Experience)
+
+Download the latest native package from [GitHub Releases](https://github.com/pengxianghao21/logic-wood-puzzle/releases) for all 120+ desktop stages, the Silhouette Blueprint Editor, external Sokoban packs, and local saves:
 
 - **macOS**: `Logic-Wood-Puzzle-<version>-arm64.dmg` (or `.app.zip`)
 - **Windows**: `Logic-Wood-Puzzle-<version>-x86_64-setup.exe` (installer) or portable `.zip` (no VC++ Redistributable needed)
@@ -30,7 +36,7 @@ Download the latest package for your OS from [GitHub Releases](https://github.co
 
 > **First-launch note**: Community builds do not carry paid Apple/Microsoft signing certificates yet. On macOS, right-click the app and choose **Open** (or allow in *System Settings → Privacy & Security*). On Windows SmartScreen, click **More info → Run anyway**.
 
-### Option 2: Run Locally from Source
+### Option 3: Build & Run Locally from Source
 
 Requires **Rust 1.87+**.
 
@@ -48,17 +54,13 @@ sudo apt install fonts-noto-cjk   # optional; auto-falls back to English without
 cargo run --release
 ```
 
-### Option 3: Zero-Install Browser Demo (Web / WASM)
-
-Run the offline WebAssembly version locally with zero external network requests:
+To build and preview the Web/WASM demo locally instead:
 
 ```bash
 rustup target add wasm32-unknown-unknown
 ./scripts/build-web-demo.sh
 python3 -m http.server -d web/dist 8080
 ```
-
-Then open `http://127.0.0.1:8080/` in your browser.
 
 ---
 

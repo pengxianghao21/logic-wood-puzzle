@@ -4,6 +4,8 @@
 
 **一款温暖、纯离线、零广告的木质益智游戏合集 —— 把 4 款经典木盒逻辑游戏装进跨平台桌面端与零安装浏览器试玩版。不联网、不弹窗、不锁体力。**
 
+> **[立即在线试玩（浏览器零安装 Web/WASM 版）→](https://pengxianghao21.github.io/logic-wood-puzzle/)** · **[下载桌面完整版 →](https://github.com/pengxianghao21/logic-wood-puzzle/releases)**
+
 ![逻辑木拼 — 日光手作工坊首页](assets/screenshots/home.png)
 
 | 木块拼图 | 记忆翻牌 | 推箱仓库 | 木刻数独 |
@@ -20,9 +22,13 @@
 
 ## 快速开始
 
-### 方式一：直接下载桌面版（推荐）
+### 方式一：打开浏览器立即在线试玩（零安装）
 
-前往 [GitHub Releases](https://github.com/pengxianghao21/logic-wood-puzzle/releases) 下载对应系统的安装包：
+直接访问 **[https://pengxianghao21.github.io/logic-wood-puzzle/](https://pengxianghao21.github.io/logic-wood-puzzle/)** —— 纯 Rust WebAssembly 在本地浏览器运行（全包 gzip 后约 `165 KiB`、零追踪、加载后离线可玩）。
+
+### 方式二：下载桌面完整版（推荐完整体验）
+
+前往 [GitHub Releases](https://github.com/pengxianghao21/logic-wood-puzzle/releases) 下载原生客户端，解锁全部 120+ 桌面关卡、剪影蓝图编辑器、外部推箱关卡包与本地持久化存档：
 
 - **macOS**：`Logic-Wood-Puzzle-<version>-arm64.dmg`（或 `.app.zip`）
 - **Windows**：`Logic-Wood-Puzzle-<version>-x86_64-setup.exe` 安装包，或免安装便携 `.zip`（静态链接 CRT，无需另装 VC++ 运行库）
@@ -30,7 +36,7 @@
 
 > **首次打开提示**：开源构建暂未购买付费商业签名证书。macOS 首次打开请右键应用选「打开」（或在 *系统设置 → 隐私与安全性* 中允许）；Windows 遇到 SmartScreen 提示时点击「更多信息 → 仍要运行」。
 
-### 方式二：本地从源码运行
+### 方式三：本地从源码运行
 
 需要 **Rust 1.87+** 环境：
 
@@ -48,17 +54,13 @@ sudo apt install fonts-noto-cjk   # 可选；无中文字体时自动回退为�
 cargo run --release
 ```
 
-### 方式三：浏览器零安装试玩（Web / WASM）
-
-在本地一键构建并预览纯离线 WebAssembly 试玩版：
+如需在本地构建并预览 Web/WASM 试玩版：
 
 ```bash
 rustup target add wasm32-unknown-unknown
 ./scripts/build-web-demo.sh
 python3 -m http.server -d web/dist 8080
 ```
-
-随后在浏览器打开 `http://127.0.0.1:8080/` 即可游玩。
 
 ---
 

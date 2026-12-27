@@ -6,7 +6,7 @@
 #   ./scripts/deploy-web-aliyun.sh [--skip-build]
 #
 # Optional environment overrides:
-#   ALIYUN_BIN=/Users/pengxianghao/.local/bin/aliyun
+#   ALIYUN_BIN=$HOME/.local/bin/aliyun
 #   ALIYUN_REGION=cn-beijing
 #   ALIYUN_SWAS_INSTANCE_ID=<instance-id>   # auto-detected if single running instance
 #   WEB_ROOT=/var/www/logic-wood-puzzle
