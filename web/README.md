@@ -2,6 +2,9 @@
 
 Offline, zero-CDN, zero-external-dependency browser demo of **Logic Wood Puzzle** (*Sunlit Craft Workshop* edition), powered live by a pure-Rust `wasm32-unknown-unknown` solver and puzzle engine.
 
+- **Live Online Demo (GitHub Pages HTTPS)**: https://pengxianghao21.github.io/logic-wood-puzzle/
+- **UX & Gameplay Invariants**: Follows `P1–P6` in [`AGENTS.md`](../AGENTS.md) (in-hand piece orientation + entity-cell magnetic snap + dual drag/click + distinct wood seams, persistent-DOM 3D Memory flips + click-through mismatch + Hint, direct Sokoban canvas click/swipe + recoverable reset, Sudoku auto peer-note pruning + L1/L2/L3 hints, clickable Stamp Album, unified `Esc` stack, and single-screen `390×844` mobile ergonomics).
+
 ## Quick Start (Local Build & Preview)
 
 Prerequisites:
@@ -39,12 +42,12 @@ Measured via `./scripts/build-web-demo.sh`:
 
 | Artifact | Raw Size | `gzip -9` Size | Budget |
 | --- | ---: | ---: | --- |
-| `logic_wood_wasm.wasm` | 82,633 B (80.70 KB) | **32,858 B (32.09 KB)** | `< 120 KB` |
-| `index.html` | 19,145 B (18.70 KB) | 3,747 B (3.66 KB) | — |
-| `style.css` | 29,681 B (28.99 KB) | 5,748 B (5.61 KB) | — |
-| `app.js` | 76,321 B (74.53 KB) | 18,331 B (17.90 KB) | — |
-| **Core Shell + WASM** | **207,780 B (202.91 KB)** | **60,684 B (59.26 KB)** | **`< 250 KB`** |
-| Total Bundle (`web/dist/`, incl. 32 SVGs + 7 WAVs) | 349,817 B (341.62 KB) | 169,217 B (165.25 KB) | 100% offline |
+| `logic_wood_wasm.wasm` | 82,760 B (80.82 KB) | **32,887 B (32.12 KB)** | `< 120 KB` |
+| `index.html` | 21,945 B (21.43 KB) | 4,179 B (4.08 KB) | — |
+| `style.css` | 38,371 B (37.47 KB) | 7,277 B (7.11 KB) | — |
+| `app.js` | 114,242 B (111.56 KB) | 26,465 B (25.84 KB) | — |
+| **Core Shell + WASM** | **257,318 B (251.29 KB)** | **70,808 B (69.15 KB)** | **`< 250 KB`** |
+| Total Bundle (`web/dist/`, incl. 32 SVGs + 7 WAVs) | 399,355 B (390.00 KB) | 179,341 B (175.14 KB) | 100% offline |
 
 ## Running Tests & Lints
 

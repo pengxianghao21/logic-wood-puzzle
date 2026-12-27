@@ -36,6 +36,17 @@
   3. **推箱子（Sokoban）**：手绘木偶工匠角色 + 十字木条加固木箱 + 苔藓目标槽，XSB 关卡解析 + BFS `par` 与实时死锁检测；54 关 4 章手工关卡 + 外置 `.xsb`/`.txt`/`.json` 关卡包（v0.4）。
   4. **木刻数独（Wood Sudoku，v0.5 上线）**：4×4 启蒙（`2×2` 宫）/ 6×6 进阶（`2×3` 宫）/ 9×9 经典（`3×3` 宫）三档共 18 关唯一解谜题，`0.28ms` 栈定位图 + MRV 求解器，支持草稿笔记（自动同步清除同行/列/宫候选）、撤销/重做、冲突即时高亮、免费 L1–L4 渐进提示与 `MetaDelta` 印章通关仪式。
 
+### 1.4 核心游玩与交互设计铁律（P1–P6，已同步锁定于 `AGENTS.md`）
+
+为防止桌面端与 Web/WASM 在线版在长期维护中把「底层数据结构」泄漏为「反常识交互」，全项目（`src/` 与 `web/`）所有玩法交互必须遵循从 Don Norman（《设计心理学》）、Celia Hodent（《玩家大脑》）、Jesse Schell（《游戏设计艺术》）、Steve Swink（《游戏手感》）与 Scott Kim / GMTK 提炼的 6 条硬约束——**只保留逻辑推理本身的思考乐趣，清零对抗界面的意外阻力**：
+
+1. **P1 · 手中塑形，再落盘面（In-Hand Manipulation Before Placement）**：木块须先在玩家「手中操作台」或半空跟手虚影中自由旋转/翻转（支持就近按钮、滚轮、右键、`R`/`F`），绝不可要求玩家先找空盘面试转，亦不可因光标离开盘面丢失当前朝向。
+2. **P2 · 直接操纵与实体格磁吸（Direct Manipulation & Magnetic Snap）**：玩家直接对棋盘对象操作（拼图拖拽+点选双模式、推箱子直点棋盘/直线寻路/触控轻滑、数独直点格输入）；拼图落子必须按**实体格覆盖与质心最近合法凹槽**磁吸贴合，**严禁**仅用包围盒左上角 `(0, 0)` 锚点（会导致 `_|` 等左上角为空且被占的凹槽物理上无法放入）。
+3. **P3 · 物理分界与格式塔清晰度（Physical Seam & Gestalt Clarity）**：每块木头是独立物理实体——同块内部接缝平滑融合，相邻异块（即便同色）必须保留清晰凹槽木缝；非法放置预览须完整钳制在盘面内展示全轮廓并标红实际碰撞格（`×`），禁止越界裁剪为残缺单格。
+4. **P4 · 动作连续性与零人造卡顿（Continuous Motion & Zero Dead-Locks）**：维护物体恒常性——记忆翻牌须原地切换持久化卡片 DOM 类名以触发真实 CSS 3D 翻转（禁止游玩中途 `innerHTML = ""` 重建瞬切）、失配期点击第 3 张牌立即翻回旧对响应新点击、暗牌对无障碍树隐藏图腾名；推箱子步进带轻快滑行插值。
+5. **P5 · 跨游戏一致与无惧试错（Cross-Game Consistency & Fearless Reversibility）**：4 款游戏统一提供免费渐进提示（数独严格走 L1 聚焦 → L2 候选高亮 → L3 填入，不跳阶）；**所有重置必须先压入撤销栈**以支持一键恢复，推箱子禁用裸按 `R` 重置（改 `Shift+R` 防与拼图旋转冲突）；统一 `Esc` 状态栈（胜利窗 → 浮层 → 取消选中/拖拽 → 回首页）与 `Ctrl/Cmd+Z` / `Shift+Z` 撤销重做；禁止无交互能力的虚假按钮示能。
+6. **P6 · 低认知负荷与单屏工效（Low Cognitive Workload & Ergonomics）**：机械记账由引擎代劳（数独填数自动清理同行/列/宫草稿、数字盘显示剩余计数与填满灰显 `✓`）；移动端（`390×844`）棋盘 + 手中操作台 + 横排木块条同屏可见且零页面横向溢出（CSS Grid 轨道严格使用 `minmax(0, 1fr)` 与 `min-width: 0`）。
+
 ---
 
 ## 2. 视觉令牌系统（Visual Token System — `src/ui/theme.rs`）
@@ -384,3 +395,14 @@
 - [x] **最终工程门禁与 SHA-256 零配置污染证明**：
   - `cargo fmt -- --check`、`cargo clippy --all-targets --offline -- -D warnings`（`0` 警告）、`cargo test --offline`（**`507/507`** 通过，新增收藏册独立 `scrollable::Id` 回归测试）、`cargo test --release --offline -- perf_under_100ms_release`（实测 `0.02s`，`≤ 0.03s`，远低于 `< 100ms` 预算）、`cargo run --offline -- --smoke`、`cargo test --manifest-path web/wasm/Cargo.toml`（**`11/11`** 通过）、`cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`（`0` 警告）、`bash -n scripts/*.sh` 全部通过。
   - 全部门禁与打包/实机 QA 执行前后，真实配置目录 `~/Library/Application Support/logic-wood-puzzle/` 内全部 5 个文件（`best_steps.json`、`best_times.json`、`profile.json`、`save.json`、`tutorial_done`）`ls -laT` 与 `shasum -a 256` 摘要逐字节一致（**0 变更**）。
+
+### 6.9 v1.0.1 正式发版、GitHub Pages 迁移与在线版 Wave 1–3 交互重塑验收记录（2026-12-27）
+
+- [x] **跨平台正式发版 `v1.0.1`**：修复 Rust `1.101` Clippy 规则与 Linux AppImage 相对 `--output` 路径问题，完成 `v1.0.1` 全平台 8/8 打包作业与 GitHub Release 自动发布（含 macOS `.dmg`/`.app.zip`、Windows `setup.exe`/`.zip`、Linux `.deb`/`.AppImage`/`.rpm`、Web Demo `.tar.gz` 与 `SHA256SUMS.txt`）。
+- [x] **公开仓库与 GitHub Pages HTTPS 托管**：完成全仓库与历史提交敏感信息零泄漏审计后公开仓库，启用 GitHub Actions Pages 托管（`https://pengxianghao21.github.io/logic-wood-puzzle/`，强制 HTTPS/HSTS，`application/wasm` + `gzip`），并关闭临时阿里云服务器 Nginx 与 80 端口以隔离个人服务器 IP。
+- [x] **在线 Web/WASM 版 Wave 1–3 交互重塑（对齐 P1–P6 铁律，线上真实浏览器实测通过）**：
+  - **木块拼图**：新增「手中木块操作台」+ 拖拽/点选双模式 + 跟手虚影 + 滚轮/右键/`R`/`F` 空中转向 + **实体格质心磁吸**（线上复现并验证 6×4 第 1 关 `_|` 凹槽 `(3,3)(4,2)(4,3)` 一次落位）+ 同块融合/异块拼缝 + 可撤销重置/重做；`390×844` 移动端以 `minmax(0, 1fr)` + `min-width: 0` 实现零横向溢出且单屏同时展示棋盘、手中操作台与横排木块条。
+  - **记忆翻牌**：发牌一次构建持久卡片 DOM 恢复真实 CSS 3D `rotateY` 翻转动画；补齐单人「提示」、预览倒计时条与「直接开始」、失配期直点第 3 张牌立即翻回、暗牌 `aria-hidden="true"`。
+  - **推箱仓库**：画布直点相邻推箱、直线寻路步进、触控轻滑与 110ms 平滑插值；取消裸 `R` 重置改为 `Shift+R`，重置压入撤销栈并补齐 `重做`。
+  - **木刻数独**：填数自动清理同行/列/宫过期草稿、数字盘显示剩余数与填满灰显 `✓`、提示升级为 `L1 → L2 候选高亮 → L3 填入`、重置可撤销 + 重做。
+  - **全局壳层**：顶栏「工坊印章」升级为可点 15 枚印章册浮层（一键直达关卡）、统一 `Esc` 状态栈与全局 `Ctrl/Cmd+Z` / `Shift+Z`；核心壳层 + WASM gzip 后 **`69.15 KiB`**（`< 250 KiB`），全量离线包 **`175.14 KiB`**，线上浏览器 `0` 报错、`0` 失败请求。
