@@ -1,6 +1,6 @@
 [package]
 name = "logic_wood_wasm"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Zero-dependency pure-Rust WebAssembly puzzle solvers and engines for Logic Wood Puzzle"
 license = "MIT"

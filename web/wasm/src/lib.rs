@@ -109,8 +109,12 @@ fn push_json_str(out: &mut String, s: &str) {
 #[no_mangle]
 pub extern "C" fn wasm_engine_info_json() -> usize {
     set_result(
-        "{\"engine\":\"logic_wood_wasm\",\"version\":\"1.0.0\",\"games\":[\"tiling\",\"memory\",\"sokoban\",\"sudoku\"]}"
-            .to_string(),
+        concat!(
+            "{\"engine\":\"logic_wood_wasm\",\"version\":\"",
+            env!("CARGO_PKG_VERSION"),
+            "\",\"games\":[\"tiling\",\"memory\",\"sokoban\",\"sudoku\"]}"
+        )
+        .to_string(),
     )
 }
 
