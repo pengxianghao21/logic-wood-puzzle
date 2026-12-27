@@ -135,7 +135,8 @@ done
 
 # Step 3: Extract bundle, install/configure lightweight Nginx with application/wasm + gzip, reload.
 read -r -d '' INSTALL_SCRIPT <<EOF || true
-set -euo pipefail
+#!/usr/bin/env bash
+set -eu
 mkdir -p "$WEB_ROOT"
 base64 -d /tmp/lwp-web-stage/dist.tar.gz.b64 > /tmp/lwp-web-stage/dist.tar.gz
 rm -rf /tmp/lwp-web-stage/extracted && mkdir -p /tmp/lwp-web-stage/extracted
