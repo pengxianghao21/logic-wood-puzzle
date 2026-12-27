@@ -4,8 +4,18 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -46,7 +56,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: web/wasm
+          workspaces: web/wasm -> target
 
       - name: Ensure wasm32-unknown-unknown target
         run: rustup target add wasm32-unknown-unknown
@@ -60,12 +70,7 @@ jobs:
       - name: Build WASM release binary
         run: cargo build --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown --release
 
-  # Cross-platform clippy, test, and build matrix. iced 0.13 + wgpu + rodio
-  # have platform-specific rendering/audio/font paths (Linux: Wayland/Vulkan/ALSA,
-  # macOS: Metal/CoreAudio, Windows: DirectX 12/WASAPI), and src/ui/ plus the
-  # i18n modules contain #[cfg(target_os = ...)] branches — so Clippy and tests
-  # both run on all three OSes. fail-fast: false so every platform reports even
-  # if one fails.
+  # Cross-platform clippy, test, release perf, and smoke check.
   test:
     name: Clippy, Test & Build (${{ matrix.os }})
     strategy:
@@ -84,10 +89,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
-
-      # macOS: Metal + CoreAudio are system frameworks — no extra deps.
-      # Windows: DirectX 12 + WASAPI are system APIs — no extra deps.
+          sudo apt-get install -y \
+            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libvulkan-dev libvulkan1 libasound2-dev
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
@@ -100,3 +104,7 @@ jobs:
 
       - name: Run release performance test
         run: cargo test --release -- perf_under_100ms_release
+
+      - name: Smoke test (--smoke, Linux)
+        if: runner.os == 'Linux'
+        run: ./target/release/logic-wood-puzzle --smoke
