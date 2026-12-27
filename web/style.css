@@ -1643,7 +1643,13 @@ button:disabled {
   .tiling-layout,
   .soko-layout,
   .sudoku-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .board-stage,
+  .wood-panel,
+  .tiling-tray-panel {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -1651,6 +1657,7 @@ button:disabled {
   .workshop-shell {
     padding: 8px 10px 18px;
     gap: 8px;
+    overflow-x: clip;
   }
   .top-bar {
     padding: 7px 10px;
@@ -1661,12 +1668,16 @@ button:disabled {
   }
   .screen-game {
     gap: 8px;
+    min-width: 0;
   }
   .game-header {
     gap: 6px;
+    min-width: 0;
   }
   .selector-strip {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-bottom: 2px;
@@ -1718,7 +1729,10 @@ button:disabled {
   .tiling-tray {
     display: flex;
     flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
     overflow-x: auto;
+    scrollbar-width: thin;
     gap: 8px;
     padding-bottom: 2px;
     -webkit-overflow-scrolling: touch;
