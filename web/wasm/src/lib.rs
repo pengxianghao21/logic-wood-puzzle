@@ -366,8 +366,8 @@ impl SudokuSolverState {
 
         let mut rem = best_mask;
         while rem != 0 {
-            let lsb = rem & rem.wrapping_neg();
-            let digit = lsb.trailing_zeros() as u8;
+            let digit = rem.trailing_zeros() as u8;
+            let lsb = 1u16 << digit;
             rem &= rem - 1;
 
             self.grid[idx] = digit;
@@ -1036,14 +1036,16 @@ fn soko_first_push(
 }
 
 fn parse_box_pairs(bytes: &[u8]) -> Option<Vec<(usize, usize)>> {
-    if !bytes.len().is_multiple_of(2) {
+    let (chunks, rem) = bytes.as_chunks::<2>();
+    if !rem.is_empty() {
         return None;
     }
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        out.push((pair[0] as usize, pair[1] as usize));
-    }
-    Some(out)
+    Some(
+        chunks
+            .iter()
+            .map(|&[r, c]| (r as usize, c as usize))
+            .collect(),
+    )
 }
 
 /// Return all 4 curated Sokoban levels (parsed from XSB, including BFS-verified `par`).

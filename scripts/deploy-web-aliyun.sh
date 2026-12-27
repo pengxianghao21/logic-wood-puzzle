@@ -194,6 +194,9 @@ sed -i "s|__WEB_ROOT__|$WEB_ROOT|g" /etc/nginx/sites-available/logic-wood-puzzle
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/logic-wood-puzzle /etc/nginx/sites-enabled/logic-wood-puzzle
 nginx -t
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+    ufw allow 80/tcp >/dev/null 2>&1 || true
+fi
 systemctl enable nginx >/dev/null 2>&1 || true
 systemctl restart nginx
 curl -sSI http://127.0.0.1/logic_wood_wasm.wasm | head -n 10

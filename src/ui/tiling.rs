@@ -1514,10 +1514,9 @@ impl PuzzleApp {
 
         // Left/Center: Interactive 6×11 wooden grid (66 clickable wooden cell buttons).
         let mut grid_rows = column![].spacing(4).align_x(Alignment::Center);
-        for r in 0..BLUEPRINT_ROWS {
+        for (r, grid_row) in self.blueprint_editor.grid.iter().enumerate().take(BLUEPRINT_ROWS) {
             let mut cell_row = row![].spacing(4).align_y(Alignment::Center);
-            for c in 0..BLUEPRINT_COLS {
-                let selected = self.blueprint_editor.grid[r][c];
+            for (c, &selected) in grid_row.iter().enumerate().take(BLUEPRINT_COLS) {
                 let cell_btn = button(text(""))
                     .width(Length::Fixed(44.0))
                     .height(Length::Fixed(44.0))

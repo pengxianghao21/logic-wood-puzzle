@@ -69,9 +69,9 @@ impl Board {
     /// Returns all blocked `(row, col)` coordinates in the active region in row-major order.
     pub fn blocked_cells(&self) -> Vec<(usize, usize)> {
         let mut cells = Vec::new();
-        for row in 0..self.rows {
-            for col in 0..self.active_cols {
-                if self.blocked[row][col] {
+        for (row, blocked_row) in self.blocked.iter().enumerate().take(self.rows) {
+            for (col, &is_blocked) in blocked_row.iter().enumerate().take(self.active_cols) {
+                if is_blocked {
                     cells.push((row, col));
                 }
             }
@@ -82,9 +82,9 @@ impl Board {
     /// Number of playable (non-blocked) cells in the active board area.
     pub fn playable_cell_count(&self) -> usize {
         let mut count = 0;
-        for row in 0..self.rows {
-            for col in 0..self.active_cols {
-                if !self.blocked[row][col] {
+        for blocked_row in self.blocked.iter().take(self.rows) {
+            for &is_blocked in blocked_row.iter().take(self.active_cols) {
+                if !is_blocked {
                     count += 1;
                 }
             }
@@ -328,11 +328,11 @@ mod tests {
 
             // Fill cells according to pattern
             let mut all_filled = true;
-            for row in 0..6usize {
-                for col in 0..active_cols {
+            for (row, grid_row) in board.grid.iter_mut().enumerate() {
+                for (col, cell) in grid_row.iter_mut().enumerate().take(active_cols) {
                     let idx = row * 12 + col;
                     if idx < fill_pattern.len() && fill_pattern[idx] {
-                        board.grid[row][col] = Some(1);
+                        *cell = Some(1);
                     } else {
                         all_filled = false;
                     }

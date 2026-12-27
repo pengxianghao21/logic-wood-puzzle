@@ -91,6 +91,10 @@ fi
 if [ -z "$OUTPUT_PATH" ]; then
     OUTPUT_PATH="target/release/bundle/appimage/Logic-Wood-Puzzle-${VERSION}-x86_64.AppImage"
 fi
+case "$OUTPUT_PATH" in
+    /*) ;;
+    *) OUTPUT_PATH="${REPO_ROOT}/${OUTPUT_PATH}" ;;
+esac
 
 if [ "$SKIP_BUILD" = false ]; then
     echo "==> Building release binary..."
