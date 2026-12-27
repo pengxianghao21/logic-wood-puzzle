@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-material="sunlit-birch">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>逻辑木拼 · Logic Wood Puzzle</title>
+  <link rel="icon" type="image/svg+xml" href="svg/logo.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="workshop-shell">
+    <!-- Persistent Sunlit Craft Workshop Top Bar -->
+    <header class="top-bar" role="banner">
+      <button type="button" class="brand-btn" id="btn-home" aria-label="Home">
+        <img src="svg/logo.svg" alt="" class="brand-logo" width="32" height="32">
+        <span class="brand-text">
+          <span class="brand-title" data-i18n="appTitle">逻辑木拼</span>
+          <span class="brand-sub" data-i18n="appBadge">WASM 工坊试玩</span>
+        </span>
+      </button>
+
+      <div class="top-controls">
+        <div class="stamp-pill" id="stamp-pill" aria-live="polite">
+          <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+          <span class="stamp-label" data-i18n="stampsLabel">工坊印章</span>
+          <strong class="stamp-count" id="stamp-count">0</strong>
+        </div>
+
+        <div class="material-anchor">
+          <button type="button" class="tool-pill" id="btn-material" aria-haspopup="dialog" aria-expanded="false">
+            <span class="swatch-mini" id="active-material-swatch" aria-hidden="true"></span>
+            <span data-i18n="materialBtn">材质</span>
+          </button>
+
+          <div class="material-popover" id="material-popover" role="dialog" aria-label="Desktop Material" hidden>
+            <div class="popover-head">
+              <span data-i18n="materialPickerTitle">案台木料材质</span>
+              <button type="button" class="icon-close-btn" id="btn-material-close" aria-label="Close">×</button>
+            </div>
+            <div class="material-grid" id="material-grid">
+              <button type="button" class="material-card" data-pick-material="sunlit-birch">
+                <span class="swatch-trio">
+                  <i style="background:#F6EFE2"></i><i style="background:#D7B489"></i><i style="background:#B86B3B"></i>
+                </span>
+                <span class="material-name" data-i18n="matBirch">暖阳白桦</span>
+              </button>
+              <button type="button" class="material-card" data-pick-material="warm-walnut">
+                <span class="swatch-trio">
+                  <i style="background:#231A14"></i><i style="background:#523724"></i><i style="background:#C98A4B"></i>
+                </span>
+                <span class="material-name" data-i18n="matWalnut">夜读胡桃</span>
+              </button>
+              <button type="button" class="material-card" data-pick-material="sage-felt">
+                <span class="swatch-trio">
+                  <i style="background:#E6EDE4"></i><i style="background:#D2B48C"></i><i style="background:#A85E33"></i>
+                </span>
+                <span class="material-name" data-i18n="matSage">鼠尾草毛毡</span>
+              </button>
+              <button type="button" class="material-card" data-pick-material="honey-cedar">
+                <span class="swatch-trio">
+                  <i style="background:#F4E4C8"></i><i style="background:#C89052"></i><i style="background:#A55327"></i>
+                </span>
+                <span class="material-name" data-i18n="matCedar">蜜蜡雪松</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="tool-pill" id="btn-sound" aria-pressed="true" title="Sound">
+          <span class="ui-icon icon-sound-on" id="sound-icon" aria-hidden="true"></span>
+          <span class="tool-pill-text" id="sound-label" data-i18n="soundOn">音效</span>
+        </button>
+
+        <button type="button" class="tool-pill lang-pill" id="btn-lang">
+          <span id="lang-label">ZH / EN</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Screen Mount -->
+    <main class="main-stage" id="main-stage" role="main">
+      <!-- Collection Home View -->
+      <section class="screen screen-home" id="screen-home">
+        <div class="home-hero">
+          <h1 class="home-title" data-i18n="homeTitle">逻辑木拼工坊</h1>
+          <p class="home-tagline" data-i18n="homeTagline">阳光手作益智木盒 · 纯 Rust WebAssembly 离线实时求解</p>
+          <div class="wasm-status-pill" id="wasm-status-pill">
+            <span class="status-dot" id="wasm-status-dot" aria-hidden="true"></span>
+            <span id="wasm-status-text">Loading Rust WASM…</span>
+          </div>
+        </div>
+
+        <div class="game-box-grid" id="game-box-grid">
+          <article class="game-box-card" data-open-game="tiling">
+            <img src="svg/game_tiling.svg" alt="" class="box-emblem" width="76" height="76">
+            <h2 class="box-title" data-i18n="gameTiling">木块拼图</h2>
+            <p class="box-sub" data-i18n="subTiling">3 关含木钉阵 · u128 位图求解</p>
+            <div class="box-progress">
+              <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+              <span id="prog-tiling">0 / 3</span>
+            </div>
+            <button type="button" class="btn-primary box-cta" data-open-game="tiling" data-i18n="openBox">打开木盒</button>
+          </article>
+
+          <article class="game-box-card" data-open-game="memory">
+            <img src="svg/game_memory.svg" alt="" class="box-emblem" width="76" height="76">
+            <h2 class="box-title" data-i18n="gameMemory">记忆翻牌</h2>
+            <p class="box-sub" data-i18n="subMemory">木刻自然图腾 · 单人 &amp; 双人同桌</p>
+            <div class="box-progress">
+              <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+              <span id="prog-memory">0 / 2</span>
+            </div>
+            <button type="button" class="btn-primary box-cta" data-open-game="memory" data-i18n="openBox">打开木盒</button>
+          </article>
+
+          <article class="game-box-card" data-open-game="sokoban">
+            <img src="svg/game_sokoban.svg" alt="" class="box-emblem" width="76" height="76">
+            <h2 class="box-title" data-i18n="gameSokoban">推箱仓库</h2>
+            <p class="box-sub" data-i18n="subSokoban">4 关精选 · BFS 最短路 &amp; 死锁预警</p>
+            <div class="box-progress">
+              <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+              <span id="prog-sokoban">0 / 4</span>
+            </div>
+            <button type="button" class="btn-primary box-cta" data-open-game="sokoban" data-i18n="openBox">打开木盒</button>
+          </article>
+
+          <article class="game-box-card" data-open-game="sudoku">
+            <img src="svg/game_sudoku.svg" alt="" class="box-emblem" width="76" height="76">
+            <h2 class="box-title" data-i18n="gameSudoku">木刻数独</h2>
+            <p class="box-sub" data-i18n="subSudoku">4×4 / 6×6 / 9×9 · MRV 唯一解引擎</p>
+            <div class="box-progress">
+              <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+              <span id="prog-sudoku">0 / 6</span>
+            </div>
+            <button type="button" class="btn-primary box-cta" data-open-game="sudoku" data-i18n="openBox">打开木盒</button>
+          </article>
+        </div>
+
+        <footer class="home-foot">
+          <span data-i18n="homeFoot">完全离线 · 零广告 · 零金币体力 · 全部算法由 Rust 编译为 WebAssembly 在本地运行</span>
+        </footer>
+      </section>
+
+      <!-- Game 1: Tiling Puzzle -->
+      <section class="screen screen-game" id="screen-tiling" hidden>
+        <div class="game-header">
+          <button type="button" class="btn-secondary btn-back" data-go-home>
+            <span class="ui-icon icon-back" aria-hidden="true"></span>
+            <span data-i18n="backHome">返回木盒</span>
+          </button>
+          <div class="game-title-block">
+            <h2 data-i18n="gameTiling">木块拼图</h2>
+            <span class="game-meta" id="tiling-meta"></span>
+          </div>
+          <div class="selector-strip" id="tiling-stage-pills"></div>
+        </div>
+
+        <div class="status-banner" id="tiling-banner" hidden></div>
+
+        <div class="tiling-layout">
+          <div class="board-stage">
+            <div class="wood-frame tiling-frame">
+              <div class="tiling-grid" id="tiling-grid" role="grid" aria-label="Tiling Board"></div>
+            </div>
+            <div class="game-toolbar">
+              <button type="button" class="btn-secondary" id="tiling-rotate">
+                <span class="ui-icon icon-rotate" aria-hidden="true"></span>
+                <span data-i18n="rotateBtn">旋转 (R)</span>
+              </button>
+              <button type="button" class="btn-secondary" id="tiling-flip">
+                <span class="ui-icon icon-flip" aria-hidden="true"></span>
+                <span data-i18n="flipBtn">翻转 (F)</span>
+              </button>
+              <button type="button" class="btn-secondary" id="tiling-hint">
+                <span class="ui-icon icon-hint" aria-hidden="true"></span>
+                <span data-i18n="hintBtn">提示</span>
+              </button>
+              <button type="button" class="btn-secondary" id="tiling-undo">
+                <span class="ui-icon icon-undo" aria-hidden="true"></span>
+                <span data-i18n="undoBtn">撤销</span>
+              </button>
+              <button type="button" class="btn-secondary" id="tiling-reset">
+                <span class="ui-icon icon-reset" aria-hidden="true"></span>
+                <span data-i18n="resetBtn">重置</span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="wood-panel tiling-tray-panel">
+            <div class="panel-head">
+              <h3 data-i18n="tilingTrayTitle">剩余木块</h3>
+              <span class="panel-hint" data-i18n="tilingTrayHint">点选木块放置，点击盘面已放木块可收回</span>
+            </div>
+            <div class="tiling-tray" id="tiling-tray"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Game 2: Memory Match -->
+      <section class="screen screen-game" id="screen-memory" hidden>
+        <div class="game-header">
+          <button type="button" class="btn-secondary btn-back" data-go-home>
+            <span class="ui-icon icon-back" aria-hidden="true"></span>
+            <span data-i18n="backHome">返回木盒</span>
+          </button>
+          <div class="game-title-block">
+            <h2 data-i18n="gameMemory">记忆翻牌</h2>
+            <span class="game-meta" id="memory-meta"></span>
+          </div>
+          <div class="selector-strip">
+            <button type="button" class="pill-btn" id="mem-mode-solo" data-i18n="modeSolo">单人 Solo</button>
+            <button type="button" class="pill-btn" id="mem-mode-2p" data-i18n="modeCoPlay">双人同桌 2P</button>
+            <span class="strip-sep" aria-hidden="true"></span>
+            <button type="button" class="pill-btn" id="mem-size-6">4×3 (6)</button>
+            <button type="button" class="pill-btn" id="mem-size-8">4×4 (8)</button>
+          </div>
+        </div>
+
+        <div class="coplay-plaque" id="memory-coplay-plaque" hidden>
+          <div class="player-chip p1" id="mem-p1-chip">
+            <span class="player-dot"></span>
+            <span data-i18n="player1">玩家 1</span>
+            <strong id="mem-p1-score">0</strong>
+          </div>
+          <div class="turn-indicator" id="mem-turn-text"></div>
+          <div class="player-chip p2" id="mem-p2-chip">
+            <span class="player-dot"></span>
+            <span data-i18n="player2">玩家 2</span>
+            <strong id="mem-p2-score">0</strong>
+          </div>
+        </div>
+
+        <div class="status-banner" id="memory-banner" hidden></div>
+
+        <div class="board-stage">
+          <div class="wood-frame memory-frame">
+            <div class="memory-grid" id="memory-grid"></div>
+          </div>
+          <div class="game-toolbar">
+            <button type="button" class="btn-primary" id="memory-new">
+              <span class="ui-icon icon-reset" aria-hidden="true"></span>
+              <span data-i18n="newDealBtn">重新洗牌</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game 3: Sokoban -->
+      <section class="screen screen-game" id="screen-sokoban" hidden>
+        <div class="game-header">
+          <button type="button" class="btn-secondary btn-back" data-go-home>
+            <span class="ui-icon icon-back" aria-hidden="true"></span>
+            <span data-i18n="backHome">返回木盒</span>
+          </button>
+          <div class="game-title-block">
+            <h2 data-i18n="gameSokoban">推箱仓库</h2>
+            <span class="game-meta" id="soko-meta"></span>
+          </div>
+          <div class="selector-strip" id="soko-level-pills"></div>
+        </div>
+
+        <div class="status-banner alert" id="soko-deadlock-banner" hidden>
+          <span id="soko-deadlock-text"></span>
+          <button type="button" class="btn-alert-inline" id="soko-deadlock-undo" data-i18n="undoBtn">撤销</button>
+        </div>
+        <div class="status-banner" id="soko-hint-banner" hidden></div>
+
+        <div class="soko-layout">
+          <div class="board-stage">
+            <div class="wood-frame soko-frame">
+              <canvas id="soko-canvas" width="520" height="400" aria-label="Sokoban Board"></canvas>
+            </div>
+            <div class="game-toolbar">
+              <button type="button" class="btn-secondary" id="soko-hint">
+                <span class="ui-icon icon-hint" aria-hidden="true"></span>
+                <span data-i18n="hintBtn">提示</span>
+              </button>
+              <button type="button" class="btn-secondary" id="soko-undo">
+                <span class="ui-icon icon-undo" aria-hidden="true"></span>
+                <span data-i18n="undoBtn">撤销</span>
+              </button>
+              <button type="button" class="btn-secondary" id="soko-reset">
+                <span class="ui-icon icon-reset" aria-hidden="true"></span>
+                <span data-i18n="resetBtn">重置</span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="wood-panel soko-controls-panel">
+            <div class="panel-head">
+              <h3 data-i18n="sokoControlTitle">木偶方向键</h3>
+              <span class="panel-hint" data-i18n="sokoControlHint">键盘方向键 / WASD · Z 撤销 · R 重置</span>
+            </div>
+            <div class="dpad" role="group" aria-label="Directional Pad">
+              <span></span>
+              <button type="button" class="dpad-btn" data-soko-dir="up" aria-label="Up">▲</button>
+              <span></span>
+              <button type="button" class="dpad-btn" data-soko-dir="left" aria-label="Left">◀</button>
+              <button type="button" class="dpad-btn" data-soko-dir="down" aria-label="Down">▼</button>
+              <button type="button" class="dpad-btn" data-soko-dir="right" aria-label="Right">▶</button>
+            </div>
+            <div class="soko-stats-card">
+              <div class="stat-row"><span data-i18n="stepsLabel">步数</span><strong id="soko-steps">0</strong></div>
+              <div class="stat-row"><span data-i18n="parLabel">标准步数 Par</span><strong id="soko-par">-</strong></div>
+              <div class="stat-row"><span data-i18n="boxesLabel">已归位箱子</span><strong id="soko-boxes">0 / 0</strong></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Game 4: Wood Sudoku -->
+      <section class="screen screen-game" id="screen-sudoku" hidden>
+        <div class="game-header">
+          <button type="button" class="btn-secondary btn-back" data-go-home>
+            <span class="ui-icon icon-back" aria-hidden="true"></span>
+            <span data-i18n="backHome">返回木盒</span>
+          </button>
+          <div class="game-title-block">
+            <h2 data-i18n="gameSudoku">木刻数独</h2>
+            <span class="game-meta" id="sudoku-meta"></span>
+          </div>
+          <div class="selector-strip" id="sudoku-level-pills"></div>
+        </div>
+
+        <div class="status-banner" id="sudoku-banner" hidden></div>
+
+        <div class="sudoku-layout">
+          <div class="board-stage">
+            <div class="wood-frame sudoku-frame">
+              <div class="sudoku-grid" id="sudoku-grid" role="grid" aria-label="Wood Sudoku Board"></div>
+            </div>
+          </div>
+
+          <aside class="wood-panel sudoku-pad-panel">
+            <div class="panel-head">
+              <h3 data-i18n="sudokuPadTitle">木刻数字盘</h3>
+              <span class="panel-hint" data-i18n="sudokuPadHint">点击格子或键盘输入数字 · N 切换草稿</span>
+            </div>
+
+            <button type="button" class="pill-btn notes-toggle" id="sudoku-notes-btn" aria-pressed="false">
+              <span id="sudoku-notes-label" data-i18n="notesOff">草稿模式：关 (N)</span>
+            </button>
+
+            <div class="sudoku-numpad" id="sudoku-numpad"></div>
+
+            <div class="sudoku-actions">
+              <button type="button" class="btn-secondary" id="sudoku-erase" data-i18n="eraseBtn">擦除</button>
+              <button type="button" class="btn-secondary" id="sudoku-hint">
+                <span class="ui-icon icon-hint" aria-hidden="true"></span>
+                <span data-i18n="hintBtn">提示</span>
+              </button>
+              <button type="button" class="btn-secondary" id="sudoku-undo">
+                <span class="ui-icon icon-undo" aria-hidden="true"></span>
+                <span data-i18n="undoBtn">撤销</span>
+              </button>
+              <button type="button" class="btn-secondary" id="sudoku-reset">
+                <span class="ui-icon icon-reset" aria-hidden="true"></span>
+                <span data-i18n="resetBtn">重置</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Victory Stamp Ceremony Modal -->
+  <div class="modal-scrim" id="victory-modal" role="dialog" aria-modal="true" hidden>
+    <div class="victory-card">
+      <div class="victory-seal">
+        <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+      </div>
+      <h2 class="victory-title" id="victory-title"></h2>
+      <p class="victory-subtitle" id="victory-subtitle"></p>
+      <div class="victory-badges" id="victory-badges"></div>
+      <div class="victory-actions">
+        <button type="button" class="btn-primary" id="victory-next"></button>
+        <button type="button" class="btn-secondary" id="victory-replay" data-i18n="replayBtn">再玩一次</button>
+        <button type="button" class="btn-secondary" id="victory-home" data-i18n="backHome">返回木盒</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

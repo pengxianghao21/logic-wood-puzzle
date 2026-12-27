@@ -1,0 +1,1361 @@
+/* ==========================================================================
+   Logic Wood Puzzle — Sunlit Craft Workshop Design System (Web WASM Demo)
+   Verbatim v0.5 DesktopMaterial palettes, zero external CDNs/fonts, WCAG AA.
+   ========================================================================== */
+
+:root,
+html[data-material="sunlit-birch"] {
+  --tabletop-bg: #F6EFE2;
+  --tabletop-seam: #E7DAC5;
+  --board-frame: #D7B489;
+  --board-frame-edge: #B58E61;
+  --board-recess: #E8D8BE;
+  --cell-slot: #DEC9A8;
+  --card-surface: #FFFDF8;
+  --card-border: #D8C3A5;
+  --ink-primary: #3A2718;
+  --ink-secondary: #6E543D;
+  --ink-on-accent: #FFFDF9;
+  --btn-primary-bg: #B86B3B;
+  --btn-primary-hover: #C67B4B;
+  --btn-secondary-bg: #EFE3CE;
+  --accent-gold: #C78A22;
+  --accent-sage: #5F8564;
+  --accent-alert: #C0533C;
+  --btn-disabled-bg: #E6DCCB;
+  --btn-disabled-ink: #A69480;
+  --overlay-scrim: rgba(43, 30, 20, 0.42);
+  --shadow-soft: rgba(58, 39, 24, 0.14);
+  --shadow-deep: rgba(58, 39, 24, 0.24);
+  --tabletop-pattern: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 118px,
+    rgba(181, 142, 97, 0.12) 118px,
+    rgba(181, 142, 97, 0.12) 120px
+  );
+}
+
+html[data-material="warm-walnut"] {
+  --tabletop-bg: #231A14;
+  --tabletop-seam: #2E221A;
+  --board-frame: #523724;
+  --board-frame-edge: #3B2618;
+  --board-recess: #2E2118;
+  --cell-slot: #392A1F;
+  --card-surface: #33251C;
+  --card-border: #634835;
+  --ink-primary: #F5EBD9;
+  --ink-secondary: #C8B39A;
+  --ink-on-accent: #24180F;
+  --btn-primary-bg: #C98A4B;
+  --btn-primary-hover: #D69B5E;
+  --btn-secondary-bg: #433124;
+  --accent-gold: #E5B54D;
+  --accent-sage: #7BA87E;
+  --accent-alert: #DE6F56;
+  --btn-disabled-bg: #2D221A;
+  --btn-disabled-ink: #6D5B4C;
+  --overlay-scrim: rgba(14, 9, 6, 0.65);
+  --shadow-soft: rgba(10, 6, 4, 0.32);
+  --shadow-deep: rgba(10, 6, 4, 0.52);
+  --tabletop-pattern: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 126px,
+    rgba(245, 235, 217, 0.04) 126px,
+    rgba(245, 235, 217, 0.04) 128px
+  );
+}
+
+html[data-material="sage-felt"] {
+  --tabletop-bg: #E6EDE4;
+  --tabletop-seam: #D2DFCF;
+  --board-frame: #D2B48C;
+  --board-frame-edge: #A9865A;
+  --board-recess: #D7E3D4;
+  --cell-slot: #C9D7C5;
+  --card-surface: #FBFDF9;
+  --card-border: #B8CAB5;
+  --ink-primary: #243327;
+  --ink-secondary: #485E4C;
+  --ink-on-accent: #FFFDF9;
+  --btn-primary-bg: #A85E33;
+  --btn-primary-hover: #B96D41;
+  --btn-secondary-bg: #DCE6DA;
+  --accent-gold: #B0791A;
+  --accent-sage: #44724E;
+  --accent-alert: #B84D37;
+  --btn-disabled-bg: #D5DFD3;
+  --btn-disabled-ink: #7D8E7E;
+  --overlay-scrim: rgba(24, 38, 28, 0.44);
+  --shadow-soft: rgba(24, 38, 28, 0.14);
+  --shadow-deep: rgba(24, 38, 28, 0.24);
+  --tabletop-pattern:
+    repeating-linear-gradient(45deg, rgba(68, 114, 78, 0.04) 0 2px, transparent 2px 10px),
+    repeating-linear-gradient(-45deg, rgba(68, 114, 78, 0.04) 0 2px, transparent 2px 10px);
+}
+
+html[data-material="honey-cedar"] {
+  --tabletop-bg: #F4E4C8;
+  --tabletop-seam: #E2C89E;
+  --board-frame: #C89052;
+  --board-frame-edge: #9A652E;
+  --board-recess: #E9D2AD;
+  --cell-slot: #DDBF91;
+  --card-surface: #FFFBF2;
+  --card-border: #D3B282;
+  --ink-primary: #3A2210;
+  --ink-secondary: #684528;
+  --ink-on-accent: #FFFDF9;
+  --btn-primary-bg: #A55327;
+  --btn-primary-hover: #B76132;
+  --btn-secondary-bg: #ECD7B5;
+  --accent-gold: #B57515;
+  --accent-sage: #4E7652;
+  --accent-alert: #B44832;
+  --btn-disabled-bg: #E6D2B2;
+  --btn-disabled-ink: #8E7459;
+  --overlay-scrim: rgba(46, 26, 12, 0.44);
+  --shadow-soft: rgba(58, 34, 16, 0.16);
+  --shadow-deep: rgba(58, 34, 16, 0.26);
+  --tabletop-pattern: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 108px,
+    rgba(154, 101, 46, 0.12) 108px,
+    rgba(154, 101, 46, 0.12) 110px
+  );
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--tabletop-bg);
+  background-image: var(--tabletop-pattern);
+  color: var(--ink-primary);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--btn-primary-bg);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+button:focus-visible {
+  outline: 2.5px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Monochrome Workshop SVG Icons tinted cleanly via CSS mask */
+.ui-icon {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.icon-stamp { -webkit-mask-image: url("svg/icon_stamp.svg"); mask-image: url("svg/icon_stamp.svg"); color: var(--accent-gold); }
+.icon-sound-on { -webkit-mask-image: url("svg/icon_sound_on.svg"); mask-image: url("svg/icon_sound_on.svg"); }
+.icon-sound-off { -webkit-mask-image: url("svg/icon_sound_off.svg"); mask-image: url("svg/icon_sound_off.svg"); }
+.icon-back { -webkit-mask-image: url("svg/icon_back.svg"); mask-image: url("svg/icon_back.svg"); }
+.icon-hint { -webkit-mask-image: url("svg/icon_hint.svg"); mask-image: url("svg/icon_hint.svg"); }
+.icon-undo { -webkit-mask-image: url("svg/icon_undo.svg"); mask-image: url("svg/icon_undo.svg"); }
+.icon-reset { -webkit-mask-image: url("svg/icon_reset.svg"); mask-image: url("svg/icon_reset.svg"); }
+.icon-rotate { -webkit-mask-image: url("svg/icon_rotate.svg"); mask-image: url("svg/icon_rotate.svg"); }
+.icon-flip { -webkit-mask-image: url("svg/icon_flip.svg"); mask-image: url("svg/icon_flip.svg"); }
+
+/* Shell & Top Bar */
+.workshop-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 18px 28px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--card-border);
+  border-radius: 14px;
+  box-shadow: 0 3px 10px var(--shadow-soft);
+}
+
+.brand-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 4px 8px 4px 4px;
+  border-radius: 10px;
+  transition: background-color 0.15s ease;
+}
+
+.brand-btn:hover {
+  background: var(--btn-secondary-bg);
+}
+
+.brand-logo {
+  display: block;
+  border-radius: 8px;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.brand-title {
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+}
+
+.brand-sub {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.top-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stamp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--board-recess);
+  border: 1.5px solid var(--card-border);
+  font-size: 13.5px;
+}
+
+.stamp-count {
+  color: var(--accent-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--btn-secondary-bg);
+  border: 1.5px solid var(--card-border);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.tool-pill:hover {
+  border-color: var(--board-frame-edge);
+  transform: translateY(-1px);
+}
+
+.swatch-mini {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--tabletop-bg) 0 45%, var(--board-frame) 45% 75%, var(--btn-primary-bg) 75%);
+  border: 1.5px solid var(--board-frame-edge);
+}
+
+/* Material Switcher Popover */
+.material-anchor {
+  position: relative;
+}
+
+.material-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 288px;
+  padding: 12px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--board-frame-edge);
+  border-radius: 14px;
+  box-shadow: 0 12px 28px var(--shadow-deep);
+}
+
+.popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 13.5px;
+  margin-bottom: 10px;
+}
+
+.icon-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-secondary);
+}
+
+.icon-close-btn:hover {
+  background: var(--btn-secondary-bg);
+  color: var(--ink-primary);
+}
+
+.material-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.material-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 11px;
+  background: var(--btn-secondary-bg);
+  border: 1.8px solid var(--card-border);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.material-card:hover {
+  border-color: var(--accent-gold);
+  transform: translateY(-1px);
+}
+
+.material-card.active {
+  border-color: var(--accent-gold);
+  box-shadow: inset 0 0 0 1.5px var(--accent-gold);
+  background: var(--card-surface);
+}
+
+.swatch-trio {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.swatch-trio i {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid rgba(58, 39, 24, 0.25);
+}
+
+/* Reusable Buttons */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 11px;
+  background: var(--btn-primary-bg);
+  color: var(--ink-on-accent);
+  font-weight: 700;
+  font-size: 15px;
+  border: 1.5px solid rgba(0, 0, 0, 0.14);
+  box-shadow: 0 3px 8px var(--shadow-soft);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  transform: translateY(-1px);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: var(--btn-secondary-bg);
+  color: var(--ink-primary);
+  font-weight: 600;
+  font-size: 13.5px;
+  border: 1.5px solid var(--card-border);
+  box-shadow: 0 2px 5px var(--shadow-soft);
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--board-frame-edge);
+  background: var(--card-surface);
+  transform: translateY(-1px);
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--btn-secondary-bg);
+  border: 1.5px solid var(--card-border);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pill-btn:hover {
+  border-color: var(--accent-gold);
+}
+
+.pill-btn.active {
+  background: var(--card-surface);
+  border-color: var(--accent-gold);
+  box-shadow: inset 0 0 0 1px var(--accent-gold);
+  color: var(--ink-primary);
+}
+
+.pill-btn.stamped::after {
+  content: "★";
+  color: var(--accent-gold);
+  font-size: 12px;
+}
+
+/* Collection Home */
+.main-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.screen-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 0;
+}
+
+.home-hero {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.home-title {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 34px);
+  letter-spacing: 0.03em;
+}
+
+.home-tagline {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 14.5px;
+}
+
+.wasm-status-pill {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--card-border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+}
+
+.status-dot.ready {
+  background: var(--accent-sage);
+}
+
+.status-dot.error {
+  background: var(--accent-alert);
+}
+
+.game-box-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.game-box-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 18px 14px 14px;
+  background: var(--card-surface);
+  border: 1.8px solid var(--card-border);
+  border-radius: 16px;
+  box-shadow: 0 5px 14px var(--shadow-soft);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.game-box-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent-gold);
+  box-shadow: 0 9px 20px var(--shadow-deep);
+}
+
+.box-emblem {
+  display: block;
+  filter: drop-shadow(0 3px 6px var(--shadow-soft));
+}
+
+.box-title {
+  margin: 2px 0 0;
+  font-size: 18px;
+}
+
+.box-sub {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  min-height: 36px;
+}
+
+.box-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--board-recess);
+  border: 1px solid var(--card-border);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.box-cta {
+  width: 100%;
+  margin-top: auto;
+}
+
+.home-foot {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  text-align: center;
+  padding-top: 6px;
+}
+
+/* Game Screen Common Layout */
+.screen-game {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.game-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.game-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.game-title-block h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.game-meta {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.selector-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.strip-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--card-border);
+  margin: 0 4px;
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--accent-gold);
+  color: var(--ink-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.status-banner.alert {
+  border-color: var(--accent-alert);
+  color: var(--accent-alert);
+}
+
+.btn-alert-inline {
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--accent-alert);
+  color: var(--ink-on-accent);
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.board-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.wood-frame {
+  padding: 14px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, var(--board-frame), var(--board-frame-edge));
+  border: 2px solid var(--board-frame-edge);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.2),
+    0 8px 20px var(--shadow-deep);
+}
+
+.wood-panel {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--card-border);
+  box-shadow: 0 4px 12px var(--shadow-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+}
+
+.panel-hint {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.game-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Game 1: Tiling Puzzle
+   ========================================================================== */
+.tiling-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+.tiling-grid {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  background: var(--board-recess);
+  border-radius: 10px;
+  box-shadow: inset 0 2px 6px var(--shadow-soft);
+  user-select: none;
+}
+
+.tiling-cell {
+  width: 54px;
+  height: 54px;
+  border-radius: 7px;
+  background: var(--cell-slot);
+  border: 1.5px solid rgba(58, 39, 24, 0.14);
+  position: relative;
+  transition: transform 0.1s ease, box-shadow 0.12s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tiling-cell.peg {
+  background: var(--board-recess);
+  border-color: var(--board-frame-edge);
+  cursor: not-allowed;
+}
+
+.tiling-cell.peg::after {
+  content: "";
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--board-frame), var(--board-frame-edge) 75%);
+  box-shadow: 0 2px 5px var(--shadow-deep), inset 0 1px 2px rgba(255, 255, 255, 0.35);
+}
+
+.tiling-cell.placed {
+  cursor: pointer;
+  border: 1.5px solid rgba(0, 0, 0, 0.26);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.32),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.18),
+    0 2px 4px var(--shadow-soft);
+}
+
+.tiling-cell.grain-horizontal::before,
+.tiling-cell.grain-vertical::before,
+.tiling-cell.grain-diagonal::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 4px;
+  pointer-events: none;
+  opacity: 0.2;
+}
+
+.tiling-cell.grain-horizontal::before {
+  background: repeating-linear-gradient(0deg, transparent 0 5px, rgba(35, 20, 10, 0.5) 5px 6.5px);
+}
+
+.tiling-cell.grain-vertical::before {
+  background: repeating-linear-gradient(90deg, transparent 0 5px, rgba(35, 20, 10, 0.5) 5px 6.5px);
+}
+
+.tiling-cell.grain-diagonal::before {
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(35, 20, 10, 0.5) 5px 6.5px);
+}
+
+.tiling-cell.preview-valid {
+  box-shadow: inset 0 0 0 3px var(--accent-sage);
+}
+
+.tiling-cell.preview-invalid {
+  box-shadow: inset 0 0 0 3px var(--accent-alert);
+}
+
+.tiling-cell.hint-cell {
+  box-shadow: inset 0 0 0 3px var(--accent-gold), 0 0 10px rgba(199, 138, 34, 0.45);
+  background: color-mix(in srgb, var(--accent-gold) 26%, var(--cell-slot));
+}
+
+.tiling-tray {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tray-piece-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 82px;
+  padding: 8px;
+  border-radius: 11px;
+  background: var(--board-recess);
+  border: 2px solid var(--card-border);
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.tray-piece-btn:hover {
+  border-color: var(--board-frame-edge);
+  transform: translateY(-1px);
+}
+
+.tray-piece-btn.selected {
+  border-color: var(--accent-gold);
+  background: var(--card-surface);
+  box-shadow: 0 0 0 2px rgba(199, 138, 34, 0.25);
+}
+
+.tray-piece-btn.placed {
+  opacity: 0.38;
+  border-style: dashed;
+}
+
+.mini-shape {
+  display: grid;
+  gap: 2px;
+}
+
+.mini-cell {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+}
+
+.mini-cell.filled {
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.tray-piece-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+/* ==========================================================================
+   Game 2: Memory Match
+   ========================================================================== */
+.coplay-plaque {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--card-border);
+}
+
+.player-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: var(--board-recess);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.player-chip .player-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+
+.player-chip.p1 .player-dot { background: var(--btn-primary-bg); }
+.player-chip.p2 .player-dot { background: var(--accent-sage); }
+
+.player-chip.p1.active-turn {
+  border-color: var(--btn-primary-bg);
+  background: var(--card-surface);
+}
+
+.player-chip.p2.active-turn {
+  border-color: var(--accent-sage);
+  background: var(--card-surface);
+}
+
+.turn-indicator {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.memory-grid {
+  display: grid;
+  gap: 10px;
+  padding: 6px;
+  background: var(--board-recess);
+  border-radius: 10px;
+}
+
+.memory-card {
+  width: 96px;
+  height: 110px;
+  perspective: 700px;
+}
+
+.memory-card-inner {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.memory-card.face-up .memory-card-inner,
+.memory-card.matched .memory-card-inner {
+  transform: rotateY(180deg);
+}
+
+.memory-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  border-radius: 11px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+}
+
+.memory-back {
+  background: linear-gradient(155deg, var(--board-frame), var(--board-frame-edge));
+  border: 2px solid var(--board-frame-edge);
+  box-shadow: 0 3px 7px var(--shadow-soft), inset 0 1px 2px rgba(255, 255, 255, 0.25);
+}
+
+.memory-back::after {
+  content: "";
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 253, 248, 0.38);
+  transform: rotate(45deg);
+}
+
+.memory-front {
+  transform: rotateY(180deg);
+  background: var(--card-surface);
+  border: 2.2px solid var(--card-border);
+  box-shadow: 0 3px 8px var(--shadow-soft);
+  gap: 4px;
+}
+
+.memory-front img {
+  width: 56px;
+  height: 56px;
+  display: block;
+}
+
+.memory-front .totem-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  line-height: 1.1;
+}
+
+.memory-card.matched .memory-front {
+  border-color: var(--accent-sage);
+  background: color-mix(in srgb, var(--accent-sage) 12%, var(--card-surface));
+}
+
+.memory-card.matched-p1 .memory-front {
+  border-color: var(--btn-primary-bg);
+  background: color-mix(in srgb, var(--btn-primary-bg) 14%, var(--card-surface));
+}
+
+.memory-card.matched-p2 .memory-front {
+  border-color: var(--accent-sage);
+  background: color-mix(in srgb, var(--accent-sage) 16%, var(--card-surface));
+}
+
+.memory-card.mismatch .memory-front {
+  border-color: var(--accent-alert);
+}
+
+/* ==========================================================================
+   Game 3: Sokoban
+   ========================================================================== */
+.soko-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+
+.soko-frame {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  max-width: 100%;
+}
+
+#soko-canvas {
+  display: block;
+  border-radius: 9px;
+  max-width: 100%;
+  height: auto;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  grid-template-rows: repeat(2, 52px);
+  gap: 8px;
+  justify-content: center;
+}
+
+.dpad-btn {
+  border-radius: 11px;
+  background: var(--btn-secondary-bg);
+  border: 1.5px solid var(--card-border);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  box-shadow: 0 2px 5px var(--shadow-soft);
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.dpad-btn:hover {
+  border-color: var(--accent-gold);
+  background: var(--card-surface);
+}
+
+.dpad-btn:active {
+  transform: translateY(1px);
+}
+
+.soko-stats-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--board-recess);
+  border: 1px solid var(--card-border);
+  font-size: 13.5px;
+}
+
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* ==========================================================================
+   Game 4: Wood Sudoku
+   ========================================================================== */
+.sudoku-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+  align-items: start;
+}
+
+.sudoku-grid {
+  display: grid;
+  background: var(--board-frame-edge);
+  border: 2.5px solid var(--board-frame-edge);
+  border-radius: 8px;
+  overflow: hidden;
+  user-select: none;
+}
+
+.sudoku-cell {
+  background: var(--card-surface);
+  border-right: 1px solid var(--card-border);
+  border-bottom: 1px solid var(--card-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  position: relative;
+  transition: background-color 0.1s ease;
+}
+
+.sudoku-grid.dim-4 .sudoku-cell { width: 78px; height: 78px; font-size: 30px; }
+.sudoku-grid.dim-6 .sudoku-cell { width: 62px; height: 62px; font-size: 24px; }
+.sudoku-grid.dim-9 .sudoku-cell { width: 48px; height: 48px; font-size: 20px; }
+
+.sudoku-cell.box-right { border-right: 3px solid var(--board-frame-edge); }
+.sudoku-cell.box-bottom { border-bottom: 3px solid var(--board-frame-edge); }
+.sudoku-cell.last-col { border-right: none; }
+.sudoku-cell.last-row { border-bottom: none; }
+
+.sudoku-cell.clue {
+  background: var(--board-recess);
+  color: var(--ink-primary);
+}
+
+.sudoku-cell.user-digit {
+  color: var(--btn-primary-bg);
+}
+
+.sudoku-cell.selected {
+  background: color-mix(in srgb, var(--accent-gold) 24%, var(--card-surface));
+  box-shadow: inset 0 0 0 2.5px var(--accent-gold);
+}
+
+.sudoku-cell.peer {
+  background: color-mix(in srgb, var(--board-recess) 55%, var(--card-surface));
+}
+
+.sudoku-cell.same-digit {
+  background: color-mix(in srgb, var(--accent-gold) 16%, var(--card-surface));
+}
+
+.sudoku-cell.conflict {
+  background: color-mix(in srgb, var(--accent-alert) 22%, var(--card-surface)) !important;
+  color: var(--accent-alert) !important;
+  box-shadow: inset 0 0 0 2px var(--accent-alert);
+}
+
+.sudoku-cell.hint-focus {
+  box-shadow: inset 0 0 0 3px var(--accent-gold);
+  background: color-mix(in srgb, var(--accent-gold) 30%, var(--card-surface)) !important;
+}
+
+.sudoku-notes {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  line-height: 1;
+}
+
+.sudoku-notes span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notes-toggle {
+  width: 100%;
+  min-height: 40px;
+}
+
+.sudoku-numpad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.num-btn {
+  min-height: 48px;
+  border-radius: 10px;
+  background: var(--btn-secondary-bg);
+  border: 1.5px solid var(--card-border);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  box-shadow: 0 2px 4px var(--shadow-soft);
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.num-btn:hover {
+  border-color: var(--accent-gold);
+  background: var(--card-surface);
+  transform: translateY(-1px);
+}
+
+.sudoku-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+/* ==========================================================================
+   Victory Stamp Ceremony Modal
+   ========================================================================== */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--overlay-scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.victory-card {
+  width: min(440px, 100%);
+  padding: 26px 24px 22px;
+  border-radius: 18px;
+  background: var(--card-surface);
+  border: 2px solid var(--accent-gold);
+  box-shadow: 0 18px 40px var(--shadow-deep);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.victory-seal {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--board-recess);
+  border: 2.5px solid var(--accent-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.victory-seal .ui-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.victory-title {
+  margin: 4px 0 0;
+  font-size: 22px;
+}
+
+.victory-subtitle {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+
+.victory-badges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 4px 0;
+}
+
+.stamp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--board-recess);
+  border: 1.5px solid var(--accent-gold);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.stamp-badge.sage {
+  border-color: var(--accent-sage);
+  color: var(--accent-sage);
+}
+
+.victory-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 920px) {
+  .game-box-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tiling-layout,
+  .soko-layout,
+  .sudoku-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .workshop-shell {
+    padding: 8px 10px 22px;
+  }
+  .game-box-grid {
+    grid-template-columns: 1fr;
+  }
+  .tiling-cell {
+    width: 44px;
+    height: 44px;
+  }
+  .memory-card {
+    width: 74px;
+    height: 88px;
+  }
+  .memory-front img {
+    width: 44px;
+    height: 44px;
+  }
+  .sudoku-grid.dim-9 .sudoku-cell {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+  .sudoku-grid.dim-6 .sudoku-cell {
+    width: 48px;
+    height: 48px;
+    font-size: 20px;
+  }
+  .sudoku-grid.dim-4 .sudoku-cell {
+    width: 66px;
+    height: 66px;
+    font-size: 26px;
+  }
+}
