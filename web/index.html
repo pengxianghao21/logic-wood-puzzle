@@ -20,10 +20,21 @@
       </button>
 
       <div class="top-controls">
-        <div class="stamp-pill" id="stamp-pill" aria-live="polite">
-          <span class="ui-icon icon-stamp" aria-hidden="true"></span>
-          <span class="stamp-label" data-i18n="stampsLabel">工坊印章</span>
-          <strong class="stamp-count" id="stamp-count">0</strong>
+        <div class="stamp-anchor">
+          <button type="button" class="stamp-pill" id="btn-stamps" aria-haspopup="dialog" aria-expanded="false">
+            <span class="ui-icon icon-stamp" aria-hidden="true"></span>
+            <span class="stamp-label" data-i18n="stampsLabel">工坊印章</span>
+            <strong class="stamp-count" id="stamp-count">0</strong>
+            <span class="stamp-total">/ 15</span>
+          </button>
+
+          <div class="stamp-popover" id="stamp-popover" role="dialog" aria-label="Workshop Stamp Album" hidden>
+            <div class="popover-head">
+              <span data-i18n="stampAlbumTitle">工坊印章册</span>
+              <button type="button" class="icon-close-btn" id="btn-stamps-close" aria-label="Close">×</button>
+            </div>
+            <div class="stamp-album-body" id="stamp-album-body"></div>
+          </div>
         </div>
 
         <div class="material-anchor">
@@ -163,14 +174,6 @@
               <div class="tiling-grid" id="tiling-grid" role="grid" aria-label="Tiling Board"></div>
             </div>
             <div class="game-toolbar">
-              <button type="button" class="btn-secondary" id="tiling-rotate">
-                <span class="ui-icon icon-rotate" aria-hidden="true"></span>
-                <span data-i18n="rotateBtn">旋转 (R)</span>
-              </button>
-              <button type="button" class="btn-secondary" id="tiling-flip">
-                <span class="ui-icon icon-flip" aria-hidden="true"></span>
-                <span data-i18n="flipBtn">翻转 (F)</span>
-              </button>
               <button type="button" class="btn-secondary" id="tiling-hint">
                 <span class="ui-icon icon-hint" aria-hidden="true"></span>
                 <span data-i18n="hintBtn">提示</span>
@@ -178,6 +181,10 @@
               <button type="button" class="btn-secondary" id="tiling-undo">
                 <span class="ui-icon icon-undo" aria-hidden="true"></span>
                 <span data-i18n="undoBtn">撤销</span>
+              </button>
+              <button type="button" class="btn-secondary" id="tiling-redo">
+                <span class="ui-icon icon-redo" aria-hidden="true"></span>
+                <span data-i18n="redoBtn">重做</span>
               </button>
               <button type="button" class="btn-secondary" id="tiling-reset">
                 <span class="ui-icon icon-reset" aria-hidden="true"></span>
@@ -187,13 +194,37 @@
           </div>
 
           <aside class="wood-panel tiling-tray-panel">
-            <div class="panel-head">
+            <div class="tiling-hand-card" id="tiling-hand-card">
+              <div class="hand-stage" id="tiling-hand-stage" title="Drag onto board">
+                <div class="hand-preview" id="tiling-hand-preview"></div>
+              </div>
+              <div class="hand-info">
+                <div class="hand-title-row">
+                  <strong id="tiling-hand-name">D · 3</strong>
+                  <span class="hand-sub" id="tiling-hand-sub" data-i18n="tilingHandSub">先在手中转好再放</span>
+                </div>
+                <div class="hand-actions">
+                  <button type="button" class="btn-secondary btn-compact" id="tiling-rotate">
+                    <span class="ui-icon icon-rotate" aria-hidden="true"></span>
+                    <span data-i18n="rotateBtn">旋转 (R)</span>
+                  </button>
+                  <button type="button" class="btn-secondary btn-compact" id="tiling-flip">
+                    <span class="ui-icon icon-flip" aria-hidden="true"></span>
+                    <span data-i18n="flipBtn">翻转 (F)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-head tiling-tray-head">
               <h3 data-i18n="tilingTrayTitle">剩余木块</h3>
-              <span class="panel-hint" data-i18n="tilingTrayHint">点选木块放置，点击盘面已放木块可收回</span>
+              <span class="panel-hint" data-i18n="tilingTrayHint">拖拽或点选落槽 · 滚轮/右键/R 旋转 · F 翻转</span>
             </div>
             <div class="tiling-tray" id="tiling-tray"></div>
           </aside>
         </div>
+
+        <div class="tiling-float-ghost" id="tiling-float-ghost" aria-hidden="true" hidden></div>
       </section>
 
       <!-- Game 2: Memory Match -->
@@ -230,13 +261,25 @@
           </div>
         </div>
 
-        <div class="status-banner" id="memory-banner" hidden></div>
+        <div class="status-banner" id="memory-banner" hidden>
+          <div class="mem-preview-wrap">
+            <span id="memory-banner-text"></span>
+            <div class="preview-bar-track" id="memory-preview-track" hidden>
+              <div class="preview-bar-fill" id="memory-preview-fill"></div>
+            </div>
+          </div>
+          <button type="button" class="btn-secondary btn-compact" id="memory-skip-preview" data-i18n="memSkipPreview" hidden>直接开始</button>
+        </div>
 
         <div class="board-stage">
           <div class="wood-frame memory-frame">
             <div class="memory-grid" id="memory-grid"></div>
           </div>
           <div class="game-toolbar">
+            <button type="button" class="btn-secondary" id="memory-hint">
+              <span class="ui-icon icon-hint" aria-hidden="true"></span>
+              <span data-i18n="hintBtn">提示</span>
+            </button>
             <button type="button" class="btn-primary" id="memory-new">
               <span class="ui-icon icon-reset" aria-hidden="true"></span>
               <span data-i18n="newDealBtn">重新洗牌</span>
@@ -279,6 +322,10 @@
                 <span class="ui-icon icon-undo" aria-hidden="true"></span>
                 <span data-i18n="undoBtn">撤销</span>
               </button>
+              <button type="button" class="btn-secondary" id="soko-redo">
+                <span class="ui-icon icon-redo" aria-hidden="true"></span>
+                <span data-i18n="redoBtn">重做</span>
+              </button>
               <button type="button" class="btn-secondary" id="soko-reset">
                 <span class="ui-icon icon-reset" aria-hidden="true"></span>
                 <span data-i18n="resetBtn">重置</span>
@@ -289,7 +336,7 @@
           <aside class="wood-panel soko-controls-panel">
             <div class="panel-head">
               <h3 data-i18n="sokoControlTitle">木偶方向键</h3>
-              <span class="panel-hint" data-i18n="sokoControlHint">键盘方向键 / WASD · Z 撤销 · R 重置</span>
+              <span class="panel-hint" data-i18n="sokoControlHint">直点/滑动棋盘或方向键 · Z 撤销 · Shift+R 重置</span>
             </div>
             <div class="dpad" role="group" aria-label="Directional Pad">
               <span></span>
@@ -353,7 +400,11 @@
                 <span class="ui-icon icon-undo" aria-hidden="true"></span>
                 <span data-i18n="undoBtn">撤销</span>
               </button>
-              <button type="button" class="btn-secondary" id="sudoku-reset">
+              <button type="button" class="btn-secondary" id="sudoku-redo">
+                <span class="ui-icon icon-redo" aria-hidden="true"></span>
+                <span data-i18n="redoBtn">重做</span>
+              </button>
+              <button type="button" class="btn-secondary sudoku-reset-wide" id="sudoku-reset">
                 <span class="ui-icon icon-reset" aria-hidden="true"></span>
                 <span data-i18n="resetBtn">重置</span>
               </button>

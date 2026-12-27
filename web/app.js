@@ -36,6 +36,7 @@
       appTitle: "逻辑木拼",
       appBadge: "WASM 工坊试玩",
       stampsLabel: "工坊印章",
+      stampAlbumTitle: "工坊印章册（点击直达关卡）",
       materialBtn: "材质",
       materialPickerTitle: "案台木料材质",
       matBirch: "暖阳白桦",
@@ -61,19 +62,24 @@
       flipBtn: "翻转 (F)",
       hintBtn: "提示",
       undoBtn: "撤销",
+      redoBtn: "重做",
       resetBtn: "重置",
       eraseBtn: "擦除",
       replayBtn: "再玩一次",
       nextStage: "下一关",
       newDealBtn: "重新洗牌",
       tilingTrayTitle: "剩余木块",
-      tilingTrayHint: "点选木块放置，点击盘面已放木块可收回",
+      tilingTrayHint: "拖拽或点选落槽 · 滚轮/右键/R 旋转 · F 翻转",
+      tilingHandSub: "先在手中转好再放",
+      tilingHandEmpty: "未选中木块",
+      tilingHandEmptySub: "点选下方木块，或点击盘面已放木块拾起",
       modeSolo: "单人 Solo",
       modeCoPlay: "双人同桌 2P",
       player1: "玩家 1",
       player2: "玩家 2",
+      memSkipPreview: "直接开始",
       sokoControlTitle: "木偶方向键",
-      sokoControlHint: "键盘方向键 / WASD · Z 撤销 · R 重置",
+      sokoControlHint: "直点/滑动棋盘或方向键 · Z 撤销 · Shift+R 重置",
       stepsLabel: "步数",
       parLabel: "标准步数 Par",
       boxesLabel: "已归位箱子",
@@ -91,20 +97,25 @@
       tilingMeta: (placed, total, pegs) =>
         `已放 ${placed} / ${total} 块` + (pegs > 0 ? ` · ${pegs} 枚固定木钉` : ""),
       tilingHintOk: (code, rem) =>
-        `提示：木块 ${code} 已自动调好朝向，请放入金色高亮槽位（点击高亮格可直接落位，剩余 ${rem} 块）`,
+        `提示：木块 ${code} 已在手中调好朝向，请放入金色高亮槽位（点击高亮格可直接落位，剩余 ${rem} 块）`,
       tilingDeadEnd: "当前摆放已无完整解，请点击盘面收回部分木块或撤销。",
+      resetUndoNotice: "已重置当前盘面（若误按可点「撤销」一键恢复）。",
       memPreview: "记忆预览中… 记住图腾位置！",
+      memHintOk: "轻推提示：金色微光已标出一对相同的木刻图腾！",
+      memHintCoPlay: "双人同桌竞技模式下暂不启用提示。",
       memSoloMeta: (matched, total, moves) => `已配对 ${matched} / ${total} · 翻牌 ${moves} 次`,
       memCoPlayMeta: (matched, total) => `双人同桌 · 已配对 ${matched} / ${total}`,
       memTurn: (p, bonus) => (bonus ? `玩家 ${p} 连击奖励回合！` : `轮到玩家 ${p} 翻牌`),
       sokoMeta: (name, steps, par) => `${name} · ${steps} 步 / Par ${par}`,
       sokoDeadlock: (cnt) => `检测到 ${cnt} 个箱子陷入冻结死锁，建议撤销上一步。`,
-      sokoHintOk: (dir, rem, par) => `BFS 最优下一步：向${dir}移动（距过关还需 ${rem} 步 · Par ${par}）`,
+      sokoHintOk: (dir, rem, par) => `BFS 最优下一步：向${dir}移动（距过关还需 ${rem} 步 · Par ${par}，可直点棋盘执行）`,
       sokoHintDead: "当前盘面已无法求解，请撤销或重置关卡。",
       sudokuMeta: (name, filled, total) => `${name} · 已填 ${filled} / ${total}`,
       sudokuHintL1: (r, c, cand) =>
-        `L1 提示：聚焦第 ${r} 行第 ${c} 列（仅 ${cand} 个候选数）。再点一次提示将直接填入答案。`,
-      sudokuHintL3: (r, c, d) => `L3 提示：已在第 ${r} 行第 ${c} 列填入 ${d}。`,
+        `L1 提示：聚焦第 ${r} 行第 ${c} 列（仅 ${cand} 个候选数）。再点提示查看候选数字。`,
+      sudokuHintL2: (r, c, list) =>
+        `L2 提示：第 ${r} 行第 ${c} 列的合法候选数为 [${list}]（已在数字盘高亮）。再点一次将直接填入。`,
+      sudokuHintL3: (r, c, d) => `L3 提示：已在第 ${r} 行第 ${c} 列填入 ${d}，并自动清理同行/列/宫草稿。`,
       sudokuDeadEnd: "盘面存在冲突或无解数字，请先修正红色冲突格或撤销。",
       victoryTitle: "工坊通关盖印！",
       victoryStampNew: "新获工坊印章",
@@ -120,6 +131,7 @@
       appTitle: "Logic Wood Puzzle",
       appBadge: "WASM Craft Demo",
       stampsLabel: "Stamps",
+      stampAlbumTitle: "Workshop Stamp Album (click to play)",
       materialBtn: "Material",
       materialPickerTitle: "Craft Desk Material",
       matBirch: "Sunlit Birch",
@@ -145,19 +157,24 @@
       flipBtn: "Flip (F)",
       hintBtn: "Hint",
       undoBtn: "Undo",
+      redoBtn: "Redo",
       resetBtn: "Reset",
       eraseBtn: "Erase",
       replayBtn: "Play Again",
       nextStage: "Next Stage",
       newDealBtn: "New Shuffle",
       tilingTrayTitle: "Wooden Pieces",
-      tilingTrayHint: "Pick a piece to place; click a placed piece on the board to lift it back",
+      tilingTrayHint: "Drag or click to place · Wheel/Right-click/R rotate · F flip",
+      tilingHandSub: "Orient in hand, then place",
+      tilingHandEmpty: "No piece selected",
+      tilingHandEmptySub: "Pick a piece below or lift one on the board",
       modeSolo: "Solo",
       modeCoPlay: "2P Co-Play",
       player1: "Player 1",
       player2: "Player 2",
+      memSkipPreview: "Start Now",
       sokoControlTitle: "Puppet Controls",
-      sokoControlHint: "Arrow Keys / WASD · Z Undo · R Reset",
+      sokoControlHint: "Click/swipe board or Arrows · Z Undo · Shift+R Reset",
       stepsLabel: "Steps",
       parLabel: "Par",
       boxesLabel: "Crates Placed",
@@ -175,9 +192,12 @@
       tilingMeta: (placed, total, pegs) =>
         `${placed} / ${total} placed` + (pegs > 0 ? ` · ${pegs} wooden pegs` : ""),
       tilingHintOk: (code, rem) =>
-        `Hint: Piece ${code} oriented for the golden slots (click highlighted cells to snap, ${rem} left)`,
+        `Hint: Piece ${code} oriented in hand for the golden slots (click highlighted cells to snap, ${rem} left)`,
       tilingDeadEnd: "No valid completion from current layout — lift a piece or Undo.",
+      resetUndoNotice: "Board reset (click Undo to restore previous progress).",
       memPreview: "Previewing carved totems…",
+      memHintOk: "Hint: Golden glow highlights a matching carved totem pair!",
+      memHintCoPlay: "Hints are disabled in 2P Co-Play mode.",
       memSoloMeta: (matched, total, moves) => `${matched} / ${total} pairs · ${moves} moves`,
       memCoPlayMeta: (matched, total) => `2P Co-Play · ${matched} / ${total} pairs`,
       memTurn: (p, bonus) => (bonus ? `Player ${p} Bonus Turn!` : `Player ${p}'s Turn`),
@@ -187,8 +207,10 @@
       sokoHintDead: "No winning path from this state — Undo or Reset.",
       sudokuMeta: (name, filled, total) => `${name} · ${filled} / ${total} filled`,
       sudokuHintL1: (r, c, cand) =>
-        `L1 Hint: Focus Row ${r}, Col ${c} (${cand} candidate(s)). Click Hint again to reveal digit.`,
-      sudokuHintL3: (r, c, d) => `L3 Hint: Placed ${d} at Row ${r}, Col ${c}.`,
+        `L1 Hint: Focus Row ${r}, Col ${c} (${cand} candidate(s)). Click Hint again to see candidates.`,
+      sudokuHintL2: (r, c, list) =>
+        `L2 Hint: Legal candidates for Row ${r}, Col ${c}: [${list}] (highlighted on numpad). Click Hint again to fill.`,
+      sudokuHintL3: (r, c, d) => `L3 Hint: Placed ${d} at Row ${r}, Col ${c} and pruned peer notes.`,
       sudokuDeadEnd: "Board has conflicts or an unsolvable branch — fix alert cells or Undo.",
       victoryTitle: "Workshop Stamp Earned!",
       victoryStampNew: "New Workshop Stamp",
@@ -224,7 +246,7 @@
         prefs.stamps = new Set(parsed.stamps.filter((s) => typeof s === "string"));
       }
     } catch (_) {
-      // Storage unavailable (private browsing / restricted iframe) — continue gracefully.
+      // Storage unavailable — continue gracefully.
     }
   }
 
@@ -370,7 +392,6 @@
       wasmState.exports = instance.exports;
       wasmState.ready = true;
 
-      // Hydrate static game libraries directly from Rust WASM!
       wasmState.exports.tiling_stages_json();
       tiling.stages = readWasmResultJson().stages;
 
@@ -383,6 +404,7 @@
       dot.className = "status-dot ready";
       updateWasmBadge();
       updateHomeProgress();
+      renderStampAlbum();
       if (activeScreen !== "home") {
         showScreen(activeScreen);
       }
@@ -405,7 +427,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // Global Navigation, Theme, I18N, Stamps & Victory Modal
+  // Global Navigation, Theme, I18N, Stamp Album & Victory Modal
   // --------------------------------------------------------------------------
   let activeScreen = "home";
   let victoryActionNext = null;
@@ -433,6 +455,7 @@
     });
     updateSoundUi();
     updateWasmBadge();
+    renderStampAlbum();
     if (activeScreen === "tiling") renderTiling();
     if (activeScreen === "memory") renderMemory();
     if (activeScreen === "sokoban") renderSokoban();
@@ -456,6 +479,7 @@
       savePrefs();
     }
     updateHomeProgress();
+    renderStampAlbum();
     return isNew;
   }
 
@@ -472,9 +496,123 @@
     document.getElementById("prog-sudoku").textContent = `${countPrefix(suKeys)} / ${suKeys.length || 6}`;
   }
 
+  function renderStampAlbum() {
+    const body = document.getElementById("stamp-album-body");
+    if (!body) return;
+    body.innerHTML = "";
+
+    const groups = [
+      {
+        title: t("gameTiling"),
+        items: tiling.stages.map((st, idx) => ({
+          key: st.key,
+          label: prefs.lang === "zh" ? st.name_zh : st.name_en,
+          open: () => {
+            showScreen("tiling");
+            loadTilingStage(idx);
+          },
+        })),
+      },
+      {
+        title: t("gameMemory"),
+        items: [
+          {
+            key: "memory_4x3",
+            label: "4×3 (6)",
+            open: () => {
+              memory.pairs = 6;
+              showScreen("memory");
+              startMemoryDeal();
+            },
+          },
+          {
+            key: "memory_4x4",
+            label: "4×4 (8)",
+            open: () => {
+              memory.pairs = 8;
+              showScreen("memory");
+              startMemoryDeal();
+            },
+          },
+        ],
+      },
+      {
+        title: t("gameSokoban"),
+        items: soko.levels.map((lvl, idx) => ({
+          key: lvl.key,
+          label: prefs.lang === "zh" ? lvl.name_zh : lvl.name_en,
+          open: () => {
+            showScreen("sokoban");
+            loadSokobanLevel(idx);
+          },
+        })),
+      },
+      {
+        title: t("gameSudoku"),
+        items: sudoku.levels.map((lvl, idx) => ({
+          key: lvl.key,
+          label: `${lvl.dim}×${lvl.dim} #${(idx % 2) + 1}`,
+          open: () => {
+            showScreen("sudoku");
+            loadSudokuLevel(idx);
+          },
+        })),
+      },
+    ];
+
+    groups.forEach((g) => {
+      if (g.items.length === 0) return;
+      const wrap = document.createElement("div");
+      const earned = g.items.filter((it) => prefs.stamps.has(it.key)).length;
+      const head = document.createElement("div");
+      head.className = "stamp-group-title";
+      head.innerHTML = `<span>${g.title}</span><span>${earned} / ${g.items.length}</span>`;
+      const chips = document.createElement("div");
+      chips.className = "stamp-chip-grid";
+      g.items.forEach((it) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isEarned = prefs.stamps.has(it.key);
+        btn.className = isEarned ? "stamp-item-btn earned" : "stamp-item-btn";
+        btn.innerHTML = `<span class="stamp-star">${isEarned ? "★" : "☆"}</span><span>${it.label}</span>`;
+        btn.addEventListener("click", () => {
+          closeAllPopovers();
+          audioEngine.play("step");
+          it.open();
+        });
+        chips.appendChild(btn);
+      });
+      wrap.appendChild(head);
+      wrap.appendChild(chips);
+      body.appendChild(wrap);
+    });
+  }
+
+  function closeAllPopovers() {
+    const matPop = document.getElementById("material-popover");
+    const matBtn = document.getElementById("btn-material");
+    const stampPop = document.getElementById("stamp-popover");
+    const stampBtn = document.getElementById("btn-stamps");
+    let closed = false;
+    if (matPop && !matPop.hidden) {
+      matPop.hidden = true;
+      matBtn.setAttribute("aria-expanded", "false");
+      closed = true;
+    }
+    if (stampPop && !stampPop.hidden) {
+      stampPop.hidden = true;
+      stampBtn.setAttribute("aria-expanded", "false");
+      closed = true;
+    }
+    return closed;
+  }
+
   function showScreen(name) {
-    clearMemoryTimer();
+    clearMemoryTimers();
+    cancelTilingDrag();
+    cancelSokobanWalk();
     closeVictoryModal();
+    closeAllPopovers();
     activeScreen = name;
     ["home", "tiling", "memory", "sokoban", "sudoku"].forEach((s) => {
       document.getElementById(`screen-${s}`).hidden = s !== name;
@@ -525,19 +663,23 @@
   }
 
   // --------------------------------------------------------------------------
-  // Game 1: Tiling Puzzle (Real WASM u128 Bitmask Solver)
+  // Game 1: Tiling Puzzle (Physical-Hand + Magnetic Snap + Dual Drag/Click)
   // --------------------------------------------------------------------------
   const tiling = {
     stages: [],
     initialized: false,
     stageIdx: 0,
-    pieces: [], // { idx, type, color, grain, baseCells, rotation, flipped, placed: null | { row, col, cells } }
+    pieces: [],
     selectedIdx: null,
     hoverCell: null,
-    hint: null, // { block_idx, rotation, flipped, row, col, cells }
+    hoverPlacedPieceIdx: null,
+    hint: null,
     bannerMsg: null,
     bannerAlert: false,
     undoStack: [],
+    redoStack: [],
+    drag: null, // { pieceIdx, pointerId, startX, startY, curX, curY, active }
+    lastPointer: { x: 0, y: 0, insideTiling: false },
   };
 
   function normalizeOffsets(cells) {
@@ -562,9 +704,14 @@
     return cells;
   }
 
+  function tilingStage() {
+    return tiling.stages[tiling.stageIdx];
+  }
+
   function loadTilingStage(stageIdx) {
     const stage = tiling.stages[stageIdx];
     if (!stage) return;
+    cancelTilingDrag();
     tiling.initialized = true;
     tiling.stageIdx = stageIdx;
     tiling.pieces = stage.blocks.map((b) => ({
@@ -579,15 +726,13 @@
     }));
     tiling.selectedIdx = 0;
     tiling.hoverCell = null;
+    tiling.hoverPlacedPieceIdx = null;
     tiling.hint = null;
     tiling.bannerMsg = null;
     tiling.bannerAlert = false;
     tiling.undoStack = [];
+    tiling.redoStack = [];
     renderTiling();
-  }
-
-  function tilingStage() {
-    return tiling.stages[tiling.stageIdx];
   }
 
   function tilingSnapshot() {
@@ -596,6 +741,18 @@
       flipped: p.flipped,
       placed: p.placed ? { row: p.placed.row, col: p.placed.col, cells: p.placed.cells.map((c) => [...c]) } : null,
     }));
+  }
+
+  function applyTilingSnapshot(snap) {
+    snap.forEach((s, i) => {
+      tiling.pieces[i].rotation = s.rotation;
+      tiling.pieces[i].flipped = s.flipped;
+      tiling.pieces[i].placed = s.placed
+        ? { row: s.placed.row, col: s.placed.col, cells: s.placed.cells.map((c) => [...c]) }
+        : null;
+    });
+    const nextUnplaced = tiling.pieces.find((p) => !p.placed);
+    tiling.selectedIdx = nextUnplaced ? nextUnplaced.idx : null;
   }
 
   function tilingOccupiedMap() {
@@ -614,9 +771,9 @@
     return map;
   }
 
-  function canPlaceTilingPiece(piece, anchorR, anchorC) {
+  function canPlaceTilingPiece(piece, anchorR, anchorC, occMap) {
     const stage = tilingStage();
-    const occ = tilingOccupiedMap();
+    const occ = occMap || tilingOccupiedMap();
     const offsets = transformCells(piece.baseCells, piece.rotation, piece.flipped);
     const abs = [];
     for (const [dr, dc] of offsets) {
@@ -629,25 +786,98 @@
     return abs;
   }
 
-  function placeTilingPiece(pieceIdx, row, col) {
+  /**
+   * Entity-Cell Magnetic Snap Solver (fixes P0 bounding-box anchor dead-zone):
+   *  1) Enumerate every valid placement where ANY solid cell of `piece` covers `(hoverR, hoverC)`,
+   *     selecting the placement whose centroid is closest to `(hoverR, hoverC)`.
+   *  2) If none covers `(hoverR, hoverC)` directly and `allowNearby` is true, check valid placements
+   *     within 1 cell (e.g., cursor hovering the empty corner of an `_|` cavity while dragging).
+   *  3) If no valid placement exists, clamp the centered anchor inside board bounds so the full
+   *     piece silhouette is always visible without off-board clipping.
+   */
+  function resolveTilingSnap(piece, hoverR, hoverC, allowNearby) {
+    const stage = tilingStage();
+    const occ = tilingOccupiedMap();
+    const offsets = transformCells(piece.baseCells, piece.rotation, piece.flipped);
+    const maxR = Math.max(...offsets.map(([r]) => r));
+    const maxC = Math.max(...offsets.map(([, c]) => c));
+
+    const scoreCentroid = (abs) => {
+      const cr = abs.reduce((s, x) => s + x[0], 0) / abs.length;
+      const cc = abs.reduce((s, x) => s + x[1], 0) / abs.length;
+      return Math.hypot(cr - hoverR, cc - hoverC);
+    };
+
+    // Pass 1: Any solid cell covers (hoverR, hoverC).
+    let best = null;
+    let bestDist = Infinity;
+    for (const [dr, dc] of offsets) {
+      const ar = hoverR - dr;
+      const ac = hoverC - dc;
+      const abs = canPlaceTilingPiece(piece, ar, ac, occ);
+      if (abs) {
+        const d = scoreCentroid(abs);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { valid: true, row: ar, col: ac, cells: abs };
+        }
+      }
+    }
+    if (best) return best;
+
+    // Pass 2: Forgiving 1-cell cavity magnetism (bounding box encloses hover or 1-step adjacent).
+    if (allowNearby) {
+      const seen = new Set();
+      for (let ar = Math.max(0, hoverR - maxR - 1); ar <= Math.min(stage.rows - 1 - maxR, hoverR + 1); ar++) {
+        for (let ac = Math.max(0, hoverC - maxC - 1); ac <= Math.min(stage.cols - 1 - maxC, hoverC + 1); ac++) {
+          const k = `${ar},${ac}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const inBbox = hoverR >= ar && hoverR <= ar + maxR && hoverC >= ac && hoverC <= ac + maxC;
+          const abs = canPlaceTilingPiece(piece, ar, ac, occ);
+          if (!abs) continue;
+          const minMan = Math.min(...abs.map(([r, c]) => Math.abs(r - hoverR) + Math.abs(c - hoverC)));
+          if (inBbox || minMan <= 1) {
+            const d = scoreCentroid(abs) + (inBbox ? 0 : 0.4);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { valid: true, row: ar, col: ac, cells: abs };
+            }
+          }
+        }
+      }
+      if (best) return best;
+    }
+
+    // Pass 3: Clamped centered full-shape invalid preview (never clips off-board to 1 cell).
+    const ar = Math.min(Math.max(0, hoverR - Math.floor(maxR / 2)), Math.max(0, stage.rows - 1 - maxR));
+    const ac = Math.min(Math.max(0, hoverC - Math.floor(maxC / 2)), Math.max(0, stage.cols - 1 - maxC));
+    const abs = offsets
+      .map(([dr, dc]) => [ar + dr, ac + dc])
+      .filter(([r, c]) => r >= 0 && r < stage.rows && c >= 0 && c < stage.cols);
+    return { valid: false, row: ar, col: ac, cells: abs };
+  }
+
+  function placeTilingPieceAt(pieceIdx, row, col, prevalidatedCells) {
     const piece = tiling.pieces[pieceIdx];
     if (!piece || piece.placed) return false;
-    const cells = canPlaceTilingPiece(piece, row, col);
+    const cells = prevalidatedCells || canPlaceTilingPiece(piece, row, col);
     if (!cells) {
       audioEngine.play("error");
       return false;
     }
     tiling.undoStack.push(tilingSnapshot());
+    tiling.redoStack = [];
     piece.placed = { row, col, cells };
     tiling.hint = null;
     tiling.bannerMsg = null;
     tiling.bannerAlert = false;
     audioEngine.play("place");
 
-    // Auto-select next unplaced block for smooth rapid placement.
     const nextUnplaced = tiling.pieces.find((p) => !p.placed);
     tiling.selectedIdx = nextUnplaced ? nextUnplaced.idx : null;
     renderTiling();
+    updateFloatingGhost();
 
     if (!nextUnplaced) {
       const stage = tilingStage();
@@ -677,50 +907,102 @@
     const piece = tiling.pieces[pieceIdx];
     if (!piece || !piece.placed) return;
     tiling.undoStack.push(tilingSnapshot());
+    tiling.redoStack = [];
     piece.placed = null;
     tiling.selectedIdx = piece.idx;
+    tiling.hoverPlacedPieceIdx = null;
     tiling.hint = null;
     tiling.bannerMsg = null;
     tiling.bannerAlert = false;
     audioEngine.play("rotate");
     renderTiling();
+    updateFloatingGhost();
   }
 
   function rotateSelectedTiling() {
-    if (tiling.selectedIdx === null) return;
-    const piece = tiling.pieces[tiling.selectedIdx];
+    const idx = tiling.drag ? tiling.drag.pieceIdx : tiling.selectedIdx;
+    if (idx === null) return;
+    const piece = tiling.pieces[idx];
     if (!piece || piece.placed) return;
     piece.rotation = (piece.rotation + 1) % 4;
     tiling.hint = null;
     audioEngine.play("rotate");
-    renderTiling();
+    renderTilingHand();
+    renderTilingTray();
+    updateTilingPreviewClasses();
+    updateFloatingGhost();
   }
 
   function flipSelectedTiling() {
-    if (tiling.selectedIdx === null) return;
-    const piece = tiling.pieces[tiling.selectedIdx];
+    const idx = tiling.drag ? tiling.drag.pieceIdx : tiling.selectedIdx;
+    if (idx === null) return;
+    const piece = tiling.pieces[idx];
     if (!piece || piece.placed) return;
     piece.flipped = !piece.flipped;
     tiling.hint = null;
     audioEngine.play("rotate");
-    renderTiling();
+    renderTilingHand();
+    renderTilingTray();
+    updateTilingPreviewClasses();
+    updateFloatingGhost();
   }
 
   function undoTiling() {
     const prev = tiling.undoStack.pop();
     if (!prev) return;
-    prev.forEach((snap, i) => {
-      tiling.pieces[i].rotation = snap.rotation;
-      tiling.pieces[i].flipped = snap.flipped;
-      tiling.pieces[i].placed = snap.placed;
-    });
-    const nextUnplaced = tiling.pieces.find((p) => !p.placed);
-    tiling.selectedIdx = nextUnplaced ? nextUnplaced.idx : null;
+    tiling.redoStack.push(tilingSnapshot());
+    applyTilingSnapshot(prev);
     tiling.hint = null;
     tiling.bannerMsg = null;
     tiling.bannerAlert = false;
     audioEngine.play("rotate");
     renderTiling();
+    updateFloatingGhost();
+  }
+
+  function redoTiling() {
+    const next = tiling.redoStack.pop();
+    if (!next) return;
+    tiling.undoStack.push(tilingSnapshot());
+    applyTilingSnapshot(next);
+    tiling.hint = null;
+    tiling.bannerMsg = null;
+    tiling.bannerAlert = false;
+    audioEngine.play("rotate");
+    renderTiling();
+    updateFloatingGhost();
+  }
+
+  function resetTilingStageRecoverable() {
+    const anyPlaced = tiling.pieces.some((p) => p.placed);
+    if (!anyPlaced) {
+      tiling.pieces.forEach((p) => {
+        p.rotation = 0;
+        p.flipped = false;
+      });
+      tiling.selectedIdx = tiling.pieces.length ? 0 : null;
+      tiling.hint = null;
+      tiling.bannerMsg = null;
+      audioEngine.play("rotate");
+      renderTiling();
+      return;
+    }
+    tiling.undoStack.push(tilingSnapshot());
+    tiling.redoStack = [];
+    tiling.pieces.forEach((p) => {
+      p.rotation = 0;
+      p.flipped = false;
+      p.placed = null;
+    });
+    tiling.selectedIdx = tiling.pieces.length ? 0 : null;
+    tiling.hoverCell = null;
+    tiling.hoverPlacedPieceIdx = null;
+    tiling.hint = null;
+    tiling.bannerMsg = t("resetUndoNotice");
+    tiling.bannerAlert = false;
+    audioEngine.play("rotate");
+    renderTiling();
+    updateFloatingGhost();
   }
 
   function requestTilingHint() {
@@ -762,19 +1044,196 @@
       audioEngine.play("error");
     }
     renderTiling();
+    updateFloatingGhost();
+  }
+
+  function boardCellFromClientPoint(clientX, clientY) {
+    const stage = tilingStage();
+    const gridEl = document.getElementById("tiling-grid");
+    if (!stage || !gridEl) return null;
+    const rect = gridEl.getBoundingClientRect();
+    const pad = 8;
+    const innerW = rect.width - pad * 2;
+    const innerH = rect.height - pad * 2;
+    if (
+      clientX < rect.left + pad ||
+      clientX > rect.right - pad ||
+      clientY < rect.top + pad ||
+      clientY > rect.bottom - pad
+    ) {
+      return null;
+    }
+    const c = Math.floor(((clientX - rect.left - pad) / innerW) * stage.cols);
+    const r = Math.floor(((clientY - rect.top - pad) / innerH) * stage.rows);
+    if (r < 0 || r >= stage.rows || c < 0 || c >= stage.cols) return null;
+    return [r, c];
+  }
+
+  function updateFloatingGhost() {
+    const ghost = document.getElementById("tiling-float-ghost");
+    if (!ghost) return;
+    const isDragging = Boolean(tiling.drag && tiling.drag.active);
+    if (activeScreen !== "tiling" || !isDragging) {
+      ghost.hidden = true;
+      return;
+    }
+    const piece = tiling.pieces[tiling.drag.pieceIdx];
+    if (!piece || piece.placed) {
+      ghost.hidden = true;
+      return;
+    }
+    // Dock cleanly into crisp board-grid snap preview when cursor is over the board.
+    if (tiling.hoverCell) {
+      ghost.hidden = true;
+      return;
+    }
+    const cells = transformCells(piece.baseCells, piece.rotation, piece.flipped);
+    const maxR = Math.max(...cells.map(([r]) => r));
+    const maxC = Math.max(...cells.map(([, c]) => c));
+    const set = new Set(cells.map(([r, c]) => `${r},${c}`));
+    ghost.style.gridTemplateColumns = `repeat(${maxC + 1}, 44px)`;
+    ghost.innerHTML = "";
+    for (let r = 0; r <= maxR; r++) {
+      for (let c = 0; c <= maxC; c++) {
+        const sq = document.createElement("span");
+        sq.className = set.has(`${r},${c}`) ? "ghost-sq filled" : "ghost-sq";
+        if (set.has(`${r},${c}`)) sq.style.backgroundColor = piece.color;
+        ghost.appendChild(sq);
+      }
+    }
+    ghost.style.left = `${tiling.drag.curX}px`;
+    ghost.style.top = `${tiling.drag.curY}px`;
+    ghost.hidden = false;
+  }
+
+  function beginTilingPointerDrag(pieceIdx, ev) {
+    const piece = tiling.pieces[pieceIdx];
+    if (!piece || piece.placed) return;
+    if (ev.button !== 0 && ev.pointerType === "mouse") return;
+    tiling.drag = {
+      pieceIdx,
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      curX: ev.clientX,
+      curY: ev.clientY,
+      active: false,
+    };
+  }
+
+  function cancelTilingDrag() {
+    if (!tiling.drag) return;
+    tiling.drag = null;
+    tiling.hoverCell = null;
+    const ghost = document.getElementById("tiling-float-ghost");
+    if (ghost) ghost.hidden = true;
+    if (activeScreen === "tiling") updateTilingPreviewClasses();
+  }
+
+  function renderTilingHand() {
+    const card = document.getElementById("tiling-hand-card");
+    const preview = document.getElementById("tiling-hand-preview");
+    const nameEl = document.getElementById("tiling-hand-name");
+    const subEl = document.getElementById("tiling-hand-sub");
+    const rotBtn = document.getElementById("tiling-rotate");
+    const flipBtn = document.getElementById("tiling-flip");
+
+    const piece = tiling.selectedIdx !== null ? tiling.pieces[tiling.selectedIdx] : null;
+    if (!piece || piece.placed) {
+      card.classList.add("empty");
+      preview.innerHTML = "";
+      nameEl.textContent = t("tilingHandEmpty");
+      subEl.textContent = t("tilingHandEmptySub");
+      rotBtn.disabled = true;
+      flipBtn.disabled = true;
+      return;
+    }
+
+    card.classList.remove("empty");
+    rotBtn.disabled = false;
+    flipBtn.disabled = false;
+    nameEl.textContent = `${piece.type} · ${piece.baseCells.length}`;
+    subEl.textContent = t("tilingHandSub");
+
+    const cells = transformCells(piece.baseCells, piece.rotation, piece.flipped);
+    const maxR = Math.max(...cells.map(([r]) => r));
+    const maxC = Math.max(...cells.map(([, c]) => c));
+    const set = new Set(cells.map(([r, c]) => `${r},${c}`));
+    preview.style.gridTemplateColumns = `repeat(${maxC + 1}, auto)`;
+    preview.innerHTML = "";
+    for (let r = 0; r <= maxR; r++) {
+      for (let c = 0; c <= maxC; c++) {
+        const sq = document.createElement("span");
+        sq.className = set.has(`${r},${c}`) ? "hand-cell filled" : "hand-cell";
+        if (set.has(`${r},${c}`)) sq.style.backgroundColor = piece.color;
+        preview.appendChild(sq);
+      }
+    }
+  }
+
+  function renderTilingTray() {
+    const trayEl = document.getElementById("tiling-tray");
+    trayEl.innerHTML = "";
+    tiling.pieces.forEach((p) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        "tray-piece-btn" +
+        (tiling.selectedIdx === p.idx && !p.placed ? " selected" : "") +
+        (p.placed ? " placed" : "");
+      const cells = transformCells(p.baseCells, p.rotation, p.flipped);
+      const maxR = Math.max(...cells.map(([r]) => r));
+      const maxC = Math.max(...cells.map(([, c]) => c));
+      const set = new Set(cells.map(([r, c]) => `${r},${c}`));
+
+      const mini = document.createElement("div");
+      mini.className = "mini-shape";
+      mini.style.gridTemplateColumns = `repeat(${maxC + 1}, auto)`;
+      for (let r = 0; r <= maxR; r++) {
+        for (let c = 0; c <= maxC; c++) {
+          const sq = document.createElement("span");
+          sq.className = set.has(`${r},${c}`) ? "mini-cell filled" : "mini-cell";
+          if (set.has(`${r},${c}`)) sq.style.backgroundColor = p.color;
+          mini.appendChild(sq);
+        }
+      }
+      const lbl = document.createElement("span");
+      lbl.className = "tray-piece-label";
+      lbl.textContent = `${p.type} · ${p.baseCells.length}`;
+      btn.appendChild(mini);
+      btn.appendChild(lbl);
+
+      btn.addEventListener("pointerdown", (ev) => {
+        if (!p.placed && ev.pointerType !== "touch") {
+          beginTilingPointerDrag(p.idx, ev);
+        }
+      });
+      btn.addEventListener("click", () => {
+        if (p.placed) {
+          removeTilingPiece(p.idx);
+        } else {
+          tiling.selectedIdx = p.idx;
+          audioEngine.play("step");
+          renderTilingHand();
+          renderTilingTray();
+          updateTilingPreviewClasses();
+        }
+      });
+      trayEl.appendChild(btn);
+    });
   }
 
   function renderTiling() {
     const stage = tilingStage();
     if (!stage) return;
 
-    // Stage selector pills
     const pills = document.getElementById("tiling-stage-pills");
     pills.innerHTML = "";
     tiling.stages.forEach((st, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "pill-btn" + (idx === tiling.stageIdx ? " active" : "") + (prefs.stamps.has(st.key) ? " stamped" : "");
+      btn.className =
+        "pill-btn" + (idx === tiling.stageIdx ? " active" : "") + (prefs.stamps.has(st.key) ? " stamped" : "");
       btn.textContent = prefs.lang === "zh" ? st.name_zh : st.name_en;
       btn.addEventListener("click", () => loadTilingStage(idx));
       pills.appendChild(btn);
@@ -798,9 +1257,11 @@
     }
 
     document.getElementById("tiling-undo").disabled = tiling.undoStack.length === 0;
+    document.getElementById("tiling-redo").disabled = tiling.redoStack.length === 0;
 
-    // Board grid
+    // Board grid with seamless intra-piece joins and distinct inter-piece seams.
     const gridEl = document.getElementById("tiling-grid");
+    gridEl.className = `tiling-grid cols-${stage.cols}`;
     gridEl.style.gridTemplateColumns = `repeat(${stage.cols}, auto)`;
     gridEl.innerHTML = "";
     const occ = tilingOccupiedMap();
@@ -810,24 +1271,6 @@
       for (const [r, c] of tiling.hint.cells) hintSet.add(`${r},${c}`);
     }
 
-    const previewSet = new Set();
-    let previewValid = false;
-    if (tiling.hoverCell && tiling.selectedIdx !== null) {
-      const sel = tiling.pieces[tiling.selectedIdx];
-      if (sel && !sel.placed) {
-        const offsets = transformCells(sel.baseCells, sel.rotation, sel.flipped);
-        const abs = canPlaceTilingPiece(sel, tiling.hoverCell[0], tiling.hoverCell[1]);
-        previewValid = Boolean(abs);
-        for (const [dr, dc] of offsets) {
-          const r = tiling.hoverCell[0] + dr;
-          const c = tiling.hoverCell[1] + dc;
-          if (r >= 0 && r < stage.rows && c >= 0 && c < stage.cols) {
-            previewSet.add(`${r},${c}`);
-          }
-        }
-      }
-    }
-
     for (let r = 0; r < stage.rows; r++) {
       for (let c = 0; c < stage.cols; c++) {
         const key = `${r},${c}`;
@@ -835,6 +1278,7 @@
         cell.type = "button";
         cell.className = "tiling-cell";
         const owner = occ.get(key);
+
         if (owner === "peg") {
           cell.classList.add("peg");
           cell.disabled = true;
@@ -842,19 +1286,35 @@
           const piece = tiling.pieces[owner];
           cell.classList.add("placed", `grain-${piece.grain}`);
           cell.style.backgroundColor = piece.color;
-          cell.addEventListener("click", () => removeTilingPiece(owner));
+          cell.dataset.owner = String(owner);
+          if (occ.get(`${r - 1},${c}`) === owner) cell.classList.add("join-t");
+          if (occ.get(`${r + 1},${c}`) === owner) cell.classList.add("join-b");
+          if (occ.get(`${r},${c - 1}`) === owner) cell.classList.add("join-l");
+          if (occ.get(`${r},${c + 1}`) === owner) cell.classList.add("join-r");
+
+          cell.addEventListener("mouseenter", () => {
+            if (tiling.drag && tiling.drag.active) return;
+            tiling.hoverCell = null;
+            tiling.hoverPlacedPieceIdx = owner;
+            updateTilingPreviewClasses();
+          });
+          cell.addEventListener("click", () => {
+            removeTilingPiece(owner);
+          });
           cell.addEventListener("contextmenu", (ev) => {
             ev.preventDefault();
             removeTilingPiece(owner);
           });
         } else {
           if (hintSet.has(key)) cell.classList.add("hint-cell");
-          if (previewSet.has(key)) {
-            cell.classList.add(previewValid ? "preview-valid" : "preview-invalid");
-          }
           cell.addEventListener("mouseenter", () => {
+            tiling.hoverPlacedPieceIdx = null;
             tiling.hoverCell = [r, c];
             updateTilingPreviewClasses();
+          });
+          cell.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            rotateSelectedTiling();
           });
           cell.addEventListener("click", () => {
             if (tiling.hint && hintSet.has(key)) {
@@ -863,12 +1323,20 @@
               if (hp && !hp.placed) {
                 hp.rotation = h.rotation;
                 hp.flipped = Boolean(h.flipped);
-                placeTilingPiece(h.block_idx, h.row, h.col);
+                placeTilingPieceAt(h.block_idx, h.row, h.col);
                 return;
               }
             }
             if (tiling.selectedIdx !== null) {
-              placeTilingPiece(tiling.selectedIdx, r, c);
+              const sel = tiling.pieces[tiling.selectedIdx];
+              if (sel && !sel.placed) {
+                const snap = resolveTilingSnap(sel, r, c, true);
+                if (snap.valid) {
+                  placeTilingPieceAt(sel.idx, snap.row, snap.col, snap.cells);
+                } else {
+                  audioEngine.play("error");
+                }
+              }
             }
           });
         }
@@ -879,115 +1347,169 @@
     }
 
     gridEl.onmouseleave = () => {
+      if (tiling.drag && tiling.drag.active) return;
       tiling.hoverCell = null;
+      tiling.hoverPlacedPieceIdx = null;
       updateTilingPreviewClasses();
     };
 
-    // Tray pieces
-    const trayEl = document.getElementById("tiling-tray");
-    trayEl.innerHTML = "";
-    tiling.pieces.forEach((p) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className =
-        "tray-piece-btn" +
-        (tiling.selectedIdx === p.idx && !p.placed ? " selected" : "") +
-        (p.placed ? " placed" : "");
-      const cells = transformCells(p.baseCells, p.rotation, p.flipped);
-      const maxR = Math.max(...cells.map(([r]) => r));
-      const maxC = Math.max(...cells.map(([, c]) => c));
-      const set = new Set(cells.map(([r, c]) => `${r},${c}`));
-
-      const mini = document.createElement("div");
-      mini.className = "mini-shape";
-      mini.style.gridTemplateColumns = `repeat(${maxC + 1}, 15px)`;
-      for (let r = 0; r <= maxR; r++) {
-        for (let c = 0; c <= maxC; c++) {
-          const sq = document.createElement("span");
-          sq.className = set.has(`${r},${c}`) ? "mini-cell filled" : "mini-cell";
-          if (set.has(`${r},${c}`)) sq.style.backgroundColor = p.color;
-          mini.appendChild(sq);
-        }
-      }
-      const lbl = document.createElement("span");
-      lbl.className = "tray-piece-label";
-      lbl.textContent = `${p.type} · ${p.baseCells.length}`;
-      btn.appendChild(mini);
-      btn.appendChild(lbl);
-      btn.addEventListener("click", () => {
-        if (p.placed) {
-          removeTilingPiece(p.idx);
-        } else {
-          tiling.selectedIdx = p.idx;
-          audioEngine.play("step");
-          renderTiling();
-        }
-      });
-      trayEl.appendChild(btn);
-    });
+    renderTilingHand();
+    renderTilingTray();
+    updateTilingPreviewClasses();
   }
 
   function updateTilingPreviewClasses() {
     const stage = tilingStage();
     if (!stage) return;
     const gridEl = document.getElementById("tiling-grid");
-    const previewSet = new Set();
-    let valid = false;
-    if (tiling.hoverCell && tiling.selectedIdx !== null) {
-      const sel = tiling.pieces[tiling.selectedIdx];
-      if (sel && !sel.placed) {
-        const offsets = transformCells(sel.baseCells, sel.rotation, sel.flipped);
-        valid = Boolean(canPlaceTilingPiece(sel, tiling.hoverCell[0], tiling.hoverCell[1]));
-        for (const [dr, dc] of offsets) {
-          const r = tiling.hoverCell[0] + dr;
-          const c = tiling.hoverCell[1] + dc;
-          if (r >= 0 && r < stage.rows && c >= 0 && c < stage.cols) {
-            previewSet.add(`${r},${c}`);
-          }
-        }
-      }
-    }
+    const occ = tilingOccupiedMap();
+
+    const activePieceIdx = tiling.drag && tiling.drag.active ? tiling.drag.pieceIdx : tiling.selectedIdx;
+    const sel = activePieceIdx !== null ? tiling.pieces[activePieceIdx] : null;
+    const snap =
+      tiling.hoverCell && sel && !sel.placed
+        ? resolveTilingSnap(sel, tiling.hoverCell[0], tiling.hoverCell[1], true)
+        : null;
+    const previewSet = new Set(snap ? snap.cells.map(([r, c]) => `${r},${c}`) : []);
+
     gridEl.querySelectorAll(".tiling-cell").forEach((el) => {
-      el.classList.remove("preview-valid", "preview-invalid");
-      if (el.classList.contains("placed") || el.classList.contains("peg")) return;
+      el.classList.remove("preview-valid", "preview-invalid", "preview-collide", "piece-hover");
+      el.style.removeProperty("--preview-color");
+
+      if (tiling.hoverPlacedPieceIdx !== null && el.dataset.owner === String(tiling.hoverPlacedPieceIdx)) {
+        el.classList.add("piece-hover");
+      }
+
       const k = `${el.dataset.r},${el.dataset.c}`;
-      if (previewSet.has(k)) {
-        el.classList.add(valid ? "preview-valid" : "preview-invalid");
+      if (snap && previewSet.has(k)) {
+        el.style.setProperty("--preview-color", sel.color);
+        if (snap.valid) {
+          el.classList.add("preview-valid");
+        } else if (occ.has(k)) {
+          el.classList.add("preview-collide");
+        } else {
+          el.classList.add("preview-invalid");
+        }
       }
     });
   }
 
   // --------------------------------------------------------------------------
-  // Game 2: Memory Match (Real WASM LCG Fisher-Yates Shuffler + 2P Co-Play)
+  // Game 2: Memory Match (Persistent DOM 3D Flip + Hint + Click-Through)
   // --------------------------------------------------------------------------
   const memory = {
     initialized: false,
-    mode: "solo", // "solo" | "coplay"
-    pairs: 6, // 6 (4x3) | 8 (4x4)
+    mode: "solo",
+    pairs: 6,
     rows: 3,
     cols: 4,
-    cards: [], // { patternId, faceUp, matched, matchedBy: null | 1 | 2, mismatch }
+    cards: [],
+    cardEls: [],
     flipped: [],
     moves: 0,
     matchedPairs: 0,
     currentTurn: 1,
     scores: [0, 0],
     bonusTurn: false,
-    locked: false,
     previewing: false,
+    mismatchPair: null, // [aIdx, bIdx] while mismatch timer runs
+    hintPair: null,
+    bannerMsg: null,
     timerId: null,
+    hintTimerId: null,
   };
 
-  function clearMemoryTimer() {
+  function clearMemoryTimers() {
     if (memory.timerId !== null) {
       window.clearTimeout(memory.timerId);
       memory.timerId = null;
     }
+    if (memory.hintTimerId !== null) {
+      window.clearTimeout(memory.hintTimerId);
+      memory.hintTimerId = null;
+    }
+  }
+
+  function finishMemoryPreview() {
+    if (!memory.previewing) return;
+    if (memory.timerId !== null) {
+      window.clearTimeout(memory.timerId);
+      memory.timerId = null;
+    }
+    memory.cards.forEach((c) => {
+      c.faceUp = false;
+    });
+    memory.previewing = false;
+    renderMemory();
+  }
+
+  function resolveMemoryMismatchNow() {
+    if (!memory.mismatchPair) return;
+    if (memory.timerId !== null) {
+      window.clearTimeout(memory.timerId);
+      memory.timerId = null;
+    }
+    const [aIdx, bIdx] = memory.mismatchPair;
+    const a = memory.cards[aIdx];
+    const b = memory.cards[bIdx];
+    if (a) {
+      a.faceUp = false;
+      a.mismatch = false;
+    }
+    if (b) {
+      b.faceUp = false;
+      b.mismatch = false;
+    }
+    memory.mismatchPair = null;
+    memory.flipped = [];
+    if (memory.mode === "coplay") {
+      memory.currentTurn = memory.currentTurn === 1 ? 2 : 1;
+    }
+  }
+
+  function buildMemoryGrid() {
+    const grid = document.getElementById("memory-grid");
+    grid.style.gridTemplateColumns = `repeat(${memory.cols}, auto)`;
+    grid.innerHTML = "";
+    memory.cardEls = [];
+
+    memory.cards.forEach((card, idx) => {
+      const totem = TOTEMS[card.patternId % TOTEMS.length];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "memory-card";
+
+      const inner = document.createElement("div");
+      inner.className = "memory-card-inner";
+
+      const back = document.createElement("div");
+      back.className = "memory-face memory-back";
+
+      const front = document.createElement("div");
+      front.className = "memory-face memory-front";
+      front.style.borderColor = totem.accent;
+
+      const img = document.createElement("img");
+      img.src = `svg/${totem.file}`;
+      img.alt = "";
+      const lbl = document.createElement("span");
+      lbl.className = "totem-label";
+      lbl.textContent = totem[prefs.lang];
+
+      front.appendChild(img);
+      front.appendChild(lbl);
+      inner.appendChild(back);
+      inner.appendChild(front);
+      btn.appendChild(inner);
+      btn.addEventListener("click", () => onMemoryCardClick(idx));
+      grid.appendChild(btn);
+      memory.cardEls.push({ btn, front, lbl, totem });
+    });
   }
 
   function startMemoryDeal() {
     if (!wasmState.ready) return;
-    clearMemoryTimer();
+    clearMemoryTimers();
     const seed = (Date.now() ^ ((Math.random() * 0xffffffff) >>> 0)) >>> 0;
     wasmState.exports.memory_new_deck_json(memory.pairs, seed);
     const data = readWasmResultJson();
@@ -997,7 +1519,7 @@
     memory.cols = data.cols;
     memory.cards = data.deck.map((patternId) => ({
       patternId,
-      faceUp: true, // brief initial preview peek
+      faceUp: true,
       matched: false,
       matchedBy: null,
       mismatch: false,
@@ -1008,28 +1530,92 @@
     memory.currentTurn = 1;
     memory.scores = [0, 0];
     memory.bonusTurn = false;
-    memory.locked = true;
+    memory.mismatchPair = null;
+    memory.hintPair = null;
+    memory.bannerMsg = null;
     memory.previewing = true;
+
+    buildMemoryGrid();
     renderMemory();
 
+    const previewMs = memory.pairs === 6 ? 1400 : 1100;
+    const fill = document.getElementById("memory-preview-fill");
+    if (fill) {
+      fill.classList.remove("running");
+      void fill.offsetWidth;
+      fill.style.animationDuration = `${previewMs}ms`;
+      fill.classList.add("running");
+    }
+
     memory.timerId = window.setTimeout(() => {
-      memory.cards.forEach((c) => {
-        c.faceUp = false;
-      });
-      memory.locked = false;
-      memory.previewing = false;
-      memory.timerId = null;
+      finishMemoryPreview();
+    }, previewMs);
+  }
+
+  function requestMemoryHint() {
+    if (memory.previewing || memory.matchedPairs === memory.pairs) return;
+    if (memory.mode === "coplay") {
+      memory.bannerMsg = t("memHintCoPlay");
+      audioEngine.play("error");
       renderMemory();
-    }, memory.pairs === 6 ? 1200 : 950);
+      return;
+    }
+    if (memory.mismatchPair) {
+      resolveMemoryMismatchNow();
+    }
+
+    let pair = null;
+    if (memory.flipped.length === 1) {
+      const firstIdx = memory.flipped[0];
+      const pat = memory.cards[firstIdx].patternId;
+      const partner = memory.cards.findIndex((c, i) => i !== firstIdx && !c.matched && c.patternId === pat);
+      if (partner !== -1) pair = [firstIdx, partner];
+    } else {
+      const seen = new Map();
+      for (let i = 0; i < memory.cards.length; i++) {
+        const c = memory.cards[i];
+        if (c.matched) continue;
+        if (seen.has(c.patternId)) {
+          pair = [seen.get(c.patternId), i];
+          break;
+        }
+        seen.set(c.patternId, i);
+      }
+    }
+    if (!pair) return;
+
+    memory.hintPair = pair;
+    memory.bannerMsg = t("memHintOk");
+    audioEngine.play("step");
+    renderMemory();
+
+    if (memory.hintTimerId !== null) window.clearTimeout(memory.hintTimerId);
+    memory.hintTimerId = window.setTimeout(() => {
+      memory.hintPair = null;
+      memory.hintTimerId = null;
+      renderMemory();
+    }, 2000);
   }
 
   function onMemoryCardClick(idx) {
-    if (memory.locked) return;
+    if (memory.previewing) {
+      finishMemoryPreview();
+      return;
+    }
+
+    // Click-through mismatch cancel: clicking a 3rd face-down card immediately resolves the
+    // old mismatch and opens the newly clicked card without sluggish dead-time.
+    if (memory.mismatchPair) {
+      if (memory.mismatchPair.includes(idx)) return;
+      resolveMemoryMismatchNow();
+    }
+
     const card = memory.cards[idx];
     if (!card || card.faceUp || card.matched) return;
 
     card.faceUp = true;
     memory.flipped.push(idx);
+    memory.bannerMsg = null;
     audioEngine.play("step");
     renderMemory();
 
@@ -1051,6 +1637,7 @@
       }
       memory.matchedPairs += 1;
       memory.flipped = [];
+      memory.hintPair = null;
       audioEngine.play("match");
       renderMemory();
 
@@ -1086,21 +1673,12 @@
     } else {
       a.mismatch = true;
       b.mismatch = true;
-      memory.locked = true;
+      memory.mismatchPair = [aIdx, bIdx];
       memory.bonusTurn = false;
       audioEngine.play("mismatch");
       renderMemory();
       memory.timerId = window.setTimeout(() => {
-        a.faceUp = false;
-        b.faceUp = false;
-        a.mismatch = false;
-        b.mismatch = false;
-        memory.flipped = [];
-        memory.locked = false;
-        if (memory.mode === "coplay") {
-          memory.currentTurn = memory.currentTurn === 1 ? 2 : 1;
-        }
-        memory.timerId = null;
+        resolveMemoryMismatchNow();
         renderMemory();
       }, 850);
     }
@@ -1113,6 +1691,11 @@
     document.getElementById("mem-size-8").classList.toggle("active", memory.pairs === 8);
     document.getElementById("mem-size-6").classList.toggle("stamped", prefs.stamps.has("memory_4x3"));
     document.getElementById("mem-size-8").classList.toggle("stamped", prefs.stamps.has("memory_4x4"));
+
+    const hintBtn = document.getElementById("memory-hint");
+    if (hintBtn) {
+      hintBtn.disabled = memory.mode === "coplay" || memory.previewing || memory.matchedPairs === memory.pairs;
+    }
 
     document.getElementById("memory-meta").textContent =
       memory.mode === "coplay"
@@ -1132,61 +1715,50 @@
     }
 
     const banner = document.getElementById("memory-banner");
+    const bannerTxt = document.getElementById("memory-banner-text");
+    const track = document.getElementById("memory-preview-track");
+    const skipBtn = document.getElementById("memory-skip-preview");
     if (memory.previewing) {
       banner.hidden = false;
       banner.className = "status-banner";
-      banner.textContent = t("memPreview");
+      bannerTxt.textContent = t("memPreview");
+      track.hidden = false;
+      skipBtn.hidden = false;
+    } else if (memory.bannerMsg) {
+      banner.hidden = false;
+      banner.className = "status-banner";
+      bannerTxt.textContent = memory.bannerMsg;
+      track.hidden = true;
+      skipBtn.hidden = true;
     } else {
       banner.hidden = true;
     }
 
-    const grid = document.getElementById("memory-grid");
-    grid.style.gridTemplateColumns = `repeat(${memory.cols}, auto)`;
-    grid.innerHTML = "";
-
+    // Update persistent card DOM nodes in-place so CSS 3D rotateY transition always runs!
+    const hintSet = new Set(memory.hintPair || []);
     memory.cards.forEach((card, idx) => {
-      const totem = TOTEMS[card.patternId % TOTEMS.length];
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "memory-card";
-      if (card.faceUp) btn.classList.add("face-up");
-      if (card.matched) btn.classList.add("matched");
-      if (card.matchedBy === 1) btn.classList.add("matched-p1");
-      if (card.matchedBy === 2) btn.classList.add("matched-p2");
-      if (card.mismatch) btn.classList.add("mismatch");
-      btn.setAttribute("aria-label", card.faceUp || card.matched ? totem[prefs.lang] : "Card");
-
-      const inner = document.createElement("div");
-      inner.className = "memory-card-inner";
-
-      const back = document.createElement("div");
-      back.className = "memory-face memory-back";
-
-      const front = document.createElement("div");
-      front.className = "memory-face memory-front";
+      const ref = memory.cardEls[idx];
+      if (!ref) return;
+      const revealed = card.faceUp || card.matched;
+      ref.btn.classList.toggle("face-up", card.faceUp);
+      ref.btn.classList.toggle("matched", card.matched);
+      ref.btn.classList.toggle("matched-p1", card.matchedBy === 1);
+      ref.btn.classList.toggle("matched-p2", card.matchedBy === 2);
+      ref.btn.classList.toggle("mismatch", card.mismatch);
+      ref.btn.classList.toggle("hint-glow", hintSet.has(idx));
+      ref.lbl.textContent = ref.totem[prefs.lang];
+      ref.front.setAttribute("aria-hidden", String(!revealed));
+      ref.btn.setAttribute("aria-label", revealed ? ref.totem[prefs.lang] : `Card ${idx + 1}`);
       if (!card.matched && !card.mismatch) {
-        front.style.borderColor = totem.accent;
+        ref.front.style.borderColor = ref.totem.accent;
+      } else {
+        ref.front.style.borderColor = "";
       }
-
-      const img = document.createElement("img");
-      img.src = `svg/${totem.file}`;
-      img.alt = totem[prefs.lang];
-      const lbl = document.createElement("span");
-      lbl.className = "totem-label";
-      lbl.textContent = totem[prefs.lang];
-
-      front.appendChild(img);
-      front.appendChild(lbl);
-      inner.appendChild(back);
-      inner.appendChild(front);
-      btn.appendChild(inner);
-      btn.addEventListener("click", () => onMemoryCardClick(idx));
-      grid.appendChild(btn);
     });
   }
 
   // --------------------------------------------------------------------------
-  // Game 3: Sokoban (Real WASM Freeze-Deadlock Detector + Bounded BFS Solver)
+  // Game 3: Sokoban (Direct Click/Swipe + Smooth Slide + Recoverable Reset)
   // --------------------------------------------------------------------------
   const soko = {
     levels: [],
@@ -1198,8 +1770,16 @@
     steps: 0,
     won: false,
     undoStack: [],
+    redoStack: [],
     deadlocked: [],
-    hint: null, // { status, dir, remaining_steps, par, focus_box, push_dir }
+    hint: null,
+    noticeMsg: null,
+    geom: { pad: 16, tile: 54, cssW: 520, cssH: 400 },
+    hoverTile: null,
+    swipeStart: null,
+    walkTimer: null,
+    anim: null,
+    animRaf: null,
   };
 
   const DIR_DELTAS = {
@@ -1218,9 +1798,26 @@
     return lvl.grid[r][c];
   }
 
+  function sokoSnapshot() {
+    return {
+      player: [...soko.player],
+      boxes: soko.boxes.map((b) => [...b]),
+      lastDir: soko.lastDir,
+      steps: soko.steps,
+    };
+  }
+
+  function cancelSokobanWalk() {
+    if (soko.walkTimer !== null) {
+      window.clearTimeout(soko.walkTimer);
+      soko.walkTimer = null;
+    }
+  }
+
   function loadSokobanLevel(idx) {
     const lvl = soko.levels[idx];
     if (!lvl) return;
+    cancelSokobanWalk();
     soko.initialized = true;
     soko.levelIdx = idx;
     soko.player = [lvl.player[0], lvl.player[1]];
@@ -1229,8 +1826,37 @@
     soko.steps = 0;
     soko.won = false;
     soko.undoStack = [];
+    soko.redoStack = [];
     soko.hint = null;
+    soko.noticeMsg = null;
+    soko.anim = null;
     refreshSokobanDeadlocks();
+    renderSokoban();
+  }
+
+  function resetSokobanRecoverable() {
+    const lvl = sokoLevel();
+    if (!lvl) return;
+    cancelSokobanWalk();
+    if (soko.steps === 0) {
+      soko.hint = null;
+      soko.noticeMsg = null;
+      audioEngine.play("rotate");
+      renderSokoban();
+      return;
+    }
+    soko.undoStack.push(sokoSnapshot());
+    soko.redoStack = [];
+    soko.player = [lvl.player[0], lvl.player[1]];
+    soko.boxes = lvl.boxes.map(([r, c]) => [r, c]);
+    soko.lastDir = "down";
+    soko.steps = 0;
+    soko.won = false;
+    soko.hint = null;
+    soko.anim = null;
+    soko.noticeMsg = t("resetUndoNotice");
+    refreshSokobanDeadlocks();
+    audioEngine.play("rotate");
     renderSokoban();
   }
 
@@ -1252,56 +1878,90 @@
     soko.deadlocked = readWasmResultJson().deadlocked || [];
   }
 
+  function startSokobanAnim(fromPlayer, toPlayer, movedBoxIdx, fromBox, toBox) {
+    if (soko.animRaf !== null) {
+      window.cancelAnimationFrame(soko.animRaf);
+      soko.animRaf = null;
+    }
+    soko.anim = {
+      startTime: performance.now(),
+      duration: 110,
+      fromPlayer,
+      toPlayer,
+      movedBoxIdx,
+      fromBox,
+      toBox,
+    };
+    const tick = () => {
+      if (!soko.anim) return;
+      const elapsed = performance.now() - soko.anim.startTime;
+      if (elapsed >= soko.anim.duration) {
+        soko.anim = null;
+        soko.animRaf = null;
+        renderSokobanCanvas();
+        return;
+      }
+      renderSokobanCanvas();
+      soko.animRaf = window.requestAnimationFrame(tick);
+    };
+    soko.animRaf = window.requestAnimationFrame(tick);
+  }
+
   function moveSokoban(dir) {
     const lvl = sokoLevel();
-    if (!lvl || soko.won) return;
+    if (!lvl || soko.won) return false;
     const [dr, dc] = DIR_DELTAS[dir];
     const nr = soko.player[0] + dr;
     const nc = soko.player[1] + dc;
     if (sokoCellAt(lvl, nr, nc) === "#") {
       audioEngine.play("error");
-      return;
+      return false;
     }
 
+    const fromPlayer = [...soko.player];
     const boxIdx = soko.boxes.findIndex(([r, c]) => r === nr && c === nc);
+    let movedBoxIdx = -1;
+    let fromBox = null;
+    let toBox = null;
+
     if (boxIdx !== -1) {
       const br = nr + dr;
       const bc = nc + dc;
       const occupied = soko.boxes.some(([r, c]) => r === br && c === bc);
       if (sokoCellAt(lvl, br, bc) === "#" || occupied) {
         audioEngine.play("error");
-        return;
+        return false;
       }
-      soko.undoStack.push({
-        player: [...soko.player],
-        boxes: soko.boxes.map((b) => [...b]),
-        lastDir: soko.lastDir,
-        steps: soko.steps,
-      });
-      soko.boxes[boxIdx] = [br, bc];
+      soko.undoStack.push(sokoSnapshot());
+      soko.redoStack = [];
+      fromBox = [...soko.boxes[boxIdx]];
+      toBox = [br, bc];
+      movedBoxIdx = boxIdx;
+      soko.boxes[boxIdx] = toBox;
       soko.player = [nr, nc];
       soko.lastDir = dir;
       soko.steps += 1;
       soko.hint = null;
+      soko.noticeMsg = null;
       audioEngine.play("place");
     } else {
-      soko.undoStack.push({
-        player: [...soko.player],
-        boxes: soko.boxes.map((b) => [...b]),
-        lastDir: soko.lastDir,
-        steps: soko.steps,
-      });
+      soko.undoStack.push(sokoSnapshot());
+      soko.redoStack = [];
       soko.player = [nr, nc];
       soko.lastDir = dir;
       soko.steps += 1;
       soko.hint = null;
+      soko.noticeMsg = null;
       audioEngine.play("step");
     }
 
+    startSokobanAnim(fromPlayer, [...soko.player], movedBoxIdx, fromBox, toBox);
     refreshSokobanDeadlocks();
+
     const allSeated = soko.boxes.every(([r, c]) => sokoCellAt(lvl, r, c) === ".");
     if (allSeated) {
       soko.won = true;
+      cancelSokobanWalk();
       const isNew = awardStamp(lvl.key);
       const metPar = soko.steps <= lvl.par;
       audioEngine.play("win");
@@ -1324,21 +1984,44 @@
           loadSokobanLevel(soko.levelIdx);
         },
       });
-      return;
+      return true;
     }
 
     renderSokoban();
+    return true;
   }
 
   function undoSokoban() {
     const snap = soko.undoStack.pop();
     if (!snap) return;
+    cancelSokobanWalk();
+    soko.redoStack.push(sokoSnapshot());
     soko.player = snap.player;
     soko.boxes = snap.boxes;
     soko.lastDir = snap.lastDir;
     soko.steps = snap.steps;
     soko.won = false;
     soko.hint = null;
+    soko.noticeMsg = null;
+    soko.anim = null;
+    refreshSokobanDeadlocks();
+    audioEngine.play("rotate");
+    renderSokoban();
+  }
+
+  function redoSokoban() {
+    const snap = soko.redoStack.pop();
+    if (!snap) return;
+    cancelSokobanWalk();
+    soko.undoStack.push(sokoSnapshot());
+    soko.player = snap.player;
+    soko.boxes = snap.boxes;
+    soko.lastDir = snap.lastDir;
+    soko.steps = snap.steps;
+    soko.won = false;
+    soko.hint = null;
+    soko.noticeMsg = null;
+    soko.anim = null;
     refreshSokobanDeadlocks();
     audioEngine.play("rotate");
     renderSokoban();
@@ -1352,12 +2035,98 @@
     });
     const res = readWasmResultJson();
     soko.hint = res;
+    soko.noticeMsg = null;
     if (res.status === "ok") {
       audioEngine.play("step");
     } else {
       audioEngine.play("error");
     }
     renderSokoban();
+  }
+
+  function sokoTileFromEvent(ev) {
+    const canvas = document.getElementById("soko-canvas");
+    const lvl = sokoLevel();
+    if (!canvas || !lvl) return null;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = soko.geom.cssW / rect.width;
+    const scaleY = soko.geom.cssH / rect.height;
+    const x = (ev.clientX - rect.left) * scaleX - soko.geom.pad;
+    const y = (ev.clientY - rect.top) * scaleY - soko.geom.pad;
+    const c = Math.floor(x / soko.geom.tile);
+    const r = Math.floor(y / soko.geom.tile);
+    if (r < 0 || r >= lvl.height || c < 0 || c >= lvl.width) return null;
+    return [r, c];
+  }
+
+  function sokoStraightStepsTo(tr, tc) {
+    const lvl = sokoLevel();
+    if (!lvl || soko.won) return null;
+    const [pr, pc] = soko.player;
+    if (tr === pr && tc === pc) return null;
+    if (tr !== pr && tc !== pc) return null;
+
+    const dr = Math.sign(tr - pr);
+    const dc = Math.sign(tc - pc);
+    const dist = Math.abs(tr - pr) + Math.abs(tc - pc);
+    const dir = dr === -1 ? "up" : dr === 1 ? "down" : dc === -1 ? "left" : "right";
+
+    // Single adjacent step: allow walking OR pushing a crate.
+    if (dist === 1) {
+      if (sokoCellAt(lvl, tr, tc) === "#") return null;
+      const boxIdx = soko.boxes.findIndex(([r, c]) => r === tr && c === tc);
+      if (boxIdx !== -1) {
+        const br = tr + dr;
+        const bc = tc + dc;
+        if (sokoCellAt(lvl, br, bc) === "#" || soko.boxes.some(([r, c]) => r === br && c === bc)) {
+          return null;
+        }
+      }
+      return [dir];
+    }
+
+    // Multi-step straight walk along clear floor tiles (stops before walls/boxes).
+    for (let step = 1; step <= dist; step++) {
+      const r = pr + dr * step;
+      const c = pc + dc * step;
+      if (sokoCellAt(lvl, r, c) === "#") return null;
+      if (soko.boxes.some(([br, bc]) => br === r && bc === c)) return null;
+    }
+    return new Array(dist).fill(dir);
+  }
+
+  function handleSokobanCanvasClick(tr, tc) {
+    cancelSokobanWalk();
+    const steps = sokoStraightStepsTo(tr, tc);
+    if (!steps || steps.length === 0) {
+      // Clicking the focused hint crate executes the optimal BFS move if active.
+      if (
+        soko.hint &&
+        soko.hint.status === "ok" &&
+        soko.hint.focus_box &&
+        soko.hint.focus_box[0] === tr &&
+        soko.hint.focus_box[1] === tc &&
+        soko.hint.dir
+      ) {
+        moveSokoban(soko.hint.dir);
+      }
+      return;
+    }
+    let idx = 0;
+    const runNext = () => {
+      if (idx >= steps.length || soko.won) {
+        soko.walkTimer = null;
+        return;
+      }
+      const ok = moveSokoban(steps[idx]);
+      idx += 1;
+      if (ok && idx < steps.length) {
+        soko.walkTimer = window.setTimeout(runNext, 80);
+      } else {
+        soko.walkTimer = null;
+      }
+    };
+    runNext();
   }
 
   function localizedDir(dir) {
@@ -1393,6 +2162,7 @@
     document.getElementById("soko-par").textContent = String(lvl.par);
     document.getElementById("soko-boxes").textContent = `${seated} / ${soko.boxes.length}`;
     document.getElementById("soko-undo").disabled = soko.undoStack.length === 0;
+    document.getElementById("soko-redo").disabled = soko.redoStack.length === 0;
 
     const deadBanner = document.getElementById("soko-deadlock-banner");
     if (soko.deadlocked.length > 0 && !soko.won) {
@@ -1412,6 +2182,10 @@
         hintBanner.className = "status-banner alert";
         hintBanner.textContent = t("sokoHintDead");
       }
+    } else if (soko.noticeMsg && !soko.won) {
+      hintBanner.hidden = false;
+      hintBanner.className = "status-banner";
+      hintBanner.textContent = soko.noticeMsg;
     } else {
       hintBanner.hidden = true;
     }
@@ -1441,28 +2215,32 @@
     const pad = 16;
     const cssW = lvl.width * tile + pad * 2;
     const cssH = lvl.height * tile + pad * 2;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    soko.geom = { pad, tile, cssW, cssH };
 
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Floor backdrop
     ctx.fillStyle = cRecess;
     ctx.fillRect(0, 0, cssW, cssH);
 
     const deadSet = new Set(soko.deadlocked.map(([r, c]) => `${r},${c}`));
 
-    // Draw grid tiles (walls, floor planks, mossy goals)
+    let animT = 1;
+    if (soko.anim) {
+      const rawT = Math.min(1, (performance.now() - soko.anim.startTime) / soko.anim.duration);
+      animT = 1 - Math.pow(1 - rawT, 3);
+    }
+
     for (let r = 0; r < lvl.height; r++) {
       for (let c = 0; c < lvl.width; c++) {
         const x = pad + c * tile;
         const y = pad + r * tile;
         const ch = lvl.grid[r][c];
         if (ch === "#") {
-          // Carved timber wall block
           ctx.fillStyle = cEdge;
           ctx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
           ctx.fillStyle = cFrame;
@@ -1475,7 +2253,6 @@
           ctx.lineTo(x + tile - 6, y + 4);
           ctx.stroke();
         } else {
-          // Subtle alternating wooden floor planks
           ctx.fillStyle = (r + c) % 2 === 0 ? cRecess : cSlot;
           ctx.fillRect(x, y, tile, tile);
           ctx.strokeStyle = "rgba(58,39,24,0.08)";
@@ -1483,7 +2260,6 @@
           ctx.strokeRect(x + 0.5, y + 0.5, tile - 1, tile - 1);
 
           if (ch === ".") {
-            // Mossy carved goal ring
             const cx = x + tile / 2;
             const cy = y + tile / 2;
             ctx.save();
@@ -1503,10 +2279,33 @@
       }
     }
 
-    // Draw X-braced wooden crates
-    for (const [r, c] of soko.boxes) {
-      const x = pad + c * tile;
-      const y = pad + r * tile;
+    // Hover affordance dot on clickable straight-line / adjacent tile.
+    if (soko.hoverTile && !soko.won) {
+      const [hr, hc] = soko.hoverTile;
+      if (sokoStraightStepsTo(hr, hc)) {
+        ctx.save();
+        ctx.fillStyle = cGold;
+        ctx.globalAlpha = 0.26;
+        drawRoundRect(ctx, pad + hc * tile + 4, pad + hr * tile + 4, tile - 8, tile - 8, 8);
+        ctx.fill();
+        ctx.globalAlpha = 0.72;
+        ctx.strokeStyle = cGold;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Draw X-braced wooden crates (with smooth slide interpolation).
+    soko.boxes.forEach(([r, c], idx) => {
+      let drawR = r;
+      let drawC = c;
+      if (soko.anim && soko.anim.movedBoxIdx === idx && soko.anim.fromBox) {
+        drawR = soko.anim.fromBox[0] + (soko.anim.toBox[0] - soko.anim.fromBox[0]) * animT;
+        drawC = soko.anim.fromBox[1] + (soko.anim.toBox[1] - soko.anim.fromBox[1]) * animT;
+      }
+      const x = pad + drawC * tile;
+      const y = pad + drawR * tile;
       const onGoal = sokoCellAt(lvl, r, c) === ".";
       const isDead = deadSet.has(`${r},${c}`);
       const m = 6;
@@ -1521,7 +2320,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Inner X-brace wood slats
       ctx.strokeStyle = onGoal ? "rgba(255,253,248,0.55)" : "rgba(74,42,16,0.45)";
       ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -1531,7 +2329,6 @@
       ctx.lineTo(x + m + 6, y + m + s - 6);
       ctx.stroke();
 
-      // Deadlock alert corner ring
       if (isDead) {
         ctx.strokeStyle = cAlert;
         ctx.lineWidth = 2.6;
@@ -1540,9 +2337,8 @@
         ctx.stroke();
       }
       ctx.restore();
-    }
+    });
 
-    // Hint focus crate ring
     if (soko.hint && soko.hint.status === "ok" && soko.hint.focus_box) {
       const [br, bc] = soko.hint.focus_box;
       ctx.save();
@@ -1554,22 +2350,25 @@
       ctx.restore();
     }
 
-    // Draw carved wooden puppet with directional facing
+    // Carved wooden puppet (with smooth slide interpolation).
     {
-      const [pr, pc] = soko.player;
-      const cx = pad + pc * tile + tile / 2;
-      const cy = pad + pr * tile + tile / 2;
+      let drawPr = soko.player[0];
+      let drawPc = soko.player[1];
+      if (soko.anim) {
+        drawPr = soko.anim.fromPlayer[0] + (soko.anim.toPlayer[0] - soko.anim.fromPlayer[0]) * animT;
+        drawPc = soko.anim.fromPlayer[1] + (soko.anim.toPlayer[1] - soko.anim.fromPlayer[1]) * animT;
+      }
+      const cx = pad + drawPc * tile + tile / 2;
+      const cy = pad + drawPr * tile + tile / 2;
       const rad = tile * 0.31;
       const [dr, dc] = DIR_DELTAS[soko.lastDir];
 
       ctx.save();
-      // Soft contact shadow
       ctx.fillStyle = "rgba(30,18,10,0.22)";
       ctx.beginPath();
       ctx.ellipse(cx, cy + rad * 0.72, rad * 0.92, rad * 0.38, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Outstretched carved wooden hands facing movement direction
       const handDist = rad * 0.95;
       const perpR = -dc;
       const perpC = dr;
@@ -1585,7 +2384,6 @@
         ctx.stroke();
       }
 
-      // Turned-wood tunic/body
       ctx.fillStyle = cPrimary;
       ctx.strokeStyle = cInk;
       ctx.lineWidth = 2;
@@ -1594,14 +2392,12 @@
       ctx.fill();
       ctx.stroke();
 
-      // Turned wooden head cap
       ctx.fillStyle = "#F2D5AE";
       ctx.beginPath();
       ctx.arc(cx + dc * 1.5, cy + dr * 1.5, rad * 0.64, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Directional carved eyes
       ctx.fillStyle = cInk;
       const eyeFwd = rad * 0.26;
       for (const side of [-0.24, 0.24]) {
@@ -1613,7 +2409,6 @@
       }
       ctx.restore();
 
-      // Active BFS hint directional arrow from puppet
       if (soko.hint && soko.hint.status === "ok" && soko.hint.dir) {
         const [hdr, hdc] = DIR_DELTAS[soko.hint.dir];
         const ax = cx + hdc * (tile * 0.56);
@@ -1649,7 +2444,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // Game 4: Wood Sudoku (Real WASM Bitmask MRV Solver & Conflict Detector)
+  // Game 4: Wood Sudoku (Auto Peer-Note Pruning + Remaining Count + L1/L2/L3)
   // --------------------------------------------------------------------------
   const sudoku = {
     levels: [],
@@ -1662,7 +2457,8 @@
     notesMode: false,
     conflicts: new Set(),
     undoStack: [],
-    activeHint: null, // { row, col, digit, candidates, tier: 1 | 3 }
+    redoStack: [],
+    activeHint: null, // { row, col, digit, candidates, candList, tier: 1 | 2 | 3 }
     bannerMsg: null,
     bannerAlert: false,
     won: false,
@@ -1670,6 +2466,13 @@
 
   function sudokuLevel() {
     return sudoku.levels[sudoku.levelIdx];
+  }
+
+  function sudokuSnapshot() {
+    return {
+      grid: Uint8Array.from(sudoku.grid),
+      notes: [...sudoku.notes],
+    };
   }
 
   function loadSudokuLevel(idx) {
@@ -1684,12 +2487,85 @@
     if (sudoku.selectedIdx < 0) sudoku.selectedIdx = 0;
     sudoku.notesMode = false;
     sudoku.undoStack = [];
+    sudoku.redoStack = [];
     sudoku.activeHint = null;
     sudoku.bannerMsg = null;
     sudoku.bannerAlert = false;
     sudoku.won = false;
     refreshSudokuStatus(false);
     renderSudoku();
+  }
+
+  function resetSudokuRecoverable() {
+    const lvl = sudokuLevel();
+    if (!lvl) return;
+    const dirty =
+      sudoku.grid.some((v, i) => v !== sudoku.clues[i]) ||
+      sudoku.notes.some((n) => n !== 0);
+    if (!dirty) {
+      sudoku.activeHint = null;
+      sudoku.bannerMsg = null;
+      audioEngine.play("rotate");
+      renderSudoku();
+      return;
+    }
+    sudoku.undoStack.push(sudokuSnapshot());
+    sudoku.redoStack = [];
+    sudoku.grid = Uint8Array.from(sudoku.clues);
+    sudoku.notes = new Array(sudoku.clues.length).fill(0);
+    sudoku.won = false;
+    sudoku.activeHint = null;
+    sudoku.bannerMsg = t("resetUndoNotice");
+    sudoku.bannerAlert = false;
+    refreshSudokuStatus(false);
+    audioEngine.play("rotate");
+    renderSudoku();
+  }
+
+  function pruneSudokuPeerNotes(cellIdx, digit) {
+    const lvl = sudokuLevel();
+    if (!lvl || digit <= 0) return;
+    const dim = lvl.dim;
+    const r = Math.floor(cellIdx / dim);
+    const c = cellIdx % dim;
+    const boxR0 = Math.floor(r / lvl.box_rows) * lvl.box_rows;
+    const boxC0 = Math.floor(c / lvl.box_cols) * lvl.box_cols;
+    const clearMask = ~(1 << digit);
+
+    for (let i = 0; i < dim; i++) {
+      sudoku.notes[r * dim + i] &= clearMask;
+      sudoku.notes[i * dim + c] &= clearMask;
+    }
+    for (let br = boxR0; br < boxR0 + lvl.box_rows; br++) {
+      for (let bc = boxC0; bc < boxC0 + lvl.box_cols; bc++) {
+        sudoku.notes[br * dim + bc] &= clearMask;
+      }
+    }
+  }
+
+  function computeSudokuLegalCandidates(r, c) {
+    const lvl = sudokuLevel();
+    const dim = lvl.dim;
+    const used = new Set();
+    for (let i = 0; i < dim; i++) {
+      const rv = sudoku.grid[r * dim + i];
+      const cv = sudoku.grid[i * dim + c];
+      if (rv > 0) used.add(rv);
+      if (cv > 0) used.add(cv);
+    }
+    const boxR0 = Math.floor(r / lvl.box_rows) * lvl.box_rows;
+    const boxC0 = Math.floor(c / lvl.box_cols) * lvl.box_cols;
+    for (let br = boxR0; br < boxR0 + lvl.box_rows; br++) {
+      for (let bc = boxC0; bc < boxC0 + lvl.box_cols; bc++) {
+        const bv = sudoku.grid[br * dim + bc];
+        if (bv > 0) used.add(bv);
+      }
+    }
+    const list = [];
+    for (let d = 1; d <= dim; d++) {
+      if (!used.has(d)) list.push(d);
+    }
+    return list;
   }
 
   function refreshSudokuStatus(checkWin) {
@@ -1733,10 +2609,8 @@
       return;
     }
 
-    sudoku.undoStack.push({
-      grid: Uint8Array.from(sudoku.grid),
-      notes: [...sudoku.notes],
-    });
+    sudoku.undoStack.push(sudokuSnapshot());
+    sudoku.redoStack = [];
     sudoku.activeHint = null;
     sudoku.bannerMsg = null;
     sudoku.bannerAlert = false;
@@ -1752,6 +2626,7 @@
     } else {
       sudoku.grid[idx] = digit;
       sudoku.notes[idx] = 0;
+      pruneSudokuPeerNotes(idx, digit);
       audioEngine.play("place");
     }
 
@@ -1765,6 +2640,22 @@
   function undoSudoku() {
     const snap = sudoku.undoStack.pop();
     if (!snap) return;
+    sudoku.redoStack.push(sudokuSnapshot());
+    sudoku.grid = snap.grid;
+    sudoku.notes = snap.notes;
+    sudoku.won = false;
+    sudoku.activeHint = null;
+    sudoku.bannerMsg = null;
+    sudoku.bannerAlert = false;
+    refreshSudokuStatus(false);
+    audioEngine.play("rotate");
+    renderSudoku();
+  }
+
+  function redoSudoku() {
+    const snap = sudoku.redoStack.pop();
+    if (!snap) return;
+    sudoku.undoStack.push(sudokuSnapshot());
     sudoku.grid = snap.grid;
     sudoku.notes = snap.notes;
     sudoku.won = false;
@@ -1796,28 +2687,32 @@
     if (res.status !== "ok") return;
 
     const targetIdx = res.row * lvl.dim + res.col;
-    // Progressive L1 (focus cell) -> L3 (exact digit fill)
-    if (
-      sudoku.activeHint &&
-      sudoku.activeHint.tier === 1 &&
-      sudoku.activeHint.row === res.row &&
-      sudoku.activeHint.col === res.col
-    ) {
+    const sameTarget =
+      sudoku.activeHint && sudoku.activeHint.row === res.row && sudoku.activeHint.col === res.col;
+
+    // Standard 3-tier progression: L1 (MRV cell focus) -> L2 (legal candidates) -> L3 (exact digit fill).
+    if (sameTarget && sudoku.activeHint.tier === 2) {
       sudoku.selectedIdx = targetIdx;
-      sudoku.undoStack.push({
-        grid: Uint8Array.from(sudoku.grid),
-        notes: [...sudoku.notes],
-      });
+      sudoku.undoStack.push(sudokuSnapshot());
+      sudoku.redoStack = [];
       sudoku.grid[targetIdx] = res.digit;
       sudoku.notes[targetIdx] = 0;
-      sudoku.activeHint = { ...res, tier: 3 };
+      pruneSudokuPeerNotes(targetIdx, res.digit);
+      sudoku.activeHint = { ...res, candList: [res.digit], tier: 3 };
       sudoku.bannerMsg = t("sudokuHintL3", res.row + 1, res.col + 1, res.digit);
       sudoku.bannerAlert = false;
       audioEngine.play("place");
       refreshSudokuStatus(true);
+    } else if (sameTarget && sudoku.activeHint.tier === 1) {
+      const candList = computeSudokuLegalCandidates(res.row, res.col);
+      sudoku.selectedIdx = targetIdx;
+      sudoku.activeHint = { ...res, candList, tier: 2 };
+      sudoku.bannerMsg = t("sudokuHintL2", res.row + 1, res.col + 1, candList.join("、"));
+      sudoku.bannerAlert = false;
+      audioEngine.play("step");
     } else {
       sudoku.selectedIdx = targetIdx;
-      sudoku.activeHint = { ...res, tier: 1 };
+      sudoku.activeHint = { ...res, candList: [], tier: 1 };
       sudoku.bannerMsg = t("sudokuHintL1", res.row + 1, res.col + 1, res.candidates);
       sudoku.bannerAlert = false;
       audioEngine.play("step");
@@ -1862,6 +2757,7 @@
     notesBtn.setAttribute("aria-pressed", String(sudoku.notesMode));
     document.getElementById("sudoku-notes-label").textContent = sudoku.notesMode ? t("notesOn") : t("notesOff");
     document.getElementById("sudoku-undo").disabled = sudoku.undoStack.length === 0;
+    document.getElementById("sudoku-redo").disabled = sudoku.redoStack.length === 0;
 
     // Grid rendering
     const gridEl = document.getElementById("sudoku-grid");
@@ -1874,6 +2770,15 @@
     const selVal = sudoku.grid[sudoku.selectedIdx] || 0;
     const selBoxR = Math.floor(selR / lvl.box_rows);
     const selBoxC = Math.floor(selC / lvl.box_cols);
+
+    // Count non-conflicting placements per digit for remaining count & completed dimming.
+    const validCounts = new Array(lvl.dim + 1).fill(0);
+    for (let idx = 0; idx < lvl.dim * lvl.dim; idx++) {
+      const v = sudoku.grid[idx];
+      if (v > 0 && !sudoku.conflicts.has(idx)) {
+        validCounts[v] += 1;
+      }
+    }
 
     for (let idx = 0; idx < lvl.dim * lvl.dim; idx++) {
       const r = Math.floor(idx / lvl.dim);
@@ -1927,25 +2832,35 @@
       gridEl.appendChild(btn);
     }
 
-    // Numpad
+    // Numpad with remaining count badges, completed dimming, and L2 hint highlights.
     const pad = document.getElementById("sudoku-numpad");
     pad.innerHTML = "";
     pad.style.gridTemplateColumns = `repeat(${lvl.dim === 4 ? 2 : 3}, 1fr)`;
+    const l2Cands =
+      sudoku.activeHint && sudoku.activeHint.tier === 2 ? new Set(sudoku.activeHint.candList) : new Set();
+
     for (let d = 1; d <= lvl.dim; d++) {
+      const rem = Math.max(0, lvl.dim - validCounts[d]);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "num-btn";
-      btn.textContent = String(d);
+      btn.className = "num-btn" + (rem === 0 ? " completed" : "") + (l2Cands.has(d) ? " hint-cand" : "");
+      btn.setAttribute("aria-label", rem === 0 ? `${d} (done)` : `${d} (${rem} left)`);
+      const mainSpan = document.createElement("span");
+      mainSpan.textContent = String(d);
+      const remSpan = document.createElement("span");
+      remSpan.className = "num-rem";
+      remSpan.textContent = rem === 0 ? "✓" : String(rem);
+      btn.appendChild(mainSpan);
+      btn.appendChild(remSpan);
       btn.addEventListener("click", () => enterSudokuDigit(d));
       pad.appendChild(btn);
     }
   }
 
   // --------------------------------------------------------------------------
-  // Event Wiring & Keyboard Shortcuts
+  // Event Wiring & Unified Keyboard Shortcuts
   // --------------------------------------------------------------------------
   function bindEvents() {
-    // Top bar & navigation
     document.getElementById("btn-home").addEventListener("click", () => showScreen("home"));
     document.querySelectorAll("[data-go-home]").forEach((btn) => {
       btn.addEventListener("click", () => showScreen("home"));
@@ -1960,30 +2875,50 @@
       });
     });
 
-    // Material switcher popover
+    // Stamp Album Popover (Option A)
+    const stampBtn = document.getElementById("btn-stamps");
+    const stampPop = document.getElementById("stamp-popover");
+    stampBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = stampPop.hidden;
+      closeAllPopovers();
+      if (willOpen) {
+        renderStampAlbum();
+        stampPop.hidden = false;
+        stampBtn.setAttribute("aria-expanded", "true");
+        audioEngine.play("step");
+      }
+    });
+    document.getElementById("btn-stamps-close").addEventListener("click", closeAllPopovers);
+
+    // Material Switcher Popover
     const matBtn = document.getElementById("btn-material");
     const matPop = document.getElementById("material-popover");
-    const closeMatPop = () => {
-      matPop.hidden = true;
-      matBtn.setAttribute("aria-expanded", "false");
-    };
     matBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const willOpen = matPop.hidden;
-      matPop.hidden = !willOpen;
-      matBtn.setAttribute("aria-expanded", String(willOpen));
+      closeAllPopovers();
+      if (willOpen) {
+        matPop.hidden = false;
+        matBtn.setAttribute("aria-expanded", "true");
+      }
     });
-    document.getElementById("btn-material-close").addEventListener("click", closeMatPop);
+    document.getElementById("btn-material-close").addEventListener("click", closeAllPopovers);
     document.querySelectorAll("[data-pick-material]").forEach((btn) => {
       btn.addEventListener("click", () => {
         applyMaterial(btn.getAttribute("data-pick-material"));
         audioEngine.play("step");
-        closeMatPop();
+        closeAllPopovers();
       });
     });
     document.addEventListener("click", (ev) => {
       if (!matPop.hidden && !matPop.contains(ev.target) && ev.target !== matBtn) {
-        closeMatPop();
+        matPop.hidden = true;
+        matBtn.setAttribute("aria-expanded", "false");
+      }
+      if (!stampPop.hidden && !stampPop.contains(ev.target) && !stampBtn.contains(ev.target)) {
+        stampPop.hidden = true;
+        stampBtn.setAttribute("aria-expanded", "false");
       }
     });
 
@@ -2000,14 +2935,85 @@
       audioEngine.play("step");
     });
 
-    // Tiling controls
+    // Tiling controls & pointer drag/wheel/right-click mid-air orienting
     document.getElementById("tiling-rotate").addEventListener("click", rotateSelectedTiling);
     document.getElementById("tiling-flip").addEventListener("click", flipSelectedTiling);
     document.getElementById("tiling-hint").addEventListener("click", requestTilingHint);
     document.getElementById("tiling-undo").addEventListener("click", undoTiling);
-    document.getElementById("tiling-reset").addEventListener("click", () => {
-      audioEngine.play("rotate");
-      loadTilingStage(tiling.stageIdx);
+    document.getElementById("tiling-redo").addEventListener("click", redoTiling);
+    document.getElementById("tiling-reset").addEventListener("click", resetTilingStageRecoverable);
+
+    document.getElementById("tiling-hand-stage").addEventListener("pointerdown", (ev) => {
+      if (tiling.selectedIdx !== null) {
+        beginTilingPointerDrag(tiling.selectedIdx, ev);
+      }
+    });
+
+    window.addEventListener("pointermove", (ev) => {
+      if (!tiling.drag) return;
+      tiling.drag.curX = ev.clientX;
+      tiling.drag.curY = ev.clientY;
+      const dist = Math.hypot(ev.clientX - tiling.drag.startX, ev.clientY - tiling.drag.startY);
+      if (!tiling.drag.active && dist > 6) {
+        tiling.drag.active = true;
+        tiling.selectedIdx = tiling.drag.pieceIdx;
+        tiling.hoverPlacedPieceIdx = null;
+        renderTilingHand();
+        renderTilingTray();
+      }
+      if (tiling.drag.active) {
+        tiling.hoverCell = boardCellFromClientPoint(ev.clientX, ev.clientY);
+        updateTilingPreviewClasses();
+        updateFloatingGhost();
+      }
+    });
+
+    window.addEventListener("pointerup", (ev) => {
+      if (!tiling.drag) return;
+      const drag = tiling.drag;
+      tiling.drag = null;
+      const ghost = document.getElementById("tiling-float-ghost");
+      if (ghost) ghost.hidden = true;
+      if (drag.active) {
+        const cell = boardCellFromClientPoint(ev.clientX, ev.clientY);
+        tiling.hoverCell = null;
+        if (cell) {
+          const piece = tiling.pieces[drag.pieceIdx];
+          if (piece && !piece.placed) {
+            const snap = resolveTilingSnap(piece, cell[0], cell[1], true);
+            if (snap.valid) {
+              placeTilingPieceAt(piece.idx, snap.row, snap.col, snap.cells);
+              return;
+            }
+            audioEngine.play("error");
+          }
+        }
+        updateTilingPreviewClasses();
+      }
+    });
+
+    window.addEventListener("pointercancel", cancelTilingDrag);
+
+    // Mouse wheel over Tiling board or while dragging rotates held piece in mid-air!
+    document.getElementById("screen-tiling").addEventListener(
+      "wheel",
+      (ev) => {
+        const overBoard = Boolean(tiling.hoverCell) || Boolean(tiling.drag && tiling.drag.active);
+        if (!overBoard) return;
+        const idx = tiling.drag ? tiling.drag.pieceIdx : tiling.selectedIdx;
+        if (idx === null) return;
+        ev.preventDefault();
+        rotateSelectedTiling();
+      },
+      { passive: false }
+    );
+
+    // Right-click while dragging rotates piece in mid-air!
+    window.addEventListener("contextmenu", (ev) => {
+      if (activeScreen === "tiling" && tiling.drag && tiling.drag.active) {
+        ev.preventDefault();
+        rotateSelectedTiling();
+      }
     });
 
     // Memory controls
@@ -2027,21 +3033,64 @@
       memory.pairs = 8;
       startMemoryDeal();
     });
+    document.getElementById("memory-skip-preview").addEventListener("click", () => {
+      audioEngine.play("step");
+      finishMemoryPreview();
+    });
+    document.getElementById("memory-hint").addEventListener("click", requestMemoryHint);
     document.getElementById("memory-new").addEventListener("click", () => {
       audioEngine.play("rotate");
       startMemoryDeal();
     });
 
-    // Sokoban controls
+    // Sokoban controls + direct canvas click/swipe
     document.querySelectorAll("[data-soko-dir]").forEach((btn) => {
       btn.addEventListener("click", () => moveSokoban(btn.getAttribute("data-soko-dir")));
     });
     document.getElementById("soko-hint").addEventListener("click", requestSokobanHint);
     document.getElementById("soko-undo").addEventListener("click", undoSokoban);
+    document.getElementById("soko-redo").addEventListener("click", redoSokoban);
     document.getElementById("soko-deadlock-undo").addEventListener("click", undoSokoban);
-    document.getElementById("soko-reset").addEventListener("click", () => {
-      audioEngine.play("rotate");
-      loadSokobanLevel(soko.levelIdx);
+    document.getElementById("soko-reset").addEventListener("click", resetSokobanRecoverable);
+
+    const sokoCanvas = document.getElementById("soko-canvas");
+    sokoCanvas.addEventListener("pointermove", (ev) => {
+      if (soko.swipeStart) return;
+      const tile = sokoTileFromEvent(ev);
+      const prev = soko.hoverTile;
+      const changed =
+        Boolean(tile) !== Boolean(prev) || (tile && prev && (tile[0] !== prev[0] || tile[1] !== prev[1]));
+      if (changed) {
+        soko.hoverTile = tile;
+        renderSokobanCanvas();
+      }
+    });
+    sokoCanvas.addEventListener("pointerleave", () => {
+      if (soko.hoverTile) {
+        soko.hoverTile = null;
+        renderSokobanCanvas();
+      }
+    });
+    sokoCanvas.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 && ev.pointerType === "mouse") return;
+      soko.swipeStart = { x: ev.clientX, y: ev.clientY, tile: sokoTileFromEvent(ev) };
+    });
+    sokoCanvas.addEventListener("pointerup", (ev) => {
+      if (!soko.swipeStart) return;
+      const start = soko.swipeStart;
+      soko.swipeStart = null;
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      if (Math.hypot(dx, dy) >= 24) {
+        const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up";
+        moveSokoban(dir);
+      } else {
+        const endTile = sokoTileFromEvent(ev) || start.tile;
+        if (endTile) handleSokobanCanvasClick(endTile[0], endTile[1]);
+      }
+    });
+    sokoCanvas.addEventListener("pointercancel", () => {
+      soko.swipeStart = null;
     });
 
     // Sudoku controls
@@ -2053,10 +3102,8 @@
     document.getElementById("sudoku-erase").addEventListener("click", () => enterSudokuDigit(0));
     document.getElementById("sudoku-hint").addEventListener("click", requestSudokuHint);
     document.getElementById("sudoku-undo").addEventListener("click", undoSudoku);
-    document.getElementById("sudoku-reset").addEventListener("click", () => {
-      audioEngine.play("rotate");
-      loadSudokuLevel(sudoku.levelIdx);
-    });
+    document.getElementById("sudoku-redo").addEventListener("click", redoSudoku);
+    document.getElementById("sudoku-reset").addEventListener("click", resetSudokuRecoverable);
 
     // Victory modal buttons
     document.getElementById("victory-next").addEventListener("click", () => {
@@ -2067,22 +3114,58 @@
     });
     document.getElementById("victory-home").addEventListener("click", () => showScreen("home"));
 
-    // Keyboard shortcuts per active game
+    // Unified Keyboard Shortcuts & Escape State Stack
     document.addEventListener("keydown", (ev) => {
-      if (!document.getElementById("victory-modal").hidden) {
-        if (ev.key === "Escape") closeVictoryModal();
+      const k = ev.key;
+      const low = k.toLowerCase();
+      const mod = ev.ctrlKey || ev.metaKey;
+
+      // Global Escape state stack: Victory Modal -> Popovers -> Tiling Hand/Drag -> Back Home.
+      if (k === "Escape") {
+        if (!document.getElementById("victory-modal").hidden) {
+          closeVictoryModal();
+          return;
+        }
+        if (closeAllPopovers()) return;
+        if (activeScreen === "tiling") {
+          if (tiling.drag && tiling.drag.active) {
+            cancelTilingDrag();
+            return;
+          }
+          if (tiling.selectedIdx !== null) {
+            tiling.selectedIdx = null;
+            tiling.hoverCell = null;
+            renderTilingHand();
+            renderTilingTray();
+            updateTilingPreviewClasses();
+            return;
+          }
+        }
+        if (activeScreen !== "home") {
+          showScreen("home");
+        }
         return;
       }
 
+      if (!document.getElementById("victory-modal").hidden) return;
+
+      // Unified Undo / Redo across Tiling, Sokoban, and Sudoku.
+      const isRedo = (mod && ev.shiftKey && low === "z") || (mod && low === "y");
+      const isUndo = low === "z" && !ev.shiftKey;
+
       if (activeScreen === "tiling") {
-        if (ev.key === "r" || ev.key === "R" || ev.key === " ") {
+        if (isRedo) {
+          ev.preventDefault();
+          redoTiling();
+        } else if (isUndo) {
+          ev.preventDefault();
+          undoTiling();
+        } else if (low === "r" && !mod && !ev.shiftKey) {
           ev.preventDefault();
           rotateSelectedTiling();
-        } else if (ev.key === "f" || ev.key === "F") {
+        } else if (low === "f" && !mod) {
           ev.preventDefault();
           flipSelectedTiling();
-        } else if (ev.key === "z" || ev.key === "Z") {
-          undoTiling();
         }
       } else if (activeScreen === "sokoban") {
         const keyMap = {
@@ -2099,13 +3182,20 @@
           d: "right",
           D: "right",
         };
-        if (keyMap[ev.key]) {
+        if (isRedo) {
           ev.preventDefault();
-          moveSokoban(keyMap[ev.key]);
-        } else if (ev.key === "z" || ev.key === "Z") {
+          redoSokoban();
+        } else if (isUndo) {
+          ev.preventDefault();
           undoSokoban();
-        } else if (ev.key === "r" || ev.key === "R") {
-          loadSokobanLevel(soko.levelIdx);
+        } else if (keyMap[k] && !mod) {
+          ev.preventDefault();
+          cancelSokobanWalk();
+          moveSokoban(keyMap[k]);
+        } else if (low === "r" && ev.shiftKey && !mod) {
+          // Option A: require Shift+R (prevents bare 'R' accidental wipes) + push to undo stack.
+          ev.preventDefault();
+          resetSokobanRecoverable();
         }
       } else if (activeScreen === "sudoku") {
         const lvl = sudokuLevel();
@@ -2113,31 +3203,35 @@
         const dim = lvl.dim;
         const r = Math.floor(sudoku.selectedIdx / dim);
         const c = sudoku.selectedIdx % dim;
-        if (ev.key === "ArrowUp") {
+        if (isRedo) {
+          ev.preventDefault();
+          redoSudoku();
+        } else if (isUndo) {
+          ev.preventDefault();
+          undoSudoku();
+        } else if (k === "ArrowUp") {
           ev.preventDefault();
           sudoku.selectedIdx = ((r + dim - 1) % dim) * dim + c;
           renderSudoku();
-        } else if (ev.key === "ArrowDown") {
+        } else if (k === "ArrowDown") {
           ev.preventDefault();
           sudoku.selectedIdx = ((r + 1) % dim) * dim + c;
           renderSudoku();
-        } else if (ev.key === "ArrowLeft") {
+        } else if (k === "ArrowLeft") {
           ev.preventDefault();
           sudoku.selectedIdx = r * dim + ((c + dim - 1) % dim);
           renderSudoku();
-        } else if (ev.key === "ArrowRight") {
+        } else if (k === "ArrowRight") {
           ev.preventDefault();
           sudoku.selectedIdx = r * dim + ((c + 1) % dim);
           renderSudoku();
-        } else if (ev.key === "n" || ev.key === "N") {
+        } else if (low === "n" && !mod) {
           sudoku.notesMode = !sudoku.notesMode;
           renderSudoku();
-        } else if (ev.key === "z" || ev.key === "Z") {
-          undoSudoku();
-        } else if (ev.key === "Backspace" || ev.key === "Delete" || ev.key === "0") {
+        } else if (k === "Backspace" || k === "Delete" || k === "0") {
           enterSudokuDigit(0);
-        } else if (/^[1-9]$/.test(ev.key)) {
-          const d = Number(ev.key);
+        } else if (/^[1-9]$/.test(k)) {
+          const d = Number(k);
           if (d <= dim) enterSudokuDigit(d);
         }
       }

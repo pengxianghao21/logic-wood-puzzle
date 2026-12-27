@@ -193,6 +193,7 @@ button:disabled {
 .icon-back { -webkit-mask-image: url("svg/icon_back.svg"); mask-image: url("svg/icon_back.svg"); }
 .icon-hint { -webkit-mask-image: url("svg/icon_hint.svg"); mask-image: url("svg/icon_hint.svg"); }
 .icon-undo { -webkit-mask-image: url("svg/icon_undo.svg"); mask-image: url("svg/icon_undo.svg"); }
+.icon-redo { -webkit-mask-image: url("svg/icon_undo.svg"); mask-image: url("svg/icon_undo.svg"); transform: scaleX(-1); }
 .icon-reset { -webkit-mask-image: url("svg/icon_reset.svg"); mask-image: url("svg/icon_reset.svg"); }
 .icon-rotate { -webkit-mask-image: url("svg/icon_rotate.svg"); mask-image: url("svg/icon_rotate.svg"); }
 .icon-flip { -webkit-mask-image: url("svg/icon_flip.svg"); mask-image: url("svg/icon_flip.svg"); }
@@ -264,20 +265,111 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.stamp-anchor {
+  position: relative;
+}
+
 .stamp-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: 999px;
   background: var(--board-recess);
   border: 1.5px solid var(--card-border);
   font-size: 13.5px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, transform 0.12s ease, background-color 0.15s ease;
+}
+
+.stamp-pill:hover {
+  border-color: var(--accent-gold);
+  background: var(--card-surface);
+  transform: translateY(-1px);
 }
 
 .stamp-count {
   color: var(--accent-gold);
   font-variant-numeric: tabular-nums;
+}
+
+.stamp-total {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.stamp-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 45;
+  width: min(360px, 92vw);
+  max-height: 75vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--board-frame-edge);
+  border-radius: 14px;
+  box-shadow: 0 12px 28px var(--shadow-deep);
+}
+
+.stamp-album-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stamp-group-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  margin-bottom: 5px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.stamp-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stamp-item-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--btn-secondary-bg);
+  border: 1.5px solid var(--card-border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.stamp-item-btn:hover {
+  border-color: var(--accent-gold);
+  color: var(--ink-primary);
+  transform: translateY(-1px);
+}
+
+.stamp-item-btn.earned {
+  background: color-mix(in srgb, var(--accent-gold) 16%, var(--card-surface));
+  border-color: var(--accent-gold);
+  color: var(--ink-primary);
+}
+
+.stamp-item-btn .stamp-star {
+  color: var(--accent-gold);
+  font-size: 12px;
+}
+
+.btn-compact {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 12.5px;
 }
 
 .tool-pill {
@@ -733,33 +825,35 @@ button:disabled {
 }
 
 /* ==========================================================================
-   Game 1: Tiling Puzzle
+   Game 1: Tiling Puzzle (Physical-Hand + Seamless Intra-Piece Wood Seams)
    ========================================================================== */
 .tiling-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 336px;
   gap: 16px;
   align-items: start;
 }
 
 .tiling-grid {
   display: grid;
-  gap: 4px;
+  gap: 0;
   padding: 8px;
   background: var(--board-recess);
   border-radius: 10px;
   box-shadow: inset 0 2px 6px var(--shadow-soft);
   user-select: none;
+  touch-action: none;
 }
 
 .tiling-cell {
-  width: 54px;
-  height: 54px;
-  border-radius: 7px;
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
   background: var(--cell-slot);
-  border: 1.5px solid rgba(58, 39, 24, 0.14);
+  border: 2.5px solid var(--board-recess);
+  box-shadow: inset 0 0 0 1px rgba(58, 39, 24, 0.14);
   position: relative;
-  transition: transform 0.1s ease, box-shadow 0.12s ease;
+  transition: filter 0.12s ease, transform 0.1s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -767,7 +861,7 @@ button:disabled {
 
 .tiling-cell.peg {
   background: var(--board-recess);
-  border-color: var(--board-frame-edge);
+  box-shadow: inset 0 0 0 1.5px var(--board-frame-edge);
   cursor: not-allowed;
 }
 
@@ -780,13 +874,29 @@ button:disabled {
   box-shadow: 0 2px 5px var(--shadow-deep), inset 0 1px 2px rgba(255, 255, 255, 0.35);
 }
 
+/* Placed wooden block cells: fused smoothly inside same piece, distinct recessed wood seam between different pieces */
 .tiling-cell.placed {
   cursor: pointer;
-  border: 1.5px solid rgba(0, 0, 0, 0.26);
+  border-color: var(--board-recess);
+  border-width: 2.5px;
+  border-radius: 8px;
   box-shadow:
-    inset 0 2px 3px rgba(255, 255, 255, 0.32),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.18),
-    0 2px 4px var(--shadow-soft);
+    inset 0 2px 2px rgba(255, 255, 255, 0.34),
+    inset 0 -2px 2px rgba(0, 0, 0, 0.2),
+    inset 0 0 0 1.4px rgba(42, 24, 12, 0.42);
+}
+
+.tiling-cell.placed.join-t { border-top-width: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.tiling-cell.placed.join-b { border-bottom-width: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.tiling-cell.placed.join-l { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.tiling-cell.placed.join-r { border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+
+.tiling-cell.placed.piece-hover {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 0 0 2px var(--accent-gold),
+    inset 0 2px 3px rgba(255, 255, 255, 0.4);
+  z-index: 2;
 }
 
 .tiling-cell.grain-horizontal::before,
@@ -794,8 +904,8 @@ button:disabled {
 .tiling-cell.grain-diagonal::before {
   content: "";
   position: absolute;
-  inset: 3px;
-  border-radius: 4px;
+  inset: 2px;
+  border-radius: 3px;
   pointer-events: none;
   opacity: 0.2;
 }
@@ -813,16 +923,149 @@ button:disabled {
 }
 
 .tiling-cell.preview-valid {
-  box-shadow: inset 0 0 0 3px var(--accent-sage);
+  background: color-mix(in srgb, var(--preview-color, var(--accent-sage)) 62%, var(--cell-slot)) !important;
+  box-shadow: inset 0 0 0 2.5px var(--accent-sage);
+  z-index: 3;
 }
 
 .tiling-cell.preview-invalid {
-  box-shadow: inset 0 0 0 3px var(--accent-alert);
+  background: color-mix(in srgb, var(--preview-color, var(--accent-alert)) 28%, var(--cell-slot));
+  box-shadow: inset 0 0 0 2.2px color-mix(in srgb, var(--accent-alert) 70%, transparent);
+  z-index: 3;
+}
+
+.tiling-cell.preview-collide {
+  box-shadow: inset 0 0 0 3px var(--accent-alert) !important;
+  z-index: 4;
+}
+
+.tiling-cell.preview-collide::after {
+  content: "×";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(192, 83, 60, 0.34);
+  color: #FFFDF9;
+  font-size: 22px;
+  font-weight: 800;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 .tiling-cell.hint-cell {
   box-shadow: inset 0 0 0 3px var(--accent-gold), 0 0 10px rgba(199, 138, 34, 0.45);
   background: color-mix(in srgb, var(--accent-gold) 26%, var(--cell-slot));
+}
+
+/* In-Hand Workbench Card */
+.tiling-hand-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--board-recess);
+  border: 1.8px solid var(--accent-gold);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
+}
+
+.tiling-hand-card.empty {
+  border-color: var(--card-border);
+  opacity: 0.78;
+}
+
+.hand-stage {
+  width: 78px;
+  height: 78px;
+  border-radius: 10px;
+  background: var(--card-surface);
+  border: 1.5px solid var(--card-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.hand-stage:active {
+  cursor: grabbing;
+}
+
+.hand-preview {
+  display: grid;
+  gap: 2px;
+}
+
+.hand-cell {
+  width: 17px;
+  height: 17px;
+  border-radius: 3px;
+}
+
+.hand-cell.filled {
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.38);
+}
+
+.hand-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hand-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hand-title-row strong {
+  font-size: 14.5px;
+}
+
+.hand-sub {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.hand-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Cursor-Following Floating Wooden Ghost */
+.tiling-float-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 80;
+  pointer-events: none;
+  display: grid;
+  gap: 2px;
+  opacity: 0.82;
+  filter: drop-shadow(0 8px 14px var(--shadow-deep));
+  transform: translate(-50%, -50%);
+  will-change: transform, left, top;
+}
+
+.ghost-sq {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+}
+
+.ghost-sq.filled {
+  border: 1.5px solid rgba(42, 24, 12, 0.45);
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.35), inset 0 -2px 3px rgba(0, 0, 0, 0.2);
 }
 
 .tiling-tray {
@@ -837,12 +1080,17 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 82px;
+  min-height: 78px;
   padding: 8px;
   border-radius: 11px;
   background: var(--board-recess);
   border: 2px solid var(--card-border);
+  cursor: grab;
   transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.tray-piece-btn:active:not(.placed) {
+  cursor: grabbing;
 }
 
 .tray-piece-btn:hover {
@@ -859,6 +1107,7 @@ button:disabled {
 .tray-piece-btn.placed {
   opacity: 0.38;
   border-style: dashed;
+  cursor: pointer;
 }
 
 .mini-shape {
@@ -1029,6 +1278,45 @@ button:disabled {
   border-color: var(--accent-alert);
 }
 
+.memory-card.hint-glow .memory-back,
+.memory-card.hint-glow .memory-front {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 3px rgba(199, 138, 34, 0.48), 0 4px 12px var(--shadow-soft);
+}
+
+.mem-preview-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.preview-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--board-recess);
+  overflow: hidden;
+}
+
+.preview-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--accent-gold);
+  transform-origin: left center;
+}
+
+@keyframes memCountdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.preview-bar-fill.running {
+  animation-name: memCountdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 /* ==========================================================================
    Game 3: Sokoban
    ========================================================================== */
@@ -1051,6 +1339,8 @@ button:disabled {
   border-radius: 9px;
   max-width: 100%;
   height: auto;
+  touch-action: none;
+  cursor: pointer;
 }
 
 .dpad {
@@ -1208,7 +1498,36 @@ button:disabled {
   font-weight: 700;
   color: var(--ink-primary);
   box-shadow: 0 2px 4px var(--shadow-soft);
-  transition: transform 0.1s ease, border-color 0.15s ease;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+  transition: transform 0.1s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.num-btn .num-rem {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.num-btn.completed {
+  opacity: 0.45;
+  background: var(--board-recess);
+  border-style: dashed;
+}
+
+.num-btn.completed .num-rem {
+  color: var(--accent-sage);
+}
+
+.num-btn.hint-cand {
+  border-color: var(--accent-gold);
+  background: color-mix(in srgb, var(--accent-gold) 22%, var(--card-surface));
+  box-shadow: 0 0 0 2px rgba(199, 138, 34, 0.35);
 }
 
 .num-btn:hover {
@@ -1221,6 +1540,10 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
+}
+
+.sudoku-reset-wide {
+  grid-column: 1 / -1;
 }
 
 /* ==========================================================================
@@ -1324,16 +1647,100 @@ button:disabled {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 680px) {
   .workshop-shell {
-    padding: 8px 10px 22px;
+    padding: 8px 10px 18px;
+    gap: 8px;
+  }
+  .top-bar {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .screen-game {
+    gap: 8px;
+  }
+  .game-header {
+    gap: 6px;
+  }
+  .selector-strip {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .selector-strip .pill-btn {
+    flex-shrink: 0;
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .wood-frame {
+    padding: 8px;
+    border-radius: 12px;
+  }
+  .tiling-layout {
+    gap: 8px;
+  }
+  .board-stage {
+    gap: 8px;
+  }
+  .tiling-cell {
+    width: 40px;
+    height: 40px;
+  }
+  .tiling-grid.cols-6 .tiling-cell {
+    width: 36px;
+    height: 36px;
+  }
+  .tiling-tray-panel {
+    padding: 10px;
+    gap: 8px;
+  }
+  .tiling-hand-card {
+    padding: 7px 9px;
+    gap: 9px;
+  }
+  .hand-stage {
+    width: 58px;
+    height: 58px;
+  }
+  .hand-cell {
+    width: 13px;
+    height: 13px;
+  }
+  .tiling-tray-head {
+    display: none;
+  }
+  .tiling-tray {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 8px;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tray-piece-btn {
+    flex: 0 0 82px;
+    min-height: 64px;
+    padding: 6px;
+    gap: 4px;
+    touch-action: pan-x;
+  }
+  .mini-cell {
+    width: 12px;
+    height: 12px;
+  }
+  .game-toolbar .btn-secondary {
+    min-height: 34px;
+    padding: 4px 10px;
+    font-size: 12.5px;
   }
   .game-box-grid {
     grid-template-columns: 1fr;
-  }
-  .tiling-cell {
-    width: 44px;
-    height: 44px;
   }
   .memory-card {
     width: 74px;
