@@ -175,9 +175,8 @@ server {
         return 301 /logic-wood/;
     }
 
-    location /logic-wood/ {
-        alias __WEB_ROOT__/;
-        try_files \$uri \$uri/ /logic-wood/index.html;
+    location ^~ /logic-wood/ {
+        rewrite ^/logic-wood/(.*)$ /\$1 last;
     }
 
     location / {
