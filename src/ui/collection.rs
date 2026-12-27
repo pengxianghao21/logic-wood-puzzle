@@ -30,6 +30,22 @@ pub enum CollectionTab {
     Totems,
 }
 
+const COLLECTION_STAMP_MAP_SCROLL_ID: &str = "collection_stamp_map";
+const COLLECTION_MATERIALS_SCROLL_ID: &str = "collection_materials";
+const COLLECTION_TOTEMS_SCROLL_ID: &str = "collection_totems";
+
+impl CollectionTab {
+    /// Distinct, stable `scrollable::Id` for each Collection Book tab so every
+    /// tab's scroll viewport is uniquely addressable.
+    pub(super) fn scrollable_id(self) -> scrollable::Id {
+        match self {
+            CollectionTab::StampMap => scrollable::Id::new(COLLECTION_STAMP_MAP_SCROLL_ID),
+            CollectionTab::Materials => scrollable::Id::new(COLLECTION_MATERIALS_SCROLL_ID),
+            CollectionTab::Totems => scrollable::Id::new(COLLECTION_TOTEMS_SCROLL_ID),
+        }
+    }
+}
+
 /// Render a wide 3-tone color swatch bar representing a `DesktopMaterial`.
 fn gallery_material_swatch_bar(swatch: (Color, Color, Color), border_col: Color) -> Element<'static, Message> {
     let chip = |fill: Color, w: f32| -> Element<'static, Message> {
@@ -238,10 +254,24 @@ impl PuzzleApp {
             tab_bar = tab_bar.push(btn);
         }
 
+        // Give each tab its own fixed slot so Iced's widget-tree diff sees
+        // `Tag::stateless` <-> `Tag::of::<scrollable::State>` on every tab switch
+        // and never carries a stale scroll offset across tabs (iced 0.13's
+        // `Scrollable::diff` does not reset state on `Id` change alone).
+        let empty_slot = || Space::new(Length::Fixed(0.0), Length::Fixed(0.0));
         let tab_content: Element<'_, Message> = match self.collection_tab {
-            CollectionTab::StampMap => self.view_stamp_map_tab(),
-            CollectionTab::Materials => self.view_materials_gallery_tab(),
-            CollectionTab::Totems => self.view_totems_gallery_tab(),
+            CollectionTab::StampMap => column![self.view_stamp_map_tab(), empty_slot(), empty_slot()]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            CollectionTab::Materials => column![empty_slot(), self.view_materials_gallery_tab(), empty_slot()]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            CollectionTab::Totems => column![empty_slot(), empty_slot(), self.view_totems_gallery_tab()]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
         };
 
         let page = column![
@@ -455,6 +485,7 @@ impl PuzzleApp {
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Center),
         )
+        .id(CollectionTab::StampMap.scrollable_id())
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -574,6 +605,7 @@ impl PuzzleApp {
                 .padding([8, 12])
                 .align_x(iced::alignment::Horizontal::Center),
         )
+        .id(CollectionTab::Materials.scrollable_id())
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -671,6 +703,7 @@ impl PuzzleApp {
                 .padding([4, 8])
                 .align_x(iced::alignment::Horizontal::Center),
         )
+        .id(CollectionTab::Totems.scrollable_id())
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -892,5 +925,43 @@ mod tests {
 
         app.meta.profile.cleared.insert(MemoryDifficulty::Hard.key().into());
         assert_eq!(count_collected(&app), 15);
+    }
+
+    #[test]
+    fn collection_tabs_use_distinct_scrollable_ids_and_render_cleanly() {
+        use std::collections::HashSet;
+
+        let stamp_id = CollectionTab::StampMap.scrollable_id();
+        let materials_id = CollectionTab::Materials.scrollable_id();
+        let totems_id = CollectionTab::Totems.scrollable_id();
+
+        // Pairwise distinctness and stability across repeated lookups.
+        assert_ne!(stamp_id, materials_id);
+        assert_ne!(stamp_id, totems_id);
+        assert_ne!(materials_id, totems_id);
+        assert_eq!(stamp_id, CollectionTab::StampMap.scrollable_id());
+        assert_eq!(materials_id, CollectionTab::Materials.scrollable_id());
+        assert_eq!(totems_id, CollectionTab::Totems.scrollable_id());
+
+        let unique_ids: HashSet<scrollable::Id> = [stamp_id, materials_id, totems_id].into_iter().collect();
+        assert_eq!(unique_ids.len(), 3);
+
+        // Switching across all tab pairs renders every tab's scrollable view cleanly without panicking.
+        let mut app = fresh_app();
+        let _ = app.update(Message::OpenCollectionBook);
+        assert!(app.on_collection);
+
+        for tab in [
+            CollectionTab::StampMap,
+            CollectionTab::Totems,
+            CollectionTab::Materials,
+            CollectionTab::StampMap,
+            CollectionTab::Materials,
+            CollectionTab::Totems,
+        ] {
+            let _ = app.update(Message::CollectionSelectTab(tab));
+            assert_eq!(app.collection_tab, tab);
+            drop(app.view());
+        }
     }
 }
