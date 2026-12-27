@@ -1,12 +1,12 @@
 [package]
 name = "logic-wood-puzzle"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.87"
-description = "益智木质拼图合集 - A wooden puzzle game collection (tiling + memory + sokoban) built with Rust and iced"
+description = "益智木质拼图合集 - A wooden puzzle game collection (tiling, memory, sokoban, sudoku) built with Rust and iced"
 license = "MIT"
 repository = "https://github.com/pengxianghao21/logic-wood-puzzle"
-keywords = ["puzzle", "game", "tiling", "iced"]
+keywords = ["puzzle", "game", "tiling", "sudoku", "iced"]
 categories = ["games"]
 
 [dependencies]
@@ -23,17 +23,25 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 proptest = "1.5"
 
 # cargo-deb metadata for .deb packaging.
-# Build with: cargo deb --output target/debian/logic-wood-puzzle_0.2.0_amd64.deb
+# Build with: cargo deb --output target/debian/logic-wood-puzzle_1.0.0_amd64.deb
 [package.metadata.deb]
 maintainer = "pengxianghao21 <pengxiang.hao21@gmail.com>"
 copyright = "2026, pengxianghao21 <pengxiang.hao21@gmail.com>"
 license-file = ["LICENSE", "0"]
 depends = "$auto, libvulkan1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0"
+recommends = "fonts-noto-cjk"
 section = "games"
 priority = "optional"
 assets = [
     ["target/release/logic-wood-puzzle", "usr/bin/logic-wood-puzzle", "755"],
+    ["assets/icons/hicolor/16x16.png", "usr/share/icons/hicolor/16x16/apps/logic-wood-puzzle.png", "644"],
+    ["assets/icons/hicolor/32x32.png", "usr/share/icons/hicolor/32x32/apps/logic-wood-puzzle.png", "644"],
+    ["assets/icons/hicolor/48x48.png", "usr/share/icons/hicolor/48x48/apps/logic-wood-puzzle.png", "644"],
+    ["assets/icons/hicolor/128x128.png", "usr/share/icons/hicolor/128x128/apps/logic-wood-puzzle.png", "644"],
+    ["assets/icons/hicolor/256x256.png", "usr/share/icons/hicolor/256x256/apps/logic-wood-puzzle.png", "644"],
+    ["assets/icons/hicolor/512x512.png", "usr/share/icons/hicolor/512x512/apps/logic-wood-puzzle.png", "644"],
     ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg", "644"],
     ["assets/logic-wood-puzzle.desktop", "usr/share/applications/logic-wood-puzzle.desktop", "644"],
+    ["LICENSE", "usr/share/doc/logic-wood-puzzle/LICENSE", "644"],
     ["README.md", "usr/share/doc/logic-wood-puzzle/README.md", "644"],
 ]

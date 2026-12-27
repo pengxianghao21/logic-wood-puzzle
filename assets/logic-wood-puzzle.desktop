@@ -1,8 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Logic Wood Puzzle
-Comment=A wooden puzzle game collection (tiling, memory, sokoban) built with Rust and iced
+Name[zh_CN]=益智木质拼图合集
+Comment=A wooden puzzle game collection (tiling, memory, sokoban, sudoku) built with Rust and iced
+Comment[zh_CN]=木质益智拼图合集（铺块拼图、记忆翻牌、推箱仓库、木刻数独）
 Exec=logic-wood-puzzle
 Icon=logic-wood-puzzle
 Categories=Game;LogicGame;
+Keywords=puzzle;wood;tiling;memory;sokoban;sudoku;
+StartupWMClass=logic-wood-puzzle
 Terminal=false

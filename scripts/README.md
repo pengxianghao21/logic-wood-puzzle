@@ -1,32 +1,54 @@
-# Build Scripts (`scripts`)
+# Build & Packaging Scripts (`scripts`)
 
 ## Overview
-Contains macOS desktop application bundling assets for `logic-wood-puzzle`: a standalone Bash packager that compiles the Cargo release binary (MSRV Rust `1.87+` per `Cargo.toml`), optionally regenerates `assets/logo.icns` from the square `assets/icon.svg`, and assembles an unsigned `.app` bundle with `CFBundleShortVersionString` dynamically injected from `Cargo.toml` into `Info.plist.template`.
+Contains cross-platform desktop packaging, signing, and Web/WASM demo build scripts for `logic-wood-puzzle` (`v1.0.0`, MSRV Rust `1.87+` per `Cargo.toml`):
+- **macOS `.app` & signed/notarized `.dmg`**: `build-macos-app.sh`, `package-macos-dmg.sh`, `Info.plist.template` (paired with `packaging/macos/entitlements.plist`).
+- **Windows Authenticode signing**: `sign-windows.ps1` (paired with `packaging/windows/installer.nsi` and `packaging/windows/logic-wood-puzzle.wxs`).
+- **Linux AppImage**: `build-linux-appimage.sh` (consumes `assets/icons/hicolor/*.png`, `assets/icon.svg`, and `assets/logic-wood-puzzle.desktop`).
+- **Web/WASM playable demo**: `build-web-demo.sh` (compiles `web/wasm` to `wasm32-unknown-unknown`, stages `web/dist/`, and enforces payload budgets).
 
 ## Interface
-- **macOS App Bundler** `[build-macos-app.sh:#!/usr/bin/env bash]`, `[build-macos-app.sh:VERSION]`, `[build-macos-app.sh:APP_DIR]`, `[build-macos-app.sh:BINARY]`: Standalone CLI script (`./scripts/build-macos-app.sh`) taking no positional arguments, flags, or environment variables; reads `[package].version` from `Cargo.toml`, builds `target/release/logic-wood-puzzle` via `cargo build --release`, consumes `assets/icon.svg`, `assets/logo.icns`, and `scripts/Info.plist.template`, and outputs `target/release/bundle/osx/Logic Wood Puzzle.app` containing `Contents/MacOS/logic-wood-puzzle`, `Contents/Resources/logo.icns`, and `Contents/Info.plist`.
-- **External Toolchain Dependencies** `[build-macos-app.sh:rsvg-convert]`, `[build-macos-app.sh:iconutil]`: Always requires `cargo` (`rust-version = "1.87"`) and POSIX `awk`; when regenerating `assets/logo.icns`, requires `rsvg-convert` (`--keep-aspect-ratio`, `-w`, `-h`, `-o`) and macOS `iconutil` (`-c icns`, `-o`).
-- **Bundle Metadata Template** `[Info.plist.template:CFBundleName]`, `[Info.plist.template:CFBundleIdentifier]`, `[Info.plist.template:CFBundleExecutable]`, `[Info.plist.template:CFBundleIconFile]`, `[Info.plist.template:CFBundleShortVersionString]`, `[Info.plist.template:LSMinimumSystemVersion]`: XML Property List (v1.0) template whose `CFBundleShortVersionString` is replaced at bundle time with `[package].version` from `Cargo.toml`, declaring:
-  - `CFBundleName` / `CFBundleDisplayName` = `Logic Wood Puzzle`
-  - `CFBundleIdentifier` = `com.pengxianghao21.logic-wood-puzzle`
-  - `CFBundleVersion` = `1`, `CFBundleShortVersionString` = `0.2.0` (template default; dynamically injected from `Cargo.toml` on build)
-  - `CFBundleExecutable` = `logic-wood-puzzle`, `CFBundleIconFile` = `logo` (stem without `.icns`)
-  - `CFBundlePackageType` = `APPL`, `CFBundleSignature` = `????`, `CFBundleInfoDictionaryVersion` = `6.0`
-  - `LSMinimumSystemVersion` = `10.15`, `LSApplicationCategoryType` = `public.app-category.puzzle-games`, `NSHighResolutionCapable` = `true`, `NSHumanReadableCopyright` = `Copyright (c) 2026 pengxianghao21. MIT License.`
+
+### 1. `build-macos-app.sh`
+- **Usage**: `./scripts/build-macos-app.sh [--universal] [--skip-build]`
+- **Inputs**: `Cargo.toml` (`[package].version`), `scripts/Info.plist.template`, `assets/icon.svg`, `assets/logo.icns`.
+- **Outputs**: `target/release/bundle/osx/Logic Wood Puzzle.app` containing `Contents/MacOS/logic-wood-puzzle`, `Contents/Resources/logo.icns`, and `Contents/Info.plist`.
+- **Behavior**:
+  - Defaults to host-architecture `cargo build --release`; `--universal` builds both `aarch64-apple-darwin` and `x86_64-apple-darwin` and combines via `lipo -create`; `--skip-build` reuses existing release binary/binaries.
+  - Regenerates `assets/logo.icns` from `assets/icon.svg` only when missing or stale (verifying `rsvg-convert` and `iconutil` before touching the output bundle).
+  - Injects `[package].version` into BOTH `CFBundleShortVersionString` and `CFBundleVersion`.
+  - Verifies executable permissions, non-empty `logo.icns`, `plutil -lint` + version match on `Info.plist`, and runs `--smoke` under an isolated temporary `HOME`.
+
+### 2. `package-macos-dmg.sh`
+- **Usage**: `./scripts/package-macos-dmg.sh [--dry-run] [--universal] [--skip-build]`
+- **Outputs**: `target/release/bundle/dmg/Logic-Wood-Puzzle-<version>-<arch>.dmg` (plus signed `.app` at `target/release/bundle/osx/Logic Wood Puzzle.app`).
+- **Modes**:
+  - **Dry-run mode** (`--dry-run` or `APPLE_SIGNING_IDENTITY` unset): ad-hoc signs `.app` (`codesign --force --deep --sign -`), verifies (`codesign --verify --deep --strict --verbose=2`), builds compressed `UDZO` DMG containing `Logic Wood Puzzle.app` + `/Applications` symlink, mounts read-only, verifies signature and isolated-`HOME` `--smoke` inside the mounted volume, detaches cleanly, and prints the Gatekeeper `spctl --assess` & notarization checklist.
+  - **Release signing & notarization mode** (`APPLE_SIGNING_IDENTITY` set without `--dry-run`): signs `.app` with Hardened Runtime + timestamp + `packaging/macos/entitlements.plist`, creates & signs DMG, submits via `xcrun notarytool submit --wait` (`APPLE_NOTARY_PROFILE` or `APPLE_ID` + `APPLE_TEAM_ID` + `APPLE_APP_SPECIFIC_PASSWORD`), staples & validates both `.app` and `.dmg`, assesses with `spctl --assess --type execute --verbose=4`, and runs mounted `--smoke` verification before detaching.
+
+### 3. `Info.plist.template`
+- XML Property List (v1.0) template declaring `Logic Wood Puzzle` (`com.pengxianghao21.logic-wood-puzzle`), default `CFBundleShortVersionString` = `1.0.0`, `CFBundleVersion` = `1.0.0`, `CFBundleExecutable` = `logic-wood-puzzle`, `CFBundleIconFile` = `logo`, `LSMinimumSystemVersion` = `10.15`, `LSApplicationCategoryType` = `public.app-category.puzzle-games`, `NSHighResolutionCapable` = `true`.
+
+### 4. `sign-windows.ps1`
+- **Usage**: `pwsh -File scripts/sign-windows.ps1 -Files <path...> [-Mode auto|signtool|trusted-signing] [-DryRun]`
+- Supports both **classic `signtool.exe`** (`WINDOWS_PFX_PATH` / `WINDOWS_PFX_BASE64` + `WINDOWS_PFX_PASSWORD` or `WINDOWS_CERT_THUMBPRINT`, SHA-256 + RFC 3161 DigiCert timestamp with Sectigo fallback) and **Azure Trusted Signing** (`Invoke-TrustedSigning` via `AZURE_TRUSTED_SIGNING_*`).
+- `-DryRun` validates file existence, prints SHA-256 digests, reports current `Get-AuthenticodeSignature` status and available signing tools, and exits 0 without mutating binaries.
+
+### 5. `build-linux-appimage.sh`
+- **Usage**: `./scripts/build-linux-appimage.sh [--skip-build] [--stage-only] [--output <path>]`
+- Builds release binary (unless `--skip-build`), runs isolated-`HOME`/`XDG_CONFIG_HOME` `--smoke`, lints `assets/logic-wood-puzzle.desktop` when `desktop-file-validate` is installed, stages `AppDir` with all 6 hicolor PNG icons (`16, 32, 48, 128, 256, 512`) + scalable `assets/icon.svg` + `.desktop` + `LICENSE`/`README.md`, downloads & SHA-256-verifies pinned `linuxdeploy` (`1-alpha-20251107-1`), builds the AppImage, and runs isolated `--smoke` on the final AppImage.
+
+### 6. `build-web-demo.sh`
+- **Usage**: `./scripts/build-web-demo.sh`
+- Compiles `web/wasm` for `wasm32-unknown-unknown --release`, stages offline bundle in `web/dist/`, and enforces payload & zero-external-CDN budgets (see `web/README.md`).
 
 ## Invariants
-- **Strict Shell Execution & Cleanup Trap** `[build-macos-app.sh:set -euo pipefail]`, `[build-macos-app.sh:cleanup]`: Aborts immediately on non-zero exit (`-e`), unset variable (`-u`), or pipeline error (`-o pipefail`), and registers `trap cleanup EXIT` to remove any temporary `mktemp -d` iconset directory on both success and failure.
-- **Repository Root Anchoring** `[build-macos-app.sh:cd]`: Changes directory to `$(dirname "$0")/..`, requiring the script to live one directory below the repository root containing `Cargo.toml`, `assets/`, and `scripts/Info.plist.template`.
-- **Binary, Package & Icon Name Alignment** `[build-macos-app.sh:BINARY]`, `[build-macos-app.sh:assets/logo.icns]`, `[Info.plist.template:CFBundleExecutable]`, `[Info.plist.template:CFBundleIconFile]`: `Cargo.toml`'s `[package].name` (`logic-wood-puzzle`), copied executable name (`logic-wood-puzzle`), and icon filename (`logo.icns`) must match `CFBundleExecutable` and the `CFBundleIconFile` stem (`logo`).
-- **Icon Regeneration Gate** `[build-macos-app.sh:assets/logo.icns]`, `[build-macos-app.sh:rsvg-convert]`, `[build-macos-app.sh:TMP_ICONSET]`: Regenerates `assets/logo.icns` whenever missing or older than `assets/icon.svg`, rendering only the 10 standard `.iconset` entries (`16`, `32`, `128`, `256`, `512` and their `@2x` retina sizes) with `--keep-aspect-ratio`; exits with status `1` if `rsvg-convert` is absent from `PATH` (note: `rm -rf "$APP_DIR"` and binary copy execute before the `rsvg-convert` check, leaving a partial `.app` bundle on failure).
-- **Dynamic Version Injection & Unsigned Output** `[build-macos-app.sh:VERSION]`, `[build-macos-app.sh:scripts/Info.plist.template]`, `[build-macos-app.sh:APP_DIR]`: Extracts `[package].version` from `Cargo.toml` (exiting `1` if empty), substitutes `CFBundleShortVersionString` via `awk` into `Contents/Info.plist`, and performs no `codesign` step.
-
-## Side Effects
-- **Cargo Build & Artifact Mutation** `[build-macos-app.sh:cargo build --release]`: Compiles the release binary and writes artifacts under `target/release/`.
-- **Bundle Recreation** `[build-macos-app.sh:rm -rf]`, `[build-macos-app.sh:mkdir -p]`, `[build-macos-app.sh:cp]`, `[build-macos-app.sh:chmod +x]`: Recursively removes any prior `target/release/bundle/osx/Logic Wood Puzzle.app`, recreates its directory structure, copies the binary and icon, writes the version-substituted `Contents/Info.plist`, and marks the binary executable.
-- **Working-Tree Icon Write & Temp Directory** `[build-macos-app.sh:mktemp -d]`, `[build-macos-app.sh:rsvg-convert]`, `[build-macos-app.sh:iconutil]`: When icon regeneration runs, creates a temporary `.iconset` directory (guaranteed to be removed by the `EXIT` trap) and writes/overwrites `assets/logo.icns` in the repository working tree.
-- **Console Output** `[build-macos-app.sh:echo]`: Writes build progress and unsigned launch instructions (`xattr -cr "$APP_DIR"`) to stdout, and explicit stderr errors when `Cargo.toml` version extraction or `rsvg-convert` lookup fails (`cargo`/`iconutil` failures rely on `set -e`).
+- **Strict Shell Safety & Cleanup Traps**: Every `.sh` script uses `set -euo pipefail`, anchors to repository root, and registers `trap cleanup EXIT` to remove temporary staging directories, isolated smoke `HOME` directories, and cleanly detach any mounted DMG volume on both success and failure.
+- **Zero User-Data Mutation**: Every local `--smoke` check runs with an ephemeral `mktemp -d` `HOME` (and `XDG_CONFIG_HOME` on Linux), never touching `~/Library/Application Support/logic-wood-puzzle` or `~/.config/logic-wood-puzzle`.
+- **Supply-Chain Pinning**: External packaging tools (`linuxdeploy`) use immutable release tags verified against hardcoded SHA-256 checksums.
 
 ## Verification
-- Shell syntax: `bash -n scripts/build-macos-app.sh`
-- Plist lint (macOS): `plutil -lint scripts/Info.plist.template`
+- Shell syntax: `bash -n scripts/*.sh`
+- Plist lint (macOS): `plutil -lint scripts/Info.plist.template packaging/macos/entitlements.plist`
+- Local macOS DMG dry-run: `./scripts/package-macos-dmg.sh --dry-run`
+- Full signing/release runbook: [`docs/RELEASE-SIGNING.md`](../docs/RELEASE-SIGNING.md)

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logic Wood Puzzle - WiX Toolset v4 MSI Package Definition
+
+  Build example (from repository root, requires WiX v4 CLI `wix`):
+    wix build packaging/windows/logic-wood-puzzle.wxs \
+      -d AppVersion=1.0.0 \
+      -d BinaryPath=target/release/logic-wood-puzzle.exe \
+      -d RepoRoot=. \
+      -arch x64 \
+      -o target/release/Logic-Wood-Puzzle-1.0.0-x86_64.msi
+
+  User Save Guarantee:
+    Player progress, settings, custom blueprints, and external Sokoban packs are
+    stored in %APPDATA%\logic-wood-puzzle and are intentionally NOT managed or
+    removed by this MSI across install, MajorUpgrade, or uninstall.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef AppVersion?>
+    <?define AppVersion = "1.0.0"?>
+  <?endif?>
+  <?ifndef BinaryPath?>
+    <?define BinaryPath = "..\..\target\release\logic-wood-puzzle.exe"?>
+  <?endif?>
+  <?ifndef RepoRoot?>
+    <?define RepoRoot = "..\.."?>
+  <?endif?>
+
+  <Package
+    Name="Logic Wood Puzzle"
+    Manufacturer="pengxianghao21"
+    Version="$(var.AppVersion)"
+    UpgradeCode="8F2B4D6E-9A1C-4E7B-B3D2-5C8A1F6E4B90"
+    Scope="perMachine">
+
+    <SummaryInformation
+      Description="Logic Wood Puzzle - Wooden puzzle game collection (tiling, memory, sokoban, sudoku)"
+      Manufacturer="pengxianghao21" />
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of Logic Wood Puzzle is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.RepoRoot)\assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/pengxianghao21/logic-wood-puzzle" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/pengxianghao21/logic-wood-puzzle" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Logic Wood Puzzle">
+        <Component Id="MainExecutable" Guid="3D7A1B90-4C2E-4A61-9E8F-1B5D2C7A4E01">
+          <File
+            Id="LogicWoodPuzzleExe"
+            Source="$(var.BinaryPath)"
+            KeyPath="yes" />
+        </Component>
+        <Component Id="DocumentationFiles" Guid="6A9E3C12-7F4B-4D82-8A1C-4E9B6F2D3A02">
+          <File Id="LicenseFile" Source="$(var.RepoRoot)\LICENSE" KeyPath="yes" />
+          <File Id="ReadmeFile" Source="$(var.RepoRoot)\README.md" />
+          <File Id="IconFile" Source="$(var.RepoRoot)\assets\icon.ico" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Logic Wood Puzzle">
+        <Component Id="ApplicationShortcut" Guid="9C4F8E21-2B6D-4F19-A7E3-8D1C5A9B2F03">
+          <Shortcut
+            Id="StartMenuShortcut"
+            Name="Logic Wood Puzzle"
+            Description="A wooden puzzle game collection (tiling, memory, sokoban, sudoku)"
+            Target="[INSTALLFOLDER]logic-wood-puzzle.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon.ico" />
+          <RemoveFolder Id="CleanUpStartMenuFolder" On="uninstall" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\pengxianghao21\LogicWoodPuzzle"
+            Name="StartMenuShortcutInstalled"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="ProductFeature" Title="Logic Wood Puzzle" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="DocumentationFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+    </Feature>
+  </Package>
+</Wix>

@@ -11,10 +11,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Stage 1: Linux smoke test. Runs the binary with `--smoke`, which constructs
-  # the core game state and exits 0 without initializing GPU/window/audio. A
-  # non-zero exit (including any Rust panic, exit 101) fails the job — no
-  # masking. Verifies linking + state construction on a headless runner.
+  # Stage 1: Linux smoke test. Runs the binary with `--smoke` under an isolated
+  # HOME/XDG_CONFIG_HOME, constructing core game state and exiting 0 without
+  # initializing GPU/window/audio. Also verifies tag/Cargo.toml version parity
+  # and FreeDesktop .desktop schema validity.
   linux-smoke:
     name: Linux smoke test (--smoke)
     runs-on: ubuntu-latest
@@ -40,8 +40,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            desktop-file-utils \
             pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libvulkan-dev libvulkan1 libasound2-dev
+
+      - name: Validate .desktop file
+        run: desktop-file-validate assets/logic-wood-puzzle.desktop
 
       - name: Build release binary
         run: cargo build --release
@@ -50,9 +54,13 @@ jobs:
         run: ldd target/release/logic-wood-puzzle
 
       - name: Smoke test (--smoke)
-        run: ./target/release/logic-wood-puzzle --smoke
+        run: |
+          SMOKE_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_HOME"' EXIT
+          HOME="$SMOKE_HOME" XDG_CONFIG_HOME="$SMOKE_HOME/.config" ./target/release/logic-wood-puzzle --smoke
 
-  # Stage 3: Build Linux packages (.deb). Triggered on tags and main pushes.
+  # Stage 2: Build Linux .deb package with all 6 hicolor PNG icons, scalable SVG,
+  # .desktop entry, LICENSE/README, and `Recommends: fonts-noto-cjk`.
   linux-deb:
     name: Linux .deb package
     runs-on: ubuntu-latest
@@ -73,17 +81,19 @@ jobs:
       - name: Build .deb package
         run: cargo deb --output target/debian/logic-wood-puzzle.deb
 
-      - name: Verify .deb contents and dependencies
+      - name: Verify .deb contents, Depends, and Recommends
         run: |
           dpkg-deb -c target/debian/logic-wood-puzzle.deb
           dpkg-deb --field target/debian/logic-wood-puzzle.deb Depends
+          dpkg-deb --field target/debian/logic-wood-puzzle.deb Recommends
 
       - uses: actions/upload-artifact@v7
         with:
           name: logic-wood-puzzle-linux-deb
           path: target/debian/logic-wood-puzzle.deb
 
-  # Stage 3: Build Linux AppImage. Triggered on tags and main pushes.
+  # Stage 2: Build Linux AppImage via scripts/build-linux-appimage.sh (all 6 hicolor
+  # PNGs + scalable SVG + pinned linuxdeploy SHA-256 + isolated --smoke verification).
   linux-appimage:
     name: Linux AppImage
     runs-on: ubuntu-latest
@@ -96,47 +106,25 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
+          sudo apt-get install -y \
+            desktop-file-utils \
+            pkg-config libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
 
-      - name: Build release binary
-        run: cargo build --release
+      - name: Validate .desktop entry
+        run: desktop-file-validate assets/logic-wood-puzzle.desktop
 
-      - name: Build AppImage
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          # Pinned linuxdeploy release (continuous tag is not reproducible).
-          LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage"
-          LINUXDEPLOY_SHA256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
-          wget -q "$LINUXDEPLOY_URL" -O linuxdeploy
-          echo "$LINUXDEPLOY_SHA256  linuxdeploy" | sha256sum -c -
-          chmod +x linuxdeploy
-
-          mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/scalable/apps
-          cp target/release/logic-wood-puzzle AppDir/usr/bin/
-          cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/logic-wood-puzzle.svg
-
-          ./linuxdeploy --appdir AppDir --desktop-file assets/logic-wood-puzzle.desktop --output appimage
-
-          shopt -s nullglob
-          appimages=(Logic_Wood_Puzzle-*.AppImage)
-          if [ "${#appimages[@]}" -ne 1 ]; then
-            echo "Error: expected exactly 1 AppImage, found ${#appimages[@]}: ${appimages[*]}" >&2
-            ls -la >&2
-            exit 1
-          fi
-          mv "${appimages[0]}" logic-wood-puzzle.AppImage
+      - name: Build & verify AppImage
+        run: ./scripts/build-linux-appimage.sh --output logic-wood-puzzle.AppImage
 
       - uses: actions/upload-artifact@v7
         with:
           name: logic-wood-puzzle-linux-appimage
           path: logic-wood-puzzle.AppImage
 
-  # Stage 3: Build Linux .rpm by converting the .deb artifact via fpm.
-  # Reuses linux-deb's artifact (including the release binary and hicolor
-  # scalable square icon logic-wood-puzzle.svg) without rebuilding cargo-deb;
-  # --no-auto-depends drops Debian package names so explicit Fedora/RPM -d
-  # flags define the RPM Requires cleanly.
+  # Stage 2: Build Linux .rpm by converting the .deb artifact via fpm.
+  # Reuses linux-deb's artifact (binary, all 6 hicolor PNGs, scalable SVG, .desktop,
+  # LICENSE/README) without rebuilding; --no-auto-depends drops Debian names so
+  # explicit Fedora/RPM -d flags define RPM Requires cleanly.
   linux-rpm:
     name: Linux .rpm package
     runs-on: ubuntu-latest
@@ -179,9 +167,12 @@ jobs:
           name: logic-wood-puzzle-linux-rpm
           path: logic-wood-puzzle-*.x86_64.rpm
 
-  # Stage 2: Build unsigned macOS .app. Triggered on tags and main pushes.
-  macos-app:
-    name: macOS .app (unsigned)
+  # Stage 2: Build macOS DMG + .app.zip via scripts/package-macos-dmg.sh.
+  # On v* tag releases with Apple Developer ID + notarytool secrets configured,
+  # performs full Hardened Runtime signing, notarization, and stapling.
+  # Otherwise runs --dry-run (ad-hoc signed DMG + mounted --smoke verification).
+  macos-dmg:
+    name: macOS DMG & .app
     runs-on: macos-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     steps:
@@ -192,30 +183,68 @@ jobs:
       - name: Install librsvg
         run: brew install librsvg
 
-      - name: Build .app bundle
-        run: ./scripts/build-macos-app.sh
-
-      - name: Smoke test (--smoke)
+      - name: Build, sign & verify macOS DMG
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
-          "./target/release/bundle/osx/Logic Wood Puzzle.app/Contents/MacOS/logic-wood-puzzle" --smoke
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] \
+             && [ -n "${APPLE_CERTIFICATE_P12_BASE64:-}" ] \
+             && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "==> Tag release with Apple signing secrets detected: importing certificate..."
+            KEYCHAIN_PATH="${RUNNER_TEMP}/logic-wood-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="${RUNNER_TEMP}/developer_id.p12"
 
-      - name: Create ZIP for artifact
+            printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "${APPLE_CERTIFICATE_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+            rm -f "$CERT_PATH"
+
+            ./scripts/package-macos-dmg.sh
+          else
+            echo "==> Running macOS DMG packaging in --dry-run (ad-hoc) mode."
+            ./scripts/package-macos-dmg.sh --dry-run
+          fi
+
+      - name: Cleanup temporary macOS signing keychain
+        if: always()
+        run: |
+          KEYCHAIN_PATH="${RUNNER_TEMP}/logic-wood-signing.keychain-db"
+          if [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f "${RUNNER_TEMP}/developer_id.p12"
+
+      - name: Create .app ZIP archive
         run: |
           cd target/release/bundle/osx
           ditto -c -k --keepParent "Logic Wood Puzzle.app" "Logic Wood Puzzle.app.zip"
 
       - uses: actions/upload-artifact@v7
         with:
+          name: logic-wood-puzzle-macos-dmg
+          path: target/release/bundle/dmg/*.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
           name: logic-wood-puzzle-macos-app
           path: target/release/bundle/osx/Logic Wood Puzzle.app.zip
 
-  # Stage 3: Build Windows .zip. Triggered on tags and main pushes.
-  # iced 0.13 + wgpu render via DirectX 12 / Vulkan on Windows 10+; both are
-  # system APIs, so no extra deps are installed (mirrors the ci.yml Windows
-  # matrix). Packaging is just `cargo build --release` + Compress-Archive —
-  # no external tool downloads, so the supply-chain pinning rule is moot here.
-  windows-zip:
-    name: Windows .zip
+  # Stage 2: Build Windows NSIS signed installer + portable static-CRT .zip.
+  # Signs both logic-wood-puzzle.exe and the NSIS setup .exe via scripts/sign-windows.ps1
+  # when signing secrets are present on tag releases; runs -DryRun verification otherwise.
+  windows-installer:
+    name: Windows Installer & Portable .zip
     runs-on: windows-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     steps:
@@ -232,38 +261,163 @@ jobs:
 
       - name: Smoke test (--smoke)
         shell: pwsh
-        run: ./target/release/logic-wood-puzzle.exe --smoke
+        run: |
+          $smokeAppData = Join-Path ([System.IO.Path]::GetTempPath()) ("logic-wood-smoke-" + [System.Guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $smokeAppData | Out-Null
+          try {
+            $env:APPDATA = $smokeAppData
+            ./target/release/logic-wood-puzzle.exe --smoke
+          } finally {
+            Remove-Item -LiteralPath $smokeAppData -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
-      - name: Create .zip package
+      - name: Sign application binary (or dry-run verify)
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+        run: |
+          $isTag = $env:GITHUB_REF -like "refs/tags/v*"
+          $hasCreds = (
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_BASE64) -or
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_THUMBPRINT) -or
+            (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ENDPOINT) -and
+             -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ACCOUNT) -and
+             -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_CERT_PROFILE))
+          )
+          if ($isTag -and $hasCreds) {
+            pwsh -File scripts/sign-windows.ps1 -Files target/release/logic-wood-puzzle.exe
+          } else {
+            pwsh -File scripts/sign-windows.ps1 -Files target/release/logic-wood-puzzle.exe -DryRun
+          }
+
+      - name: Compile NSIS installer
+        shell: pwsh
+        run: |
+          $cargoToml = Get-Content Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Failed to extract version from Cargo.toml"
+          }
+          $version = $Matches[1]
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            $nsisDir = "C:\Program Files (x86)\NSIS"
+            if (Test-Path (Join-Path $nsisDir "makensis.exe")) {
+              $env:PATH = "$nsisDir;$env:PATH"
+            } else {
+              choco install nsis -y
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
+          }
+
+          $setupName = "Logic-Wood-Puzzle-$version-x86_64-setup.exe"
+          "SETUP_EXE=$setupName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          makensis "-DAPP_VERSION=$version" "-DOUT_FILE=..\..\$setupName" packaging/windows/installer.nsi
+          if (-not (Test-Path -LiteralPath $setupName)) {
+            throw "Expected NSIS installer not created: $setupName"
+          }
+
+      - name: Sign NSIS installer (or dry-run verify)
+        shell: pwsh
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+        run: |
+          $isTag = $env:GITHUB_REF -like "refs/tags/v*"
+          $hasCreds = (
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_PFX_BASE64) -or
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_THUMBPRINT) -or
+            (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ENDPOINT) -and
+             -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ACCOUNT) -and
+             -not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_CERT_PROFILE))
+          )
+          if ($isTag -and $hasCreds) {
+            pwsh -File scripts/sign-windows.ps1 -Files $env:SETUP_EXE
+          } else {
+            pwsh -File scripts/sign-windows.ps1 -Files $env:SETUP_EXE -DryRun
+          }
+
+      - name: Create portable .zip package
         shell: pwsh
         run: |
           $stage = "stage"
-          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item target/release/logic-wood-puzzle.exe $stage/
           Copy-Item LICENSE $stage/
           Copy-Item README.md $stage/
 
-          # Short runtime note for end users (generated inline — no extra repo file).
-          $note = "Logic Wood Puzzle - Windows early-access build`n`n"
-          $note += "Requirements: Windows 10 64-bit or later, a Vulkan- or DirectX 12-capable GPU.`n"
+          $note = "Logic Wood Puzzle v$($env:APP_VERSION) - Windows Portable Build`n`n"
+          $note += "Requirements: Windows 10/11 64-bit, a Vulkan- or DirectX 12-capable GPU.`n"
           $note += "The C runtime is statically linked — no VC++ Redistributable install needed.`n"
-          $note += "This is an unsigned build. Windows SmartScreen may warn on first launch;`n"
-          $note += "click 'More info' then 'Run anyway' to proceed.`n`n"
+          $note += "Saves and settings are stored in %APPDATA%\logic-wood-puzzle.`n`n"
           $note += "Run: double-click logic-wood-puzzle.exe."
           Set-Content -Path "$stage/README-Windows.txt" -Value $note -Encoding utf8
 
-          Compress-Archive -Path "$stage/*" -DestinationPath logic-wood-puzzle-windows-x86_64.zip
+          Compress-Archive -Path "$stage/*" -DestinationPath logic-wood-puzzle-windows-x86_64.zip -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: logic-wood-puzzle-windows-installer
+          path: Logic-Wood-Puzzle-*-x86_64-setup.exe
 
       - uses: actions/upload-artifact@v7
         with:
           name: logic-wood-puzzle-windows-zip
           path: logic-wood-puzzle-windows-x86_64.zip
 
-  # Stage 4: On tag push, create a GitHub Release with all artifacts.
+  # Stage 2: Build self-contained Web/WASM browser playable demo and assert payload budget.
+  web-wasm-demo:
+    name: Web WASM Demo Bundle
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/wasm
+
+      - name: Build Web WASM demo & enforce payload budget
+        run: ./scripts/build-web-demo.sh
+
+      - name: Verify payload budget & archive web/dist
+        run: |
+          set -euo pipefail
+          WASM_GZ="$(gzip -9 -c web/dist/logic_wood_wasm.wasm | wc -c)"
+          CORE_GZ="$(cat web/dist/index.html web/dist/style.css web/dist/app.js web/dist/logic_wood_wasm.wasm | gzip -9 -c | wc -c)"
+          echo "logic_wood_wasm.wasm gzipped: ${WASM_GZ} bytes (budget < 122880)"
+          echo "core shell + wasm gzipped:    ${CORE_GZ} bytes (budget < 256000)"
+          if [ "$WASM_GZ" -ge 122880 ]; then
+            echo "Error: WASM payload exceeded 120 KiB gzipped budget" >&2
+            exit 1
+          fi
+          if [ "$CORE_GZ" -ge 256000 ]; then
+            echo "Error: Core web bundle exceeded 250 KiB gzipped budget" >&2
+            exit 1
+          fi
+          tar -C web/dist -czf logic-wood-puzzle-web-demo.tar.gz .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: logic-wood-puzzle-web-demo
+          path: logic-wood-puzzle-web-demo.tar.gz
+
+  # Stage 3: On tag push, generate SHA256SUMS.txt and publish GitHub Release with all artifacts.
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [linux-smoke, linux-deb, linux-appimage, linux-rpm, macos-app, windows-zip]
+    needs: [linux-smoke, linux-deb, linux-appimage, linux-rpm, macos-dmg, windows-installer, web-wasm-demo]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -280,18 +434,40 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          name: logic-wood-puzzle-linux-rpm
+          path: artifacts/
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: logic-wood-puzzle-macos-dmg
+          path: artifacts/
+
+      - uses: actions/download-artifact@v8
+        with:
           name: logic-wood-puzzle-macos-app
           path: artifacts/
 
       - uses: actions/download-artifact@v8
         with:
-          name: logic-wood-puzzle-linux-rpm
+          name: logic-wood-puzzle-windows-installer
           path: artifacts/
 
       - uses: actions/download-artifact@v8
         with:
           name: logic-wood-puzzle-windows-zip
           path: artifacts/
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: logic-wood-puzzle-web-demo
+          path: artifacts/
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd artifacts
+          LC_ALL=C sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -301,5 +477,9 @@ jobs:
             artifacts/logic-wood-puzzle.deb
             artifacts/logic-wood-puzzle.AppImage
             artifacts/logic-wood-puzzle-*.x86_64.rpm
+            artifacts/Logic-Wood-Puzzle-*.dmg
             artifacts/Logic Wood Puzzle.app.zip
+            artifacts/Logic-Wood-Puzzle-*-x86_64-setup.exe
             artifacts/logic-wood-puzzle-windows-x86_64.zip
+            artifacts/logic-wood-puzzle-web-demo.tar.gz
+            artifacts/SHA256SUMS.txt

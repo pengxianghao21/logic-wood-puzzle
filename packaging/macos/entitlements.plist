@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  Minimal Hardened Runtime entitlements for Logic Wood Puzzle (v1.0.0+).
+  Offline Metal (wgpu/iced) + CoreAudio output (rodio) Rust desktop app:
+  - No JIT or unsigned executable memory required.
+  - No camera, microphone, location, contacts, or network server permissions.
+  - Only standard ~/Library/Application Support/logic-wood-puzzle persistence.
+-->
+<dict/>
+</plist>

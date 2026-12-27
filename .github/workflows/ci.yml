@@ -24,6 +24,42 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
+  # Fast shell syntax verification for all build/packaging scripts.
+  shell-check:
+    name: Shell Scripts Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate shell scripts (bash -n)
+        run: bash -n scripts/*.sh
+
+  # Zero-dependency pure-Rust WASM engine unit tests, clippy, and wasm32 release build.
+  wasm-check:
+    name: Web WASM Engine Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/wasm
+
+      - name: Ensure wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Clippy (WASM engine)
+        run: cargo clippy --manifest-path web/wasm/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test WASM engine (native unit tests)
+        run: cargo test --manifest-path web/wasm/Cargo.toml
+
+      - name: Build WASM release binary
+        run: cargo build --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown --release
+
   # Cross-platform clippy, test, and build matrix. iced 0.13 + wgpu + rodio
   # have platform-specific rendering/audio/font paths (Linux: Wayland/Vulkan/ALSA,
   # macOS: Metal/CoreAudio, Windows: DirectX 12/WASAPI), and src/ui/ plus the
