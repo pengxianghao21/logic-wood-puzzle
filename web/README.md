@@ -59,3 +59,12 @@ cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown
 # Reproducible static build + payload & zero-CDN budget verification
 ./scripts/build-web-demo.sh
 ```
+
+## Static Deployment
+
+- **GitHub Pages** (`.github/workflows/pages.yml`): automatically builds and publishes `web/dist/` on `main` pushes once GitHub Pages is enabled (Source: GitHub Actions).
+- **Alibaba Cloud SWAS (Nginx)**: deploy directly via the authenticated local `aliyun` CLI (`swas-open RunCommand`) with `application/wasm` MIME type and `gzip`:
+
+```bash
+./scripts/deploy-web-aliyun.sh
+```
