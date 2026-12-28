@@ -59,9 +59,13 @@ Synthesized from Don Norman (*The Design of Everyday Things*), Celia Hodent (*Th
 - **Current Version & MSRV**: `v1.0.1` (`v1.1` desktop + QA/perf governance ready on `main`), Rust `1.87+` (`wasm32-unknown-unknown` target for `web/wasm/`).
 - **Zero Real Config Pollution**: Tests, Monkey fuzzers, perf benchmarks, and GUI QA MUST NEVER mutate the user's real OS data directory (`~/Library/Application Support/logic-wood-puzzle/`). Always use `MetaState::with_data_dir(None)` or isolated temporary `HOME` directories.
 
-### 4.1 Mandatory Regression Test Rule (No Fix Without Regression Test)
+### 4.1 Mandatory Regression Test Rule & Test Lifecycle (No Fix Without Regression Test)
 - **Every bug fix, defect patch, or edge-case fix MUST ship with at least 1 automated regression test** reproducing the exact root cause (`// Regression: <root cause>`) — in `src/` (`cargo test` / `proptest`), `web/wasm/` (`cargo test --manifest-path web/wasm/Cargo.toml`), or `scripts/web-e2e.py`.
 - A bug found in manual QA, Monkey testing, or user feedback is by definition a test-coverage gap: never patch production code alone without closing the test gap.
+- **Test Lifecycle & Retirement (No Zombie Tests)**:
+  - **Feature evolved / behavior intentionally changed**: update or replace the affected regression test in the *same PR* to assert the new contract.
+  - **Feature removed / deprecated**: delete obsolete regression tests in the *same PR* that removes the feature, noting the retired feature in the commit message (tests protect live invariants, never dead code).
+  - **Strictly forbidden**: deleting, weakening, or skipping (`#[ignore]` / `test.skip`) a failing regression test merely to silence CI while its underlying feature or invariant is still live.
 - Only pure OS window/pixel rendering defects that cannot be asserted headlessly may omit a unit test — and MUST record the exemption reason plus isolated real GUI/browser screenshot evidence in [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
 
 ### 4.2 Cross-Platform Parity & Anti-Drift Policy (`Desktop src/` ↔ `Web/WASM web/`)
