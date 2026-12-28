@@ -1,7 +1,7 @@
 // 动画和拖拽状态
 
 use super::block::{Block, BlockType};
-use super::board::BoardPos;
+use super::board::{BoardPos, PlacedBlock};
 
 /// 拖拽状态
 #[derive(Clone, Debug)]
@@ -54,6 +54,12 @@ pub enum UndoAction {
         block_id: usize,
         block: Block,
         origin: BoardPos,
+    },
+    /// 重置底盘前快照（支持一键撤销误重置，P5）
+    Reset {
+        before_placed: Vec<PlacedBlock>,
+        before_tray: Vec<(usize, Block)>,
+        after_tray: Vec<(usize, Block)>,
     },
 }
 

@@ -156,6 +156,47 @@ impl PuzzleApp {
         }
     }
 
+    pub(super) fn handle_soko_line_move(&mut self, dir: Direction, steps: usize) {
+        let start_player = self.sokoban.player;
+        let mut moved_any = false;
+        let mut won = false;
+        for _ in 0..steps {
+            match self.sokoban.move_player(dir) {
+                MoveOutcome::Moved | MoveOutcome::Pushed => {
+                    moved_any = true;
+                }
+                MoveOutcome::Won => {
+                    moved_any = true;
+                    won = true;
+                    break;
+                }
+                MoveOutcome::Blocked => break,
+            }
+        }
+        if moved_any {
+            // Interpolate smoothly across the full walked segment (P4).
+            if let Some(ref mut anim) = self.sokoban.slide_anim {
+                anim.player_from = start_player;
+                anim.progress = 0.0;
+            }
+            if won {
+                self.complete_sokoban_level();
+            } else if self.meta.sound_enabled {
+                sound::play(SoundEffect::Step);
+            }
+        }
+    }
+
+    pub(super) fn tick_sokoban(&mut self) {
+        if !self.on_home
+            && !self.on_collection
+            && self.active_game == crate::core::GameKind::Sokoban
+            && self.soko_phase == SokoShellPhase::InGame
+        {
+            self.sokoban.tick_slide(1.0 / 60.0);
+        }
+    }
+
     pub(super) fn handle_soko_undo(&mut self) {
         self.sokoban.undo();
     }
@@ -1004,6 +1045,7 @@ pub(super) fn format_soko_deadlock_banner(lang: &Language) -> &'static str {
 pub(super) fn sokoban_message_to_ui(msg: sokoban::SokobanMessage) -> Message {
     match msg {
         sokoban::SokobanMessage::Move(d) | sokoban::SokobanMessage::ClickMove(d) => Message::SokoMove(d),
+        sokoban::SokobanMessage::ClickLineMove(d, steps) => Message::SokoLineMove(d, steps),
         sokoban::SokobanMessage::Undo => Message::SokoUndo,
         sokoban::SokobanMessage::Redo => Message::SokoRedo,
         sokoban::SokobanMessage::Reset => Message::SokoReset,

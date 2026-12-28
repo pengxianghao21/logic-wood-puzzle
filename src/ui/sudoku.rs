@@ -556,23 +556,82 @@ impl PuzzleApp {
         let game_canvas: Canvas<&PuzzleApp, Message> =
             canvas(self as &PuzzleApp).width(Length::Fill).height(Length::Fill);
 
-        // Tactile bottom Wooden Numpad Bar (>= 48px targets for mouse & touch accessibility).
+        // Tactile bottom Wooden Numpad Bar (>= 48px targets) with remaining counts,
+        // completed-digit dimming, and L2 candidate highlighting (P6).
         let dim = self.sudoku.dim();
-        let digit_width = if dim <= 6 { 54.0 } else { 48.0 };
+        let digit_width = if dim <= 6 { 56.0 } else { 50.0 };
         let mut numpad_row = row![].spacing(6).align_y(Alignment::Center);
         for d in 1..=(dim as u8) {
-            let digit_btn = button(
-                container(text(d.to_string()).size(ts.h2).color(p.ink_primary))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .align_x(iced::alignment::Horizontal::Center)
-                    .align_y(iced::alignment::Vertical::Center),
-            )
-            .width(Length::Fixed(digit_width))
-            .height(Length::Fixed(48.0))
-            .padding(2)
-            .style(theme::secondary_button_mat(mat))
-            .on_press(Message::SudokuInputDigit(d));
+            let remaining = self.sudoku.digit_remaining_count(d);
+            let is_complete = remaining == 0;
+            let is_l2_candidate = self.sudoku.hint_level == 2 && self.sudoku.hint_candidates.contains(&d);
+            let digit_color = if is_l2_candidate {
+                p.ink_primary
+            } else if is_complete {
+                p.btn_disabled_ink
+            } else {
+                p.ink_primary
+            };
+            let count_text = if is_complete {
+                "\u{00B7}".to_string()
+            } else {
+                remaining.to_string()
+            };
+            let count_color = if is_l2_candidate {
+                p.accent_gold
+            } else if is_complete {
+                p.accent_sage
+            } else {
+                p.ink_secondary
+            };
+
+            let key_face = column![
+                text(d.to_string()).size(ts.h2 - 2.0).color(digit_color),
+                text(count_text).size(10).color(count_color),
+            ]
+            .spacing(0)
+            .align_x(Alignment::Center);
+
+            let digit_btn = if is_l2_candidate {
+                button(
+                    container(key_face)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center),
+                )
+                .width(Length::Fixed(digit_width))
+                .height(Length::Fixed(52.0))
+                .padding([2, 2])
+                .style(theme::active_pill_button_mat(mat))
+                .on_press(Message::SudokuInputDigit(d))
+            } else if is_complete {
+                button(
+                    container(key_face)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center),
+                )
+                .width(Length::Fixed(digit_width))
+                .height(Length::Fixed(52.0))
+                .padding([2, 2])
+                .style(theme::ghost_button_mat(mat))
+                .on_press(Message::SudokuInputDigit(d))
+            } else {
+                button(
+                    container(key_face)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center),
+                )
+                .width(Length::Fixed(digit_width))
+                .height(Length::Fixed(52.0))
+                .padding([2, 2])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::SudokuInputDigit(d))
+            };
             numpad_row = numpad_row.push(digit_btn);
         }
 

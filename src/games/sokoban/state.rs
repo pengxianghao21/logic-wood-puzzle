@@ -38,9 +38,19 @@ pub enum MoveOutcome {
     Won,
 }
 
+/// Smooth short slide interpolation for the puppet and optional pushed crate (P4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SokobanSlideAnim {
+    pub player_from: (usize, usize),
+    pub player_to: (usize, usize),
+    pub box_move: Option<((usize, usize), (usize, usize))>,
+    /// Normalized animation progress (`0.0..=1.0`, ~110ms duration).
+    pub progress: f32,
+}
+
 /// Reversible record of one player action. `to` is the player's post-move cell;
 /// for a push it doubles as the box's pre-push cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum MoveRecord {
     Walk {
         from: (usize, usize),
@@ -54,6 +64,15 @@ enum MoveRecord {
         box_to: (usize, usize),
         dir: Direction,
         prev_dir: Direction,
+    },
+    /// Snapshot before an in-progress Reset so accidental resets are 1-click Undo recoverable (P5).
+    Reset {
+        before_player: (usize, usize),
+        before_boxes: Vec<(usize, usize)>,
+        before_last_dir: Direction,
+        before_steps: u32,
+        before_hint_count: u32,
+        before_max_hint: Option<HintLevel>,
     },
 }
 
@@ -78,6 +97,8 @@ pub struct SokobanState {
     /// Current escalating hint tier active on this board position (`0..=3`).
     pub hint_level: u8,
     pub status_message: Option<String>,
+    /// Transient smooth movement interpolation between cells (P4).
+    pub slide_anim: Option<SokobanSlideAnim>,
     undo_stack: Vec<MoveRecord>,
     redo_stack: Vec<MoveRecord>,
 }
@@ -100,6 +121,7 @@ impl SokobanState {
             hint_dir: None,
             hint_level: 0,
             status_message: None,
+            slide_anim: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -176,6 +198,12 @@ impl SokobanState {
                 prev_dir,
             };
             self.undo_stack.push(record);
+            self.slide_anim = Some(SokobanSlideAnim {
+                player_from: from,
+                player_to: target,
+                box_move: Some((target, beyond)),
+                progress: 0.0,
+            });
             if self.is_won() {
                 self.phase = SokobanPhase::Won;
                 return MoveOutcome::Won;
@@ -196,11 +224,59 @@ impl SokobanState {
                 dir,
                 prev_dir,
             });
+            self.slide_anim = Some(SokobanSlideAnim {
+                player_from: from,
+                player_to: target,
+                box_move: None,
+                progress: 0.0,
+            });
             MoveOutcome::Moved
         }
     }
 
-    /// Undo the last move. Returns true if something was undone.
+    /// Advance the smooth puppet/crate slide interpolation by `dt_secs` (P4).
+    pub fn tick_slide(&mut self, dt_secs: f32) {
+        if let Some(ref mut anim) = self.slide_anim {
+            anim.progress += dt_secs / 0.11;
+            if anim.progress >= 1.0 {
+                self.slide_anim = None;
+            }
+        }
+    }
+
+    /// Resolve a clicked board cell into `(direction, steps)` for direct manipulation (P2):
+    /// - Distance 1 orthogonal cell: returns `Some((dir, 1))` (walk or box push).
+    /// - Distance `>= 2` along same row or column with an unobstructed floor/goal corridor
+    ///   (no walls and no boxes along the segment): returns `Some((dir, steps))`.
+    pub fn straight_line_walk_steps(&self, target: (usize, usize)) -> Option<(Direction, usize)> {
+        if self.phase == SokobanPhase::Won {
+            return None;
+        }
+        let dr = target.0 as i32 - self.player.0 as i32;
+        let dc = target.1 as i32 - self.player.1 as i32;
+        let (dir, steps) = match (dr, dc) {
+            (d, 0) if d < 0 => (Direction::Up, (-d) as usize),
+            (d, 0) if d > 0 => (Direction::Down, d as usize),
+            (0, d) if d < 0 => (Direction::Left, (-d) as usize),
+            (0, d) if d > 0 => (Direction::Right, d as usize),
+            _ => return None,
+        };
+        if steps == 1 {
+            return Some((dir, 1));
+        }
+        // Multi-step straight walk requires every intermediate and destination tile to be
+        // walkable and box-free so the player never unintentionally pushes boxes far away.
+        let mut cur = self.player;
+        for _ in 0..steps {
+            cur = add_delta(cur, dir.delta());
+            if self.level.is_wall(cur.0, cur.1) || self.boxes.contains(&cur) {
+                return None;
+            }
+        }
+        Some((dir, steps))
+    }
+
+    /// Undo the last move or accidental in-game reset. Returns true if something was undone.
     pub fn undo(&mut self) -> bool {
         let Some(record) = self.undo_stack.pop() else {
             return false;
@@ -208,15 +284,17 @@ impl SokobanState {
         if self.phase == SokobanPhase::Won {
             self.phase = SokobanPhase::Playing;
         }
-        match record {
+        self.slide_anim = None;
+        match &record {
             MoveRecord::Walk {
                 from,
                 to: _,
                 dir: _,
                 prev_dir,
             } => {
-                self.player = from;
-                self.last_dir = prev_dir;
+                self.player = *from;
+                self.last_dir = *prev_dir;
+                self.steps = self.steps.saturating_sub(1);
             }
             MoveRecord::Push {
                 from,
@@ -225,32 +303,49 @@ impl SokobanState {
                 dir: _,
                 prev_dir,
             } => {
-                self.player = from;
-                self.last_dir = prev_dir;
-                self.boxes.remove(&box_to);
-                self.boxes.insert(to);
+                self.player = *from;
+                self.last_dir = *prev_dir;
+                self.boxes.remove(box_to);
+                self.boxes.insert(*to);
+                self.steps = self.steps.saturating_sub(1);
+            }
+            MoveRecord::Reset {
+                before_player,
+                before_boxes,
+                before_last_dir,
+                before_steps,
+                before_hint_count,
+                before_max_hint,
+            } => {
+                self.player = *before_player;
+                self.boxes = before_boxes.iter().copied().collect();
+                self.last_dir = *before_last_dir;
+                self.steps = *before_steps;
+                self.hint_count = *before_hint_count;
+                self.max_hint_used = *before_max_hint;
             }
         }
-        self.steps = self.steps.saturating_sub(1);
         self.redo_stack.push(record);
         self.clear_active_hint();
         true
     }
 
-    /// Redo the last undone move. Returns true if something was redone.
+    /// Redo the last undone move or reset. Returns true if something was redone.
     pub fn redo(&mut self) -> bool {
         let Some(record) = self.redo_stack.pop() else {
             return false;
         };
-        match record {
+        self.slide_anim = None;
+        match &record {
             MoveRecord::Walk {
                 from: _,
                 to,
                 dir,
                 prev_dir: _,
             } => {
-                self.player = to;
-                self.last_dir = dir;
+                self.player = *to;
+                self.last_dir = *dir;
+                self.steps += 1;
             }
             MoveRecord::Push {
                 from: _,
@@ -259,13 +354,21 @@ impl SokobanState {
                 dir,
                 prev_dir: _,
             } => {
-                self.player = to;
-                self.last_dir = dir;
-                self.boxes.remove(&to);
-                self.boxes.insert(box_to);
+                self.player = *to;
+                self.last_dir = *dir;
+                self.boxes.remove(to);
+                self.boxes.insert(*box_to);
+                self.steps += 1;
+            }
+            MoveRecord::Reset { .. } => {
+                self.boxes = self.level.boxes.iter().copied().collect();
+                self.player = self.level.player;
+                self.last_dir = Direction::Down;
+                self.steps = 0;
+                self.hint_count = 0;
+                self.max_hint_used = None;
             }
         }
-        self.steps += 1;
         self.undo_stack.push(record);
         self.clear_active_hint();
         if self.is_won() {
@@ -274,18 +377,39 @@ impl SokobanState {
         true
     }
 
-    /// Reset to the level's initial positions. Clears undo/redo stacks, active
-    /// hint highlights, `hint_count`, and `max_hint_used`.
+    /// Reset to the level's initial positions. When resetting mid-game (`Playing` with
+    /// progress), pushes a pre-reset snapshot onto `undo_stack` so accidental resets are
+    /// 1-click Undo recoverable (P5). Replaying from `Won` starts cleanly with empty stacks.
     pub fn reset(&mut self) {
-        self.boxes = self.level.boxes.iter().copied().collect();
+        let initial_boxes: HashSet<(usize, usize)> = self.level.boxes.iter().copied().collect();
+        let recoverable = self.phase == SokobanPhase::Playing
+            && (self.steps > 0 || self.player != self.level.player || self.boxes != initial_boxes);
+
+        if recoverable {
+            let mut before_boxes: Vec<(usize, usize)> = self.boxes.iter().copied().collect();
+            before_boxes.sort_unstable();
+            self.undo_stack.push(MoveRecord::Reset {
+                before_player: self.player,
+                before_boxes,
+                before_last_dir: self.last_dir,
+                before_steps: self.steps,
+                before_hint_count: self.hint_count,
+                before_max_hint: self.max_hint_used,
+            });
+            self.redo_stack.clear();
+        } else {
+            self.undo_stack.clear();
+            self.redo_stack.clear();
+        }
+
+        self.boxes = initial_boxes;
         self.player = self.level.player;
         self.last_dir = Direction::Down;
         self.steps = 0;
         self.phase = SokobanPhase::Playing;
         self.hint_count = 0;
         self.max_hint_used = None;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
+        self.slide_anim = None;
         self.clear_active_hint();
     }
 
@@ -556,6 +680,47 @@ mod tests {
         assert_eq!(s.steps, 0);
         assert_eq!(s.phase, SokobanPhase::Playing);
         assert!(!s.can_undo() && !s.can_redo());
+    }
+
+    #[test]
+    fn reset_mid_game_is_undo_and_redo_recoverable() {
+        let mut s = intro1();
+        assert_eq!(s.move_player(Direction::Right), MoveOutcome::Moved);
+        assert_eq!(s.move_player(Direction::Up), MoveOutcome::Moved);
+        assert_eq!(s.phase, SokobanPhase::Playing);
+        let saved_player = s.player;
+        let saved_boxes = s.boxes.clone();
+        let saved_steps = s.steps;
+
+        s.reset();
+        assert_eq!(s.player, s.level.player);
+        assert_eq!(s.steps, 0);
+        assert!(s.can_undo(), "mid-game Reset must push a recoverable snapshot (P5)");
+
+        // 1-click Undo recovers exact pre-reset board & step count.
+        assert!(s.undo());
+        assert_eq!(s.player, saved_player);
+        assert_eq!(s.boxes, saved_boxes);
+        assert_eq!(s.steps, saved_steps);
+
+        // Redo reapplies Reset cleanly.
+        assert!(s.redo());
+        assert_eq!(s.player, s.level.player);
+        assert_eq!(s.steps, 0);
+    }
+
+    #[test]
+    fn straight_line_walk_steps_checks_clear_corridors() {
+        let xsb = ["#######", "#@   .#", "#  $  #", "#######"].join("\n");
+        let lvl = parse_xsb("corridor", "Corridor", Difficulty::Intro, &xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        // Player at (1,1): (1,2) is distance 1, (1,4) is 3 clear floor steps right.
+        assert_eq!(s.straight_line_walk_steps((1, 2)), Some((Direction::Right, 1)));
+        assert_eq!(s.straight_line_walk_steps((1, 4)), Some((Direction::Right, 3)));
+        // Wall at (1,6) blocked.
+        assert_eq!(s.straight_line_walk_steps((1, 6)), None);
+        // Diagonal (2,2) ignored.
+        assert_eq!(s.straight_line_walk_steps((2, 2)), None);
     }
 
     #[test]

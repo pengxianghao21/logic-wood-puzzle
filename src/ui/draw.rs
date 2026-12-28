@@ -94,40 +94,74 @@ impl CanvasTarget for canvas::Frame {
 
 // === Geometric Helpers ===
 
-/// Build a smooth Bezier-rounded rectangle path (`radius` safely clamped to half min-extent).
-fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> canvas::Path {
+/// Build a smooth Bezier-rounded rectangle path with independent per-corner radii.
+#[allow(clippy::too_many_arguments)]
+fn rounded_rect_corners_path(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r_tl: f32,
+    r_tr: f32,
+    r_br: f32,
+    r_bl: f32,
+) -> canvas::Path {
     let w = w.max(0.0);
     let h = h.max(0.0);
-    let r = radius.clamp(0.0, (w * 0.5).min(h * 0.5));
-    let k = r * 0.552_284_8;
+    let max_r = (w * 0.5).min(h * 0.5);
+    let tl = r_tl.clamp(0.0, max_r);
+    let tr = r_tr.clamp(0.0, max_r);
+    let br = r_br.clamp(0.0, max_r);
+    let bl = r_bl.clamp(0.0, max_r);
+    if tl <= 0.01 && tr <= 0.01 && br <= 0.01 && bl <= 0.01 {
+        return canvas::Path::rectangle(Point::new(x, y), Size::new(w, h));
+    }
+    const KAPPA: f32 = 0.552_284_8;
     canvas::Path::new(|b| {
-        if r <= 0.01 {
-            b.rectangle(Point::new(x, y), Size::new(w, h));
-            return;
+        b.move_to(Point::new(x + tl, y));
+        b.line_to(Point::new(x + w - tr, y));
+        if tr > 0.01 {
+            let k = tr * KAPPA;
+            b.bezier_curve_to(
+                Point::new(x + w - tr + k, y),
+                Point::new(x + w, y + tr - k),
+                Point::new(x + w, y + tr),
+            );
         }
-        b.move_to(Point::new(x + r, y));
-        b.line_to(Point::new(x + w - r, y));
-        b.bezier_curve_to(
-            Point::new(x + w - r + k, y),
-            Point::new(x + w, y + r - k),
-            Point::new(x + w, y + r),
-        );
-        b.line_to(Point::new(x + w, y + h - r));
-        b.bezier_curve_to(
-            Point::new(x + w, y + h - r + k),
-            Point::new(x + w - r + k, y + h),
-            Point::new(x + w - r, y + h),
-        );
-        b.line_to(Point::new(x + r, y + h));
-        b.bezier_curve_to(
-            Point::new(x + r - k, y + h),
-            Point::new(x, y + h - r + k),
-            Point::new(x, y + h - r),
-        );
-        b.line_to(Point::new(x, y + r));
-        b.bezier_curve_to(Point::new(x, y + r - k), Point::new(x + r - k, y), Point::new(x + r, y));
+        b.line_to(Point::new(x + w, y + h - br));
+        if br > 0.01 {
+            let k = br * KAPPA;
+            b.bezier_curve_to(
+                Point::new(x + w, y + h - br + k),
+                Point::new(x + w - br + k, y + h),
+                Point::new(x + w - br, y + h),
+            );
+        }
+        b.line_to(Point::new(x + bl, y + h));
+        if bl > 0.01 {
+            let k = bl * KAPPA;
+            b.bezier_curve_to(
+                Point::new(x + bl - k, y + h),
+                Point::new(x, y + h - bl + k),
+                Point::new(x, y + h - bl),
+            );
+        }
+        b.line_to(Point::new(x, y + tl));
+        if tl > 0.01 {
+            let k = tl * KAPPA;
+            b.bezier_curve_to(
+                Point::new(x, y + tl - k),
+                Point::new(x + tl - k, y),
+                Point::new(x + tl, y),
+            );
+        }
         b.close();
     })
+}
+
+/// Build a smooth Bezier-rounded rectangle path (`radius` safely clamped to half min-extent).
+fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> canvas::Path {
+    rounded_rect_corners_path(x, y, w, h, radius, radius, radius, radius)
 }
 
 /// Build an axis-aligned ellipse path centered at `(cx, cy)` with radii `(rx, ry)`.
@@ -593,57 +627,155 @@ pub fn draw_wood_panel(frame: &mut canvas::Frame, x: f32, y: f32, w: f32, h: f32
 
 // === Matte Morandi Wooden Block Cell ===
 
-/// Internal zero-allocation wood cell renderer.
-fn draw_wood_cell_impl<F: CanvasTarget>(
+/// Adjacent same-piece edge connectivity flags (P3 Gestalt fusion + outer recessed seams).
+#[derive(Clone, Copy, Debug, Default)]
+struct CellJoins {
+    top: bool,
+    right: bool,
+    bottom: bool,
+    left: bool,
+}
+
+fn board_cell_joins(board: &Board, r: usize, c: usize, block_id: usize) -> CellJoins {
+    CellJoins {
+        top: r > 0 && board.grid[r - 1][c] == Some(block_id),
+        bottom: r + 1 < board.rows && board.grid[r + 1][c] == Some(block_id),
+        left: c > 0 && board.grid[r][c - 1] == Some(block_id),
+        right: c + 1 < board.active_cols && board.grid[r][c + 1] == Some(block_id),
+    }
+}
+
+fn block_cell_joins(cells: &[(i8, i8)], r: i8, c: i8) -> CellJoins {
+    CellJoins {
+        top: cells.contains(&(r - 1, c)),
+        bottom: cells.contains(&(r + 1, c)),
+        left: cells.contains(&(r, c - 1)),
+        right: cells.contains(&(r, c + 1)),
+    }
+}
+
+/// Internal zero-allocation wood cell renderer with optional intra-piece edge fusion (P3).
+fn draw_wood_cell_joined_impl<F: CanvasTarget>(
     frame: &mut F,
     x: f32,
     y: f32,
     size: f32,
     base_color: Color,
     texture_sig: TextureSig,
+    joins: CellJoins,
 ) {
-    let inset = (size * 0.045).clamp(1.0, 2.2);
-    let ix = x + inset;
-    let iy = y + inset;
-    let is = (size - inset * 2.0).max(4.0);
+    let outer_inset = (size * 0.048).clamp(1.1, 2.3);
+    let fuse_overlap = -0.35_f32;
+    let il = if joins.left { fuse_overlap } else { outer_inset };
+    let ir = if joins.right { fuse_overlap } else { outer_inset };
+    let it = if joins.top { fuse_overlap } else { outer_inset };
+    let ib = if joins.bottom { fuse_overlap } else { outer_inset };
+    let ix = x + il;
+    let iy = y + it;
+    let iw = (size - il - ir).max(4.0);
+    let ih = (size - it - ib).max(4.0);
+    let is = (size - outer_inset * 2.0).max(4.0);
     let radius = (is * 0.16).clamp(2.5, 6.5);
+    let r_tl = if joins.top || joins.left { 0.0 } else { radius };
+    let r_tr = if joins.top || joins.right { 0.0 } else { radius };
+    let r_br = if joins.bottom || joins.right { 0.0 } else { radius };
+    let r_bl = if joins.bottom || joins.left { 0.0 } else { radius };
     let depth = (size * 0.04).clamp(1.0, 2.2);
 
-    // Subtle bottom depth lip (gives each block tactile wooden thickness).
-    let edge_dark = darken(base_color, 0.28);
-    frame.fill(&rounded_rect_path(ix, iy + depth, is, is, radius), edge_dark);
+    // Subtle bottom depth lip on exposed bottom edges (gives each block tactile wooden thickness).
+    if !joins.bottom {
+        let edge_dark = darken(base_color, 0.28);
+        frame.fill(
+            &rounded_rect_corners_path(ix, iy + depth, iw, ih, r_tl, r_tr, r_br, r_bl),
+            edge_dark,
+        );
+    }
 
     // Main matte wood stain body.
-    let body_path = rounded_rect_path(ix, iy, is, is, radius);
+    let body_path = rounded_rect_corners_path(ix, iy, iw, ih, r_tl, r_tr, r_br, r_bl);
     frame.fill(&body_path, base_color);
 
-    // Soft top-left matte light bevel (delicate chamfer, never a harsh 55%/45% bar).
+    // Soft top-left matte light bevel on outer exposed faces only.
     let hl_stroke = canvas::Stroke::default()
         .with_color(with_alpha(lighten(base_color, 0.34), 0.58 * base_color.a))
         .with_width((size * 0.042).clamp(1.1, 2.0))
         .with_line_cap(canvas::LineCap::Round);
-    let r_pad = radius * 0.85;
-    if is > r_pad * 2.2 {
-        frame.stroke(
-            &canvas::Path::line(Point::new(ix + r_pad, iy + 1.2), Point::new(ix + is - r_pad, iy + 1.2)),
-            hl_stroke,
-        );
-        frame.stroke(
-            &canvas::Path::line(Point::new(ix + 1.2, iy + r_pad), Point::new(ix + 1.2, iy + is - r_pad)),
-            canvas::Stroke::default()
-                .with_color(with_alpha(lighten(base_color, 0.26), 0.42 * base_color.a))
-                .with_width((size * 0.032).clamp(1.0, 1.6))
-                .with_line_cap(canvas::LineCap::Round),
-        );
+    if !joins.top {
+        let x0 = ix + r_tl * 0.85;
+        let x1 = ix + iw - r_tr * 0.85;
+        if x1 > x0 + 2.0 {
+            frame.stroke(
+                &canvas::Path::line(Point::new(x0, iy + 1.2), Point::new(x1, iy + 1.2)),
+                hl_stroke,
+            );
+        }
+    }
+    if !joins.left {
+        let y0 = iy + r_tl * 0.85;
+        let y1 = iy + ih - r_bl * 0.85;
+        if y1 > y0 + 2.0 {
+            frame.stroke(
+                &canvas::Path::line(Point::new(ix + 1.2, y0), Point::new(ix + 1.2, y1)),
+                canvas::Stroke::default()
+                    .with_color(with_alpha(lighten(base_color, 0.26), 0.42 * base_color.a))
+                    .with_width((size * 0.032).clamp(1.0, 1.6))
+                    .with_line_cap(canvas::LineCap::Round),
+            );
+        }
     }
 
-    // Crisp matte joinery border around the rounded cell.
-    frame.stroke(
-        &body_path,
-        canvas::Stroke::default()
-            .with_color(with_alpha(darken(base_color, 0.26), 0.72 * base_color.a))
-            .with_width(1.1),
-    );
+    // Crisp matte joinery border along exposed outer perimeter edges only (fuses internal seams).
+    let border_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(darken(base_color, 0.30), 0.78 * base_color.a))
+        .with_width(1.15)
+        .with_line_cap(canvas::LineCap::Round);
+    if !joins.top && !joins.right && !joins.bottom && !joins.left {
+        frame.stroke(&body_path, border_stroke);
+    } else {
+        if !joins.top {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(ix + r_tl * 0.5, iy + 0.55),
+                    Point::new(ix + iw - r_tr * 0.5, iy + 0.55),
+                ),
+                border_stroke,
+            );
+        }
+        if !joins.bottom {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(ix + r_bl * 0.5, iy + ih - 0.55),
+                    Point::new(ix + iw - r_br * 0.5, iy + ih - 0.55),
+                ),
+                border_stroke,
+            );
+        }
+        if !joins.left {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(ix + 0.55, iy + r_tl * 0.5),
+                    Point::new(ix + 0.55, iy + ih - r_bl * 0.5),
+                ),
+                border_stroke,
+            );
+        }
+        if !joins.right {
+            frame.stroke(
+                &canvas::Path::line(
+                    Point::new(ix + iw - 0.55, iy + r_tr * 0.5),
+                    Point::new(ix + iw - 0.55, iy + ih - r_br * 0.5),
+                ),
+                border_stroke,
+            );
+        }
+    }
+
+    // Anchor decorative wood grain & tactile marks to cell-centered coordinates so fused
+    // cells keep consistent texture spacing.
+    let gx = x + outer_inset;
+    let gy = y + outer_inset;
+    let ix = gx;
+    let iy = gy;
 
     // Delicate organic wood grain fibers (direction encodes `texture_sig.grain`).
     let grain_warm = canvas::Stroke::default()
@@ -749,6 +881,18 @@ fn draw_wood_cell_impl<F: CanvasTarget>(
             }
         }
     }
+}
+
+/// Internal single-cell matte wood renderer (isolated cell with all 4 outer seams).
+fn draw_wood_cell_impl<F: CanvasTarget>(
+    frame: &mut F,
+    x: f32,
+    y: f32,
+    size: f32,
+    base_color: Color,
+    texture_sig: TextureSig,
+) {
+    draw_wood_cell_joined_impl(frame, x, y, size, base_color, texture_sig, CellJoins::default());
 }
 
 /// Rounded matte wood block cell with top-left chamfer highlight, subtle bottom depth edge,
@@ -992,7 +1136,9 @@ fn draw_tiling_scene_impl<F: CanvasTarget>(
         }
 
         draw_tray_impl(frame, board, tray_blocks, hint, tray_label, tray_x, selected_block, mat);
-        draw_drag_preview_impl(frame, board, dragging, mat);
+        let selected_tray_block =
+            selected_block.and_then(|sid| tray_blocks.iter().find(|(bid, _)| *bid == sid).map(|(_, blk)| blk));
+        draw_drag_preview_impl(frame, board, dragging, state.hover_pos, selected_tray_block, mat);
         draw_win_feedback_impl(frame, board, win_anim, mat);
     });
 
@@ -1207,7 +1353,16 @@ fn draw_board_cells_impl<F: CanvasTarget>(frame: &mut F, board: &Board, mat: Des
                 Some(block_id) => {
                     if let Some(pb) = board.placed_blocks.iter().find(|pb| pb.block_id == block_id) {
                         let color = morandi_block_color(pb.block.block_type);
-                        draw_wood_cell_impl(frame, x, y, CELL_SIZE, color, Block::texture_sig(pb.block.block_type));
+                        let joins = board_cell_joins(board, r, c, block_id);
+                        draw_wood_cell_joined_impl(
+                            frame,
+                            x,
+                            y,
+                            CELL_SIZE,
+                            color,
+                            Block::texture_sig(pb.block.block_type),
+                            joins,
+                        );
                     }
                 }
                 None => {
@@ -1266,6 +1421,10 @@ fn draw_grid_lines_impl<F: CanvasTarget>(frame: &mut F, board: &Board, mat: Desk
             if board.is_blocked(r - 1, c) || board.is_blocked(r, c) {
                 continue;
             }
+            // Skip internal dividers inside the same placed polyomino (P3 Gestalt continuity).
+            if board.grid[r - 1][c].is_some() && board.grid[r - 1][c] == board.grid[r][c] {
+                continue;
+            }
             let x0 = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
             frame.stroke(
                 &canvas::Path::line(Point::new(x0, y), Point::new(x0 + CELL_SIZE, y)),
@@ -1278,6 +1437,9 @@ fn draw_grid_lines_impl<F: CanvasTarget>(frame: &mut F, board: &Board, mat: Desk
         let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
         for r in 0..board.rows {
             if board.is_blocked(r, c - 1) || board.is_blocked(r, c) {
+                continue;
+            }
+            if board.grid[r][c - 1].is_some() && board.grid[r][c - 1] == board.grid[r][c] {
                 continue;
             }
             let y0 = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
@@ -1391,38 +1553,86 @@ pub fn draw_hint_highlight(frame: &mut canvas::Frame, hint: &HintHighlight) {
     draw_hint_highlight_themed(frame, hint, ThemeMode::Sunlit);
 }
 
-/// Internal board snap preview and dragged matte Morandi block following cursor.
+/// Draw a clamped board snap silhouette with explicit terracotta `×` collision markers (P3).
+fn draw_snap_silhouette_impl<F: CanvasTarget>(
+    frame: &mut F,
+    board: &Board,
+    block: &Block,
+    origin: crate::games::tiling::BoardPos,
+    valid: bool,
+    mat: DesktopMaterial,
+) {
+    let p = palette_for_material(mat);
+    let base_color = morandi_block_color(block.block_type);
+    let valid_fill = with_alpha(base_color, 0.36);
+    let valid_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(p.accent_sage, 0.88))
+        .with_width(1.9);
+    let invalid_clear_fill = with_alpha(p.accent_alert, 0.18);
+    let invalid_hit_fill = with_alpha(p.accent_alert, 0.36);
+    let invalid_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(p.accent_alert, 0.86))
+        .with_width(1.9);
+    let cross_stroke = canvas::Stroke::default()
+        .with_color(with_alpha(p.accent_alert, 0.96))
+        .with_width(2.4)
+        .with_line_cap(canvas::LineCap::Round);
+
+    for &(dr, dc) in &block.cells {
+        let r = origin.row as i32 + dr as i32;
+        let c = origin.col as i32 + dc as i32;
+        if r < 0 || c < 0 || r >= board.rows as i32 || c >= board.active_cols as i32 {
+            continue;
+        }
+        let (ru, cu) = (r as usize, c as usize);
+        let x = BOARD_OFFSET_X + cu as f32 * CELL_SIZE;
+        let y = BOARD_OFFSET_Y + ru as f32 * CELL_SIZE;
+        let cell = rounded_rect_path(x + 2.0, y + 2.0, CELL_SIZE - 4.0, CELL_SIZE - 4.0, 5.5);
+        if valid {
+            frame.fill(&cell, valid_fill);
+            frame.stroke(&cell, valid_stroke);
+        } else {
+            let collides = board.is_blocked(ru, cu) || board.grid[ru][cu].is_some();
+            frame.fill(&cell, if collides { invalid_hit_fill } else { invalid_clear_fill });
+            frame.stroke(&cell, invalid_stroke);
+            if collides {
+                let m = CELL_SIZE * 0.28;
+                frame.stroke(
+                    &canvas::Path::line(
+                        Point::new(x + m, y + m),
+                        Point::new(x + CELL_SIZE - m, y + CELL_SIZE - m),
+                    ),
+                    cross_stroke,
+                );
+                frame.stroke(
+                    &canvas::Path::line(
+                        Point::new(x + CELL_SIZE - m, y + m),
+                        Point::new(x + m, y + CELL_SIZE - m),
+                    ),
+                    cross_stroke,
+                );
+            }
+        }
+    }
+}
+
+/// Internal board snap preview (active drag OR selected-piece board hover) and dragged matte
+/// Morandi block following cursor.
 fn draw_drag_preview_impl<F: CanvasTarget>(
     frame: &mut F,
     board: &Board,
     dragging: Option<&DragState>,
+    hover_pos: Option<(f32, f32)>,
+    selected_tray_block: Option<&Block>,
     mat: DesktopMaterial,
 ) {
-    let p = palette_for_material(mat);
     if let Some(drag) = dragging {
         if let Some(snap) = drag.snap_pos {
             let valid = board.is_valid_placement(&drag.block, snap);
-            let (preview_fill, preview_border) = if valid {
-                let base = morandi_block_color(drag.block.block_type);
-                (with_alpha(base, 0.36), with_alpha(p.accent_sage, 0.85))
-            } else {
-                (with_alpha(p.accent_alert, 0.28), with_alpha(p.accent_alert, 0.82))
-            };
-            let stroke = canvas::Stroke::default().with_color(preview_border).with_width(1.8);
-            for &(dr, dc) in &drag.block.cells {
-                let r = snap.row as i8 + dr;
-                let c = snap.col as i8 + dc;
-                if r >= 0 && c >= 0 {
-                    let x = BOARD_OFFSET_X + c as f32 * CELL_SIZE;
-                    let y = BOARD_OFFSET_Y + r as f32 * CELL_SIZE;
-                    let cell = rounded_rect_path(x + 2.0, y + 2.0, CELL_SIZE - 4.0, CELL_SIZE - 4.0, 5.5);
-                    frame.fill(&cell, preview_fill);
-                    frame.stroke(&cell, stroke);
-                }
-            }
+            draw_snap_silhouette_impl(frame, board, &drag.block, snap, valid, mat);
         }
 
-        // Lifted wooden block following cursor with deeper soft tabletop shadow.
+        // Lifted wooden block following cursor with deeper soft tabletop shadow and fused joins.
         let block_color = morandi_block_color(drag.block.block_type);
         let drag_color = with_alpha(block_color, 0.90);
         let min_r = drag.block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
@@ -1443,17 +1653,25 @@ fn draw_drag_preview_impl<F: CanvasTarget>(
                 shadow_color,
             );
         }
+        let sig = Block::texture_sig(drag.block.block_type);
         for &(dr, dc) in &drag.block.cells {
             let x = base_x + (dc as f32 - min_c) * CELL_SIZE;
             let y = base_y + (dr as f32 - min_r) * CELL_SIZE;
-            draw_wood_cell_impl(
-                frame,
-                x,
-                y,
-                CELL_SIZE,
-                drag_color,
-                Block::texture_sig(drag.block.block_type),
-            );
+            let joins = block_cell_joins(&drag.block.cells, dr, dc);
+            draw_wood_cell_joined_impl(frame, x, y, CELL_SIZE, drag_color, sig, joins);
+        }
+    } else if let (Some(block), Some((hx, hy))) = (selected_tray_block, hover_pos) {
+        let bx = hx - BOARD_OFFSET_X;
+        let by = hy - BOARD_OFFSET_Y;
+        let board_w = board.active_cols as f32 * CELL_SIZE;
+        let board_h = board.rows as f32 * CELL_SIZE;
+        if bx >= 0.0 && by >= 0.0 && bx < board_w && by < board_h {
+            let tc = (bx / CELL_SIZE) as usize;
+            let tr = (by / CELL_SIZE) as usize;
+            if tr < board.rows && tc < board.active_cols {
+                let snap = board.resolve_magnetic_snap(block, tr, tc, true);
+                draw_snap_silhouette_impl(frame, board, block, snap.origin, snap.valid, mat);
+            }
         }
     }
 }
@@ -1464,6 +1682,8 @@ pub fn draw_drag_preview_themed(frame: &mut canvas::Frame, tiling: &TilingState,
         frame,
         &tiling.board,
         tiling.dragging.as_ref(),
+        None,
+        None,
         material_for_theme_mode(mode),
     );
 }
@@ -1585,7 +1805,8 @@ fn draw_tray_impl<F: CanvasTarget>(
             for &(r, c) in &block.cells {
                 let x = bx + c as f32 * TRAY_CELL_SIZE;
                 let y = by + r as f32 * TRAY_CELL_SIZE;
-                draw_wood_cell_impl(frame, x, y, TRAY_CELL_SIZE, color, sig);
+                let joins = block_cell_joins(&block.cells, r, c);
+                draw_wood_cell_joined_impl(frame, x, y, TRAY_CELL_SIZE, color, sig, joins);
             }
 
             if Some(*id) == dir_target {
@@ -3066,20 +3287,39 @@ fn draw_sokoban_board_impl<F: CanvasTarget>(
         }
     }
 
-    // Layer 2: Cross-braced wooden crates (settled sage-gold on goals, terracotta on deadlock).
+    // Layer 2: Cross-braced wooden crates (settled sage-gold on goals, terracotta on deadlock),
+    // smoothly interpolated during active slide animation (P4).
+    let slide_t = state.slide_anim.map(|a| {
+        let u = a.progress.clamp(0.0, 1.0);
+        1.0 - (1.0 - u) * (1.0 - u)
+    });
     let deadlocked = state.deadlocked_boxes();
     for &(br, bc) in &state.boxes {
-        let x = ox + bc as f32 * cs;
-        let y = oy + br as f32 * cs;
+        let (draw_r, draw_c) = match (state.slide_anim.and_then(|a| a.box_move), slide_t) {
+            (Some(((fr, fc), (tr, tc))), Some(t)) if (br, bc) == (tr, tc) => (
+                fr as f32 + (tr as f32 - fr as f32) * t,
+                fc as f32 + (tc as f32 - fc as f32) * t,
+            ),
+            _ => (br as f32, bc as f32),
+        };
+        let x = ox + draw_c * cs;
+        let y = oy + draw_r * cs;
         let on_goal = lvl.is_goal(br, bc);
         let is_deadlocked = deadlocked.contains(&(br, bc));
         draw_sokoban_crate(frame, x, y, cs, on_goal, is_deadlocked, mat);
     }
 
-    // Layer 3: Adorable carved wooden puppet craftsman facing `facing` (defaulting to `state.last_dir`).
+    // Layer 3: Adorable carved wooden puppet craftsman facing `facing` (smoothly interpolated, P4).
     let (pr, pc) = state.player;
-    let px = ox + pc as f32 * cs;
-    let py = oy + pr as f32 * cs;
+    let (p_draw_r, p_draw_c) = match (state.slide_anim, slide_t) {
+        (Some(anim), Some(t)) if anim.player_to == (pr, pc) => (
+            anim.player_from.0 as f32 + (pr as f32 - anim.player_from.0 as f32) * t,
+            anim.player_from.1 as f32 + (pc as f32 - anim.player_from.1 as f32) * t,
+        ),
+        _ => (pr as f32, pc as f32),
+    };
+    let px = ox + p_draw_c * cs;
+    let py = oy + p_draw_r * cs;
     let effective_facing = Some(facing.unwrap_or(state.last_dir));
     draw_sokoban_puppet(frame, px, py, cs, effective_facing, mat);
 
@@ -3125,30 +3365,33 @@ fn draw_sokoban_board_impl<F: CanvasTarget>(
         }
     }
 
-    // Layer 5: Subtle hover highlight (stronger warm gold ring on adjacent click-to-move cell).
+    // Layer 5: Actionable hover highlight (only highlight cells reachable by 1-step click
+    // or clear straight-line walk — zero false affordance on blocked/diagonal cells, P2/P5).
     if let Some((hr, hc)) = hover_cell {
         if hr < lvl.height && hc < lvl.width && !lvl.is_wall(hr, hc) {
-            let hx = ox + hc as f32 * cs;
-            let hy = oy + hr as f32 * cs;
-            let adjacent = is_orthogonally_adjacent(state.player, (hr, hc));
-            let fill = if adjacent {
-                with_alpha(p.accent_gold, 0.22)
-            } else {
-                with_alpha(p.ink_primary, 0.08)
-            };
-            let border_color = if adjacent {
-                with_alpha(p.accent_gold, 0.85)
-            } else {
-                with_alpha(p.ink_secondary, 0.35)
-            };
-            let cell_rect = rounded_rect_path(hx + 2.0, hy + 2.0, cs - 4.0, cs - 4.0, hint_rad * 0.8);
-            frame.fill(&cell_rect, fill);
-            frame.stroke(
-                &cell_rect,
-                canvas::Stroke::default()
-                    .with_color(border_color)
-                    .with_width(if adjacent { 2.2 } else { 1.2 }),
-            );
+            if let Some((_, steps)) = state.straight_line_walk_steps((hr, hc)) {
+                let hx = ox + hc as f32 * cs;
+                let hy = oy + hr as f32 * cs;
+                let adjacent = steps == 1;
+                let fill = if adjacent {
+                    with_alpha(p.accent_gold, 0.22)
+                } else {
+                    with_alpha(p.accent_gold, 0.13)
+                };
+                let border_color = if adjacent {
+                    with_alpha(p.accent_gold, 0.85)
+                } else {
+                    with_alpha(p.accent_gold, 0.52)
+                };
+                let cell_rect = rounded_rect_path(hx + 2.0, hy + 2.0, cs - 4.0, cs - 4.0, hint_rad * 0.8);
+                frame.fill(&cell_rect, fill);
+                frame.stroke(
+                    &cell_rect,
+                    canvas::Stroke::default()
+                        .with_color(border_color)
+                        .with_width(if adjacent { 2.2 } else { 1.5 }),
+                );
+            }
         }
     }
 
@@ -3769,16 +4012,19 @@ mod tests {
             pattern_id: 3,
             state: CardState::FaceDown,
             matched_by: None,
+            flip_anim: 0.0,
         };
         let up = Card {
             pattern_id: 3,
             state: CardState::FaceUp,
             matched_by: None,
+            flip_anim: 0.0,
         };
         let matched = Card {
             pattern_id: 3,
             state: CardState::Matched,
             matched_by: None,
+            flip_anim: 0.0,
         };
         assert!(should_reveal_memory_card(&down, 4, Some(4)));
         assert!(!should_reveal_memory_card(&down, 4, Some(5)));
@@ -3939,6 +4185,7 @@ mod tests {
             invalid_flash_remaining: 8,
             invalid_cells: vec![(0, 1), (0, 2)],
             hover_pos: None,
+            wheel_accum: 0.0,
         };
         let starter_guide = [(0, 0), (0, 1), (1, 0), (2, 2)]; // Includes blocked cells (0,0) and (2,2).
 

@@ -22,6 +22,7 @@ use super::{
 pub enum TilingInput {
     StartDrag(usize, f32, f32),
     PickUpBlock(usize, f32, f32),
+    ClickPlace(f32, f32),
     ReturnBlockToTray(usize),
     DragMove(f32, f32),
     EndDrag,
@@ -45,7 +46,7 @@ fn hit_test_tray_block(block: &Block, block_x: f32, block_y: f32, px: f32, py: f
     false
 }
 
-fn hit_test_board_block(game: &TilingState, px: f32, py: f32) -> Option<usize> {
+fn hit_test_board_cell(game: &TilingState, px: f32, py: f32) -> Option<(usize, usize)> {
     let bx = px - BOARD_OFFSET_X;
     let by = py - BOARD_OFFSET_Y;
     if bx < 0.0 || by < 0.0 {
@@ -54,10 +55,15 @@ fn hit_test_board_block(game: &TilingState, px: f32, py: f32) -> Option<usize> {
     let col = (bx / CELL_SIZE) as usize;
     let row = (by / CELL_SIZE) as usize;
     if row < game.board.rows && col < game.board.active_cols {
-        game.board.grid[row][col]
+        Some((row, col))
     } else {
         None
     }
+}
+
+fn hit_test_board_block(game: &TilingState, px: f32, py: f32) -> Option<usize> {
+    let (row, col) = hit_test_board_cell(game, px, py)?;
+    game.board.grid[row][col]
 }
 
 impl Game for TilingState {
@@ -88,6 +94,9 @@ impl Game for TilingState {
                             return (canvas::event::Status::Captured, Some(TilingInput::Redo));
                         }
                         return (canvas::event::Status::Captured, Some(TilingInput::Undo));
+                    }
+                    if c.eq_ignore_ascii_case("y") {
+                        return (canvas::event::Status::Captured, Some(TilingInput::Redo));
                     }
                 }
                 // Never intercept other OS command chords (e.g. Cmd+H, Cmd+R, Cmd+F, Cmd+W).
@@ -165,6 +174,40 @@ impl Game for TilingState {
             return (canvas::event::Status::Ignored, None);
         }
 
+        // Mouse wheel rotates the active piece in-hand or mid-drag (P1).
+        if let canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) = event {
+            if self.phase == GamePhase::Playing
+                && (self.dragging.is_some() || self.selected_block.is_some() || !self.tray_blocks.is_empty())
+            {
+                let should_rotate = match delta {
+                    mouse::ScrollDelta::Lines { y, x } => y.abs() > 0.0 || x.abs() > 0.0,
+                    mouse::ScrollDelta::Pixels { y, x } => {
+                        let d = if y.abs() >= x.abs() { y } else { x };
+                        state.wheel_accum += d;
+                        if state.wheel_accum.abs() >= 24.0 {
+                            state.wheel_accum = 0.0;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if should_rotate {
+                    return (canvas::event::Status::Captured, Some(TilingInput::RotateBlock));
+                }
+                return (canvas::event::Status::Captured, None);
+            }
+            return (canvas::event::Status::Ignored, None);
+        }
+
+        // Right-click while actively dragging ALWAYS rotates the held piece in mid-air
+        // and never deletes a placed block beneath the cursor (P1).
+        if let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event {
+            if self.dragging.is_some() {
+                return (canvas::event::Status::Captured, Some(TilingInput::RotateBlock));
+            }
+        }
+
         let cursor_pos = match cursor.position_in(bounds) {
             Some(p) => p,
             None => {
@@ -197,6 +240,15 @@ impl Game for TilingState {
                         Some(TilingInput::PickUpBlock(block_id, cursor_pos.x, cursor_pos.y)),
                     );
                 }
+                if self.phase == GamePhase::Playing
+                    && self.selected_block.is_some()
+                    && hit_test_board_cell(self, cursor_pos.x, cursor_pos.y).is_some()
+                {
+                    return (
+                        canvas::event::Status::Captured,
+                        Some(TilingInput::ClickPlace(cursor_pos.x, cursor_pos.y)),
+                    );
+                }
                 (canvas::event::Status::Ignored, None)
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
@@ -205,6 +257,9 @@ impl Game for TilingState {
                         canvas::event::Status::Captured,
                         Some(TilingInput::ReturnBlockToTray(block_id)),
                     );
+                }
+                if self.phase == GamePhase::Playing && (self.selected_block.is_some() || !self.tray_blocks.is_empty()) {
+                    return (canvas::event::Status::Captured, Some(TilingInput::RotateBlock));
                 }
                 (canvas::event::Status::Ignored, None)
             }
@@ -511,5 +566,76 @@ mod tests {
         );
         assert_eq!(status_empty, canvas::event::Status::Ignored);
         assert_eq!(msg_empty, None);
+    }
+
+    #[test]
+    fn right_click_while_dragging_over_placed_block_rotates_instead_of_removing() {
+        let mut s = playing_state();
+        let (placed_id, placed_blk) = s.tray_blocks.remove(0);
+        assert!(s.board.try_place(placed_id, &placed_blk, BoardPos { row: 0, col: 0 }));
+
+        let (drag_id, drag_blk) = s.tray_blocks.remove(0);
+        s.dragging = Some(DragState {
+            block_id: drag_id,
+            block: drag_blk,
+            cursor_pos: (BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+        let mut cs = TilingCanvasState::default();
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            ev,
+            bounds(),
+            mouse::Cursor::Available(iced::Point::new(BOARD_OFFSET_X + 10.0, BOARD_OFFSET_Y + 10.0)),
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(
+            msg,
+            Some(TilingInput::RotateBlock),
+            "right-click while dragging must rotate held piece, never remove placed block underneath"
+        );
+    }
+
+    #[test]
+    fn wheel_scroll_and_cmd_y_and_click_place_work() {
+        let mut s = playing_state();
+        let mut cs = TilingCanvasState::default();
+
+        // Wheel scroll rotates active piece.
+        let (st_w, msg_w) = s.handle_event(
+            &mut cs,
+            canvas::Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+            }),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(st_w, canvas::event::Status::Captured);
+        assert_eq!(msg_w, Some(TilingInput::RotateBlock));
+
+        // Cmd+Y emits Redo.
+        let (st_y, msg_y) = s.handle_event(
+            &mut cs,
+            key_event("y", keyboard::Modifiers::COMMAND),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(st_y, canvas::event::Status::Captured);
+        assert_eq!(msg_y, Some(TilingInput::Redo));
+
+        // Clicking empty board with a selected tray block emits ClickPlace (P2).
+        s.selected_block = Some(s.tray_blocks[0].0);
+        let click_pt = iced::Point::new(BOARD_OFFSET_X + CELL_SIZE + 5.0, BOARD_OFFSET_Y + 5.0);
+        let (st_c, msg_c) = s.handle_event(
+            &mut cs,
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            bounds(),
+            mouse::Cursor::Available(click_pt),
+        );
+        assert_eq!(st_c, canvas::event::Status::Captured);
+        assert!(matches!(msg_c, Some(TilingInput::ClickPlace(_, _))));
     }
 }

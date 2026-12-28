@@ -182,6 +182,9 @@ impl Game for SudokuState {
                         };
                         return (canvas::event::Status::Captured, Some(msg));
                     }
+                    if c.eq_ignore_ascii_case("y") {
+                        return (canvas::event::Status::Captured, Some(SudokuInput::Redo));
+                    }
                 }
                 return (canvas::event::Status::Ignored, None);
             }
@@ -212,7 +215,7 @@ impl Game for SudokuState {
                     "a" => Some(SudokuInput::MoveSelection(0, -1)),
                     "d" => Some(SudokuInput::MoveSelection(0, 1)),
                     "n" => Some(SudokuInput::ToggleNoteMode),
-                    "r" => Some(SudokuInput::Reset),
+                    "r" if modifiers.shift() => Some(SudokuInput::Reset),
                     _ => None,
                 },
                 _ => None,
@@ -387,8 +390,13 @@ mod tests {
             s4.handle_event(&mut cs, char_key("n", keyboard::Modifiers::default()), b, out),
             (canvas::event::Status::Captured, Some(SudokuInput::ToggleNoteMode))
         );
+        // Bare R must NOT reset (cross-game consistency with Tiling Rotate, P5); require Shift+R.
         assert_eq!(
             s4.handle_event(&mut cs, char_key("r", keyboard::Modifiers::default()), b, out),
+            (canvas::event::Status::Ignored, None)
+        );
+        assert_eq!(
+            s4.handle_event(&mut cs, char_key("R", keyboard::Modifiers::SHIFT), b, out),
             (canvas::event::Status::Captured, Some(SudokuInput::Reset))
         );
         assert_eq!(
@@ -402,6 +410,10 @@ mod tests {
                 b,
                 out
             ),
+            (canvas::event::Status::Captured, Some(SudokuInput::Redo))
+        );
+        assert_eq!(
+            s4.handle_event(&mut cs, char_key("y", keyboard::Modifiers::COMMAND), b, out),
             (canvas::event::Status::Captured, Some(SudokuInput::Redo))
         );
         // Command+R/N/W ignored so OS shortcuts pass through.

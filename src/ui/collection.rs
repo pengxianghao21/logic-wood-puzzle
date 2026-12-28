@@ -185,7 +185,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([6, 12])
-                .style(theme::stamp_badge_style_mat(mat)),
+                .style(theme::flat_status_badge_style_mat(mat)),
                 self.view_global_controls(false),
             ]
             .spacing(10)
@@ -340,7 +340,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([4, 12])
-                .style(theme::stamp_badge_style_mat(mat))
+                .style(theme::flat_status_badge_style_mat(mat))
                 .into()
             } else {
                 let goal = unlock_summary.unwrap_or_else(|| match lang {
@@ -373,7 +373,7 @@ impl PuzzleApp {
                     .align_y(Alignment::Center),
                 )
                 .padding([4, 12])
-                .style(theme::stamp_badge_style_mat(mat)),
+                .style(theme::flat_status_badge_style_mat(mat)),
                 status_pill,
             ]
             .spacing(10)
@@ -525,7 +525,8 @@ impl PuzzleApp {
                     Language::Chinese => "使用中",
                     Language::English => "Active Surface",
                 };
-                button(
+                // Non-interactive carved plaque (zero false clickable affordance, P5).
+                container(
                     row![
                         themed_icon(UiIcon::Stamp, 16.0, p.accent_gold),
                         text(label).size(ts.body).color(p.ink_primary),
@@ -535,8 +536,8 @@ impl PuzzleApp {
                 )
                 .height(Length::Fixed(48.0))
                 .padding([10, 22])
-                .style(theme::active_pill_button_mat(mat))
-                .on_press(Message::SelectMaterial(m))
+                .align_y(iced::alignment::Vertical::Center)
+                .style(theme::flat_status_badge_style_mat(mat))
                 .into()
             } else if unlocked {
                 let label = match lang {
@@ -650,13 +651,13 @@ impl PuzzleApp {
                         .align_y(Alignment::Center),
                     )
                     .padding([3, 10])
-                    .style(theme::stamp_badge_style_mat(mat))
+                    .style(theme::flat_status_badge_style_mat(mat))
                     .into()
                 } else {
                     let diff_lbl = localized_memory_diff_short(lang, meta.unlock_difficulty);
                     container(text(diff_lbl).size(11).color(p.ink_secondary))
                         .padding([3, 8])
-                        .style(theme::toolbar_strip_style_mat(mat))
+                        .style(theme::flat_status_badge_style_mat(mat))
                         .into()
                 };
 

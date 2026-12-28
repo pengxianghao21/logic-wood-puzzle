@@ -49,8 +49,10 @@ pub enum SokobanMessage {
     Undo,
     Redo,
     Reset,
-    /// Click on a cell translated to a move direction (adjacent cells only).
+    /// Click on an orthogonally adjacent cell (walk or push).
     ClickMove(Direction),
+    /// Click on a clear straight-line corridor cell (`steps >= 2`, P2).
+    ClickLineMove(Direction, usize),
 }
 
 /// Plugin descriptor for the Sokoban game, registered in the meta Registry.

@@ -17,6 +17,13 @@ pub struct PlacedBlock {
     pub origin: BoardPos,
 }
 
+/// Result of resolving a piece's magnetic snap position on the board (P2/P3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MagneticSnap {
+    pub origin: BoardPos,
+    pub valid: bool,
+}
+
 /// 底盘状态
 #[derive(Clone, Debug)]
 pub struct Board {
@@ -168,6 +175,185 @@ impl Board {
             }
         }
         true
+    }
+
+    /// Resolve a board cell target via solid-cell coverage, nearest valid cavity magnetism,
+    /// and strictly clamped in-bounds silhouette fallback (P2 & P3).
+    pub fn resolve_magnetic_snap(
+        &self,
+        block: &Block,
+        target_row: usize,
+        target_col: usize,
+        allow_nearby: bool,
+    ) -> MagneticSnap {
+        let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0).max(0) as usize;
+        let max_c = block.cells.iter().map(|c| c.1).max().unwrap_or(0).max(0) as usize;
+        let block_h = max_r + 1;
+        let block_w = max_c + 1;
+        let max_origin_r = self.rows.saturating_sub(block_h);
+        let max_origin_c = self.active_cols.saturating_sub(block_w);
+        let tr = target_row.min(self.rows.saturating_sub(1));
+        let tc = target_col.min(self.active_cols.saturating_sub(1));
+        let count = block.cells.len().max(1) as f32;
+
+        let centroid_dist_sq = |origin: BoardPos| -> f32 {
+            let mut sr = 0.0f32;
+            let mut sc = 0.0f32;
+            for &(dr, dc) in &block.cells {
+                sr += origin.row as f32 + dr as f32;
+                sc += origin.col as f32 + dc as f32;
+            }
+            let dr = sr / count - tr as f32;
+            let dc = sc / count - tc as f32;
+            dr * dr + dc * dc
+        };
+
+        // Pass 1: valid placement where one of the piece's solid cells directly covers (tr, tc).
+        let mut best_direct: Option<(f32, BoardPos)> = None;
+        for &(dr, dc) in &block.cells {
+            let or = tr as i32 - dr as i32;
+            let oc = tc as i32 - dc as i32;
+            if or < 0 || oc < 0 {
+                continue;
+            }
+            let origin = BoardPos {
+                row: or as usize,
+                col: oc as usize,
+            };
+            if !self.is_valid_placement(block, origin) {
+                continue;
+            }
+            let dist = centroid_dist_sq(origin);
+            let better = match best_direct {
+                None => true,
+                Some((best_d, best_o)) => {
+                    dist < best_d - 1e-4
+                        || ((dist - best_d).abs() <= 1e-4 && (origin.row, origin.col) < (best_o.row, best_o.col))
+                }
+            };
+            if better {
+                best_direct = Some((dist, origin));
+            }
+        }
+        if let Some((_, origin)) = best_direct {
+            return MagneticSnap { origin, valid: true };
+        }
+
+        // Pass 2: nearest valid cavity within 1-cell neighborhood (handles `_|` inner corners).
+        if allow_nearby {
+            let mut best_near: Option<(i32, f32, BoardPos)> = None;
+            for r in 0..=max_origin_r {
+                for c in 0..=max_origin_c {
+                    let origin = BoardPos { row: r, col: c };
+                    if !self.is_valid_placement(block, origin) {
+                        continue;
+                    }
+                    let mut min_cell_d2 = i32::MAX;
+                    for &(dr, dc) in &block.cells {
+                        let cr = r as i32 + dr as i32;
+                        let cc = c as i32 + dc as i32;
+                        let d2 = (cr - tr as i32).pow(2) + (cc - tc as i32).pow(2);
+                        if d2 < min_cell_d2 {
+                            min_cell_d2 = d2;
+                        }
+                    }
+                    if min_cell_d2 > 2 {
+                        continue;
+                    }
+                    let c_dist = centroid_dist_sq(origin);
+                    let better = match best_near {
+                        None => true,
+                        Some((bd2, bc, bo)) => {
+                            min_cell_d2 < bd2
+                                || (min_cell_d2 == bd2
+                                    && (c_dist < bc - 1e-4
+                                        || ((c_dist - bc).abs() <= 1e-4
+                                            && (origin.row, origin.col) < (bo.row, bo.col))))
+                        }
+                    };
+                    if better {
+                        best_near = Some((min_cell_d2, c_dist, origin));
+                    }
+                }
+            }
+            if let Some((_, _, origin)) = best_near {
+                return MagneticSnap { origin, valid: true };
+            }
+        }
+
+        // Pass 3: strictly clamped in-bounds invalid silhouette centered around target.
+        let ideal_r = tr as f32 - (block_h as f32 - 1.0) * 0.5;
+        let ideal_c = tc as f32 - (block_w as f32 - 1.0) * 0.5;
+        let row = ideal_r.round().clamp(0.0, max_origin_r as f32) as usize;
+        let col = ideal_c.round().clamp(0.0, max_origin_c as f32) as usize;
+        MagneticSnap {
+            origin: BoardPos { row, col },
+            valid: false,
+        }
+    }
+
+    /// Resolve continuous drag position with local cavity magnetism and strict in-bounds clamping.
+    pub fn resolve_drag_snap(
+        &self,
+        block: &Block,
+        ideal_row: f32,
+        ideal_col: f32,
+        cursor_row: usize,
+        cursor_col: usize,
+    ) -> MagneticSnap {
+        let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0).max(0) as usize;
+        let max_c = block.cells.iter().map(|c| c.1).max().unwrap_or(0).max(0) as usize;
+        let max_origin_r = self.rows.saturating_sub(max_r + 1);
+        let max_origin_c = self.active_cols.saturating_sub(max_c + 1);
+
+        let clamped_r = ideal_row.round().clamp(0.0, max_origin_r as f32) as usize;
+        let clamped_c = ideal_col.round().clamp(0.0, max_origin_c as f32) as usize;
+        let base = BoardPos {
+            row: clamped_r,
+            col: clamped_c,
+        };
+        if self.is_valid_placement(block, base) {
+            return MagneticSnap {
+                origin: base,
+                valid: true,
+            };
+        }
+
+        // Search local 3×3 neighborhood around the dragged bounding origin for a valid cavity snap.
+        let r_lo = clamped_r.saturating_sub(1);
+        let r_hi = (clamped_r + 1).min(max_origin_r);
+        let c_lo = clamped_c.saturating_sub(1);
+        let c_hi = (clamped_c + 1).min(max_origin_c);
+        let mut best: Option<(f32, BoardPos)> = None;
+        for r in r_lo..=r_hi {
+            for c in c_lo..=c_hi {
+                let origin = BoardPos { row: r, col: c };
+                if !self.is_valid_placement(block, origin) {
+                    continue;
+                }
+                let dist = (r as f32 - ideal_row).powi(2) + (c as f32 - ideal_col).powi(2);
+                if best.is_none_or(|(bd, _)| dist < bd) {
+                    best = Some((dist, origin));
+                }
+            }
+        }
+        if let Some((_, origin)) = best {
+            return MagneticSnap { origin, valid: true };
+        }
+
+        // Fallback: if cursor sits directly on an open cell covered by a nearby valid placement.
+        let direct = self.resolve_magnetic_snap(block, cursor_row, cursor_col, false);
+        if direct.valid {
+            let dist = (direct.origin.row as f32 - ideal_row).powi(2) + (direct.origin.col as f32 - ideal_col).powi(2);
+            if dist <= 2.25 {
+                return direct;
+            }
+        }
+
+        MagneticSnap {
+            origin: base,
+            valid: false,
+        }
     }
 }
 
@@ -411,5 +597,77 @@ mod tests {
         }
         assert!(board.is_full());
         assert!(board.empty_cells().is_empty());
+    }
+
+    #[test]
+    fn resolve_magnetic_snap_fits_l_cavity_when_bbox_origin_occupied() {
+        // 6×4 board where `(3,2)` is occupied and the `_|` cavity `(3,3), (4,2), (4,3)` is open.
+        let mut board = Board::new(4);
+        let filler = Block::new(BlockType::Filler);
+        for r in 0..6 {
+            for c in 0..4 {
+                let in_cavity = matches!((r, c), (3, 3) | (4, 2) | (4, 3));
+                if !in_cavity {
+                    assert!(board.try_place(r * 10 + c + 1, &filler, BoardPos { row: r, col: c }));
+                }
+            }
+        }
+
+        // Rotate D into `_|` shape: cells `[(0, 1), (1, 0), (1, 1)]`.
+        let mut l_piece = Block::new(BlockType::D);
+        l_piece.rotate_cw();
+        l_piece.rotate_cw();
+        assert_eq!(l_piece.sorted_cells(), vec![(0, 1), (1, 0), (1, 1)]);
+
+        // Hovering any open cell of the cavity resolves directly to valid origin (3, 2).
+        for &(tr, tc) in &[(3, 3), (4, 2), (4, 3)] {
+            let snap = board.resolve_magnetic_snap(&l_piece, tr, tc, true);
+            assert!(snap.valid, "cavity target ({tr},{tc}) must snap validly");
+            assert_eq!(snap.origin, BoardPos { row: 3, col: 2 });
+        }
+
+        // Even hovering the occupied inner corner (3, 2) snaps magnetically into the adjacent cavity.
+        let near = board.resolve_magnetic_snap(&l_piece, 3, 2, true);
+        assert!(near.valid, "occupied inner corner (3,2) should magnetically snap");
+        assert_eq!(near.origin, BoardPos { row: 3, col: 2 });
+
+        // Dragging slightly off-center (3.4, 2.4) also snaps magnetically into (3, 2).
+        let drag = board.resolve_drag_snap(&l_piece, 3.4, 2.4, 4, 3);
+        assert!(drag.valid);
+        assert_eq!(drag.origin, BoardPos { row: 3, col: 2 });
+    }
+
+    #[test]
+    fn resolve_magnetic_snap_clamps_invalid_preview_strictly_in_bounds() {
+        let mut board = Board::new(4);
+        let filler = Block::new(BlockType::Filler);
+        // Fill the entire bottom-right corner so no valid placement exists near (5, 3).
+        for r in 0..6 {
+            for c in 0..4 {
+                assert!(board.try_place(r * 10 + c + 1, &filler, BoardPos { row: r, col: c }));
+            }
+        }
+        let bar = Block::new(BlockType::B); // 1×4 horizontal bar
+        let snap = board.resolve_magnetic_snap(&bar, 5, 3, true);
+        assert!(!snap.valid);
+        for &(dr, dc) in &bar.cells {
+            let r = snap.origin.row + dr as usize;
+            let c = snap.origin.col + dc as usize;
+            assert!(
+                r < board.rows && c < board.active_cols,
+                "cell ({r},{c}) spilled off board"
+            );
+        }
+
+        let drag = board.resolve_drag_snap(&bar, 5.4, 3.4, 5, 3);
+        assert!(!drag.valid);
+        for &(dr, dc) in &bar.cells {
+            let r = drag.origin.row + dr as usize;
+            let c = drag.origin.col + dc as usize;
+            assert!(
+                r < board.rows && c < board.active_cols,
+                "drag cell ({r},{c}) spilled off board"
+            );
+        }
     }
 }

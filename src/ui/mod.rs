@@ -210,6 +210,7 @@ pub enum Message {
     RequestSolution,
     NextLevel,
     PickUpBlock(usize, f32, f32),
+    ClickPlace(f32, f32),
     ReturnBlockToTray(usize),
     RotateHovered(usize),
     FlipHovered(usize),
@@ -245,6 +246,8 @@ pub enum Message {
     MemorySetPlayMode(MemoryPlayMode),
     MemorySelectDifficulty(MemoryDifficulty),
     MemoryFlipCard(usize),
+    MemorySkipPreview,
+    MemoryUndoReset,
     MemoryHint,
     MemoryAutoSolve,
     MemoryReset,
@@ -257,6 +260,7 @@ pub enum Message {
     SokoRefreshPacks,
     SokoNextLevel,
     SokoMove(Direction),
+    SokoLineMove(Direction, usize),
     SokoUndo,
     SokoRedo,
     SokoReset,
@@ -471,6 +475,27 @@ impl PuzzleApp {
         Some(badges.into())
     }
 
+    /// Safely cancel an in-progress Tiling drag, returning the piece to its original
+    /// tray slot so no wooden piece can ever be lost on Escape or navigation (P5).
+    pub(super) fn cancel_tiling_drag(&mut self) {
+        if let Some(drag) = self.tiling.dragging.take() {
+            let idx = drag
+                .tray_index
+                .unwrap_or(self.tiling.tray_blocks.len())
+                .min(self.tiling.tray_blocks.len());
+            self.tiling.tray_blocks.insert(idx, (drag.block_id, drag.block));
+            self.tiling.selected_block = Some(drag.block_id);
+        }
+    }
+
+    /// True while a modal or blocking overlay sits above the active game canvas (P5).
+    pub(super) fn has_blocking_overlay(&self) -> bool {
+        self.show_material_picker
+            || self.meta.show_help
+            || self.meta.show_break_reminder
+            || self.tiling.show_deadlock_nudge
+    }
+
     /// Transform live centered Tiling canvas pointer coordinates into canonical Tiling
     /// coordinate space before delegating to `TilingState::handle_event`.
     pub(super) fn tiling_canvas_update(
@@ -525,6 +550,7 @@ impl PuzzleApp {
                 message,
                 Message::StartDrag(_, _, _)
                     | Message::PickUpBlock(_, _, _)
+                    | Message::ClickPlace(_, _)
                     | Message::ReturnBlockToTray(_)
                     | Message::DragMove(_, _)
                     | Message::EndDrag
@@ -540,6 +566,8 @@ impl PuzzleApp {
         }
         // Any user-driven (non-timer) message resets the deadlock-idle timer
         // and dismisses a visible nudge overlay (LOG-8 §3.2).
+        // Exclude EscapeKey so pressing Escape cleanly pops the nudge layer
+        // instead of dismissing the nudge AND jumping Home in one press (P5).
         if !matches!(
             message,
             Message::Tick
@@ -549,6 +577,7 @@ impl PuzzleApp {
                 | Message::WindowResized(_)
                 | Message::SolveDone { .. }
                 | Message::HintDone { .. }
+                | Message::EscapeKey
         ) {
             self.tiling.note_input();
         }
@@ -581,6 +610,7 @@ impl PuzzleApp {
             Message::NextLevel => self.handle_tiling_next_level(),
             Message::StartDrag(block_id, x, y) => self.handle_start_drag(block_id, x, y),
             Message::PickUpBlock(block_id, x, y) => self.handle_pick_up_block(block_id, x, y),
+            Message::ClickPlace(x, y) => self.handle_click_place(x, y),
             Message::ReturnBlockToTray(block_id) => self.handle_return_block_to_tray(block_id),
             Message::DragMove(x, y) => self.handle_drag_move(x, y),
             Message::EndDrag => self.handle_end_drag(),
@@ -605,12 +635,31 @@ impl PuzzleApp {
             Message::ToggleMaterialPicker => self.handle_toggle_material_picker(),
             Message::SelectMaterial(mat) => self.handle_select_material(mat),
             Message::EscapeKey => {
-                if self.show_material_picker {
+                // Uniform P5 Escape state stack:
+                // Modal -> Popover -> Active Drag / Selection -> Home.
+                if self.meta.show_help {
+                    self.meta.show_help = false;
+                } else if self.meta.show_break_reminder {
+                    self.meta.show_break_reminder = false;
+                } else if self.tiling.show_deadlock_nudge {
+                    self.tiling.show_deadlock_nudge = false;
+                } else if self.show_material_picker {
                     self.show_material_picker = false;
                 } else if self.blueprint_editor_open {
                     self.blueprint_editor_open = false;
                 } else if self.on_collection {
                     self.handle_close_collection_book();
+                } else if !self.on_home && self.active_game == GameKind::Tiling && self.tiling.dragging.is_some() {
+                    self.cancel_tiling_drag();
+                } else if !self.on_home && self.active_game == GameKind::Tiling && self.tiling.selected_block.is_some()
+                {
+                    self.tiling.selected_block = None;
+                } else if !self.on_home
+                    && self.active_game == GameKind::Sudoku
+                    && self.sudoku_phase == SudokuPhase::Playing
+                    && self.sudoku.selected.is_some()
+                {
+                    self.sudoku.select_cell(None);
                 } else if !self.on_home {
                     self.handle_back_to_home();
                 }
@@ -630,6 +679,7 @@ impl PuzzleApp {
             Message::Tick => {
                 self.tick_tiling();
                 self.tick_memory();
+                self.tick_sokoban();
                 self.tick_sudoku();
             }
             // --- Workshop Collection Book ---
@@ -670,6 +720,8 @@ impl PuzzleApp {
             Message::MemorySetPlayMode(mode) => self.handle_memory_set_play_mode(mode),
             Message::MemorySelectDifficulty(d) => self.handle_memory_select_difficulty(d),
             Message::MemoryFlipCard(idx) => self.handle_memory_flip_card(idx),
+            Message::MemorySkipPreview => self.handle_memory_skip_preview(),
+            Message::MemoryUndoReset => self.handle_memory_undo_reset(),
             Message::MemoryHint => self.handle_memory_hint(),
             Message::MemoryAutoSolve => self.handle_memory_auto_solve(),
             Message::MemoryReset => self.handle_memory_reset(),
@@ -681,6 +733,7 @@ impl PuzzleApp {
             Message::SokoRefreshPacks => self.handle_soko_refresh_packs(),
             Message::SokoNextLevel => self.handle_soko_next_level(),
             Message::SokoMove(dir) => self.handle_soko_move(dir),
+            Message::SokoLineMove(dir, steps) => self.handle_soko_line_move(dir, steps),
             Message::SokoUndo => self.handle_soko_undo(),
             Message::SokoRedo => self.handle_soko_redo(),
             Message::SokoReset => self.handle_soko_reset(),
@@ -758,6 +811,11 @@ impl PuzzleApp {
         let need_anim = self.tiling.place_anim.is_some()
             || self.tiling.win_anim.is_some()
             || self.tiling.starter_guide_cells().is_some();
+        let need_soko_anim = !self.on_home
+            && !self.on_collection
+            && self.active_game == GameKind::Sokoban
+            && self.soko_phase == SokoShellPhase::InGame
+            && self.sokoban.slide_anim.is_some();
         let need_memory_tick = !self.on_home
             && !self.on_collection
             && self.active_game == GameKind::Memory
@@ -777,7 +835,7 @@ impl PuzzleApp {
         let mut subs: Vec<Subscription<Message>> =
             vec![iced::window::resize_events().map(|(_id, size)| Message::WindowResized(size))];
 
-        if need_anim || need_memory_tick {
+        if need_anim || need_soko_anim || need_memory_tick {
             subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
         } else if need_timer {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
@@ -808,10 +866,17 @@ impl canvas::Program<Message> for &PuzzleApp {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> (canvas::event::Status, Option<Message>) {
+        // Prevent keyboard/pointer bleed-through behind active modals & popovers (P5).
+        if self.has_blocking_overlay() {
+            return (canvas::event::Status::Ignored, None);
+        }
         if self.active_game == GameKind::Memory {
             return self.memory_handle_event(ev, bounds, cursor);
         }
         if self.active_game == GameKind::Sokoban {
+            if self.soko_phase != SokoShellPhase::InGame || self.sokoban.phase == SokobanPhase::Won {
+                return (canvas::event::Status::Ignored, None);
+            }
             let (status, soko_msg) = self.sokoban.handle_event(&mut state.sokoban, ev, bounds, cursor);
             return (status, soko_msg.map(sokoban::sokoban_message_to_ui));
         }
@@ -822,19 +887,28 @@ impl canvas::Program<Message> for &PuzzleApp {
             let (status, sudoku_msg) = self.sudoku.handle_event(&mut state.sudoku, ev, bounds, cursor);
             return (status, sudoku_msg.map(sudoku::sudoku_input_to_ui));
         }
+        if self.tiling.phase != GamePhase::Playing {
+            return (canvas::event::Status::Ignored, None);
+        }
         self.tiling_canvas_update(&mut state.tiling, ev, bounds, cursor)
     }
 
-    fn mouse_interaction(
-        &self,
-        _state: &CanvasState,
-        _bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if matches!(
-            self.active_game,
-            GameKind::Memory | GameKind::Sokoban | GameKind::Sudoku
-        ) {
+    fn mouse_interaction(&self, state: &CanvasState, _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
+        if self.has_blocking_overlay() {
+            return mouse::Interaction::default();
+        }
+        if self.active_game == GameKind::Sokoban {
+            let actionable = state
+                .sokoban
+                .hover_cell
+                .is_some_and(|cell| self.sokoban.straight_line_walk_steps(cell).is_some());
+            return if actionable {
+                mouse::Interaction::Pointer
+            } else {
+                mouse::Interaction::default()
+            };
+        }
+        if matches!(self.active_game, GameKind::Memory | GameKind::Sudoku) {
             return mouse::Interaction::Pointer;
         }
         if self.tiling.dragging.is_some() {
@@ -1740,5 +1814,130 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn escape_state_stack_and_modal_bleed_through_guard_preserve_p5() {
+        let mut app = fresh_app();
+        app.on_home = false;
+        app.active_game = GameKind::Tiling;
+        app.tiling
+            .start_game(GameMode::Ladder(crate::games::tiling::LadderLevel::Level1));
+        let initial_tray_len = app.tiling.tray_blocks.len();
+
+        // Start a drag + open every modal layer on top.
+        let drag_id = app.tiling.tray_blocks[0].0;
+        let _ = app.update(Message::StartDrag(drag_id, 100.0, 100.0));
+        assert!(app.tiling.dragging.is_some());
+        assert_eq!(app.tiling.tray_blocks.len(), initial_tray_len - 1);
+
+        app.meta.show_help = true;
+        app.meta.show_break_reminder = true;
+        app.tiling.show_deadlock_nudge = true;
+        app.show_material_picker = true;
+
+        // While any modal overlay is open, canvas::Program::update MUST block keyboard bleed-through.
+        let mut cs = CanvasState::default();
+        let bounds = Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 960.0,
+            height: 540.0,
+        };
+        let key_r = canvas::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Character("r".into()),
+            modified_key: keyboard::Key::Character("r".into()),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: None,
+        });
+        let (st, msg) = canvas::Program::update(
+            &(&app as &PuzzleApp),
+            &mut cs,
+            key_r,
+            bounds,
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(
+            st,
+            canvas::event::Status::Ignored,
+            "modal must block canvas key bleed-through"
+        );
+        assert!(msg.is_none());
+
+        // Strict Escape stack unwind: Help -> BreakReminder -> DeadlockNudge -> MaterialPicker
+        // -> Cancel Drag (returning piece safely!) -> Clear Selection -> Home.
+        let _ = app.update(Message::EscapeKey);
+        assert!(!app.meta.show_help && app.meta.show_break_reminder && !app.on_home);
+
+        let _ = app.update(Message::EscapeKey);
+        assert!(!app.meta.show_break_reminder && app.tiling.show_deadlock_nudge && !app.on_home);
+
+        let _ = app.update(Message::EscapeKey);
+        assert!(!app.tiling.show_deadlock_nudge && app.show_material_picker && !app.on_home);
+
+        let _ = app.update(Message::EscapeKey);
+        assert!(!app.show_material_picker && app.tiling.dragging.is_some() && !app.on_home);
+
+        // Escape cancels drag WITHOUT losing the piece!
+        let _ = app.update(Message::EscapeKey);
+        assert!(app.tiling.dragging.is_none());
+        assert_eq!(
+            app.tiling.tray_blocks.len(),
+            initial_tray_len,
+            "cancelling drag via Escape must return piece to tray"
+        );
+        assert!(app.tiling.selected_block.is_some() && !app.on_home);
+
+        // Next Escape clears selection.
+        let _ = app.update(Message::EscapeKey);
+        assert!(app.tiling.selected_block.is_none() && !app.on_home);
+
+        // Final Escape navigates Home cleanly.
+        let _ = app.update(Message::EscapeKey);
+        assert!(app.on_home);
+    }
+
+    #[test]
+    fn tiling_click_place_magnetically_fits_l_cavity_when_origin_occupied() {
+        use crate::games::tiling::block::BlockType;
+        use crate::games::tiling::{BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE};
+
+        let mut app = fresh_app();
+        app.on_home = false;
+        app.active_game = GameKind::Tiling;
+        app.tiling
+            .start_game(GameMode::Ladder(crate::games::tiling::LadderLevel::Level1));
+        let filler = Block::new(BlockType::Filler);
+        for r in 0..6 {
+            for c in 0..4 {
+                if !matches!((r, c), (3, 3) | (4, 2) | (4, 3)) {
+                    assert!(app
+                        .tiling
+                        .board
+                        .try_place(100 + r * 10 + c, &filler, BoardPos { row: r, col: c }));
+                }
+            }
+        }
+        // Put a single `_|`-shaped D block in the tray and select it.
+        let mut l_blk = Block::new(BlockType::D);
+        l_blk.rotate_cw();
+        l_blk.rotate_cw();
+        app.tiling.tray_blocks = vec![(77, l_blk)];
+        app.tiling.selected_block = Some(77);
+
+        // Click on open cavity cell (3, 3) -> magnetically places at origin (3, 2) even though (3, 2) is occupied!
+        let px = BOARD_OFFSET_X + 3.5 * CELL_SIZE;
+        let py = BOARD_OFFSET_Y + 3.5 * CELL_SIZE;
+        let _ = app.update(Message::ClickPlace(px, py));
+        assert!(
+            app.tiling.tray_blocks.is_empty(),
+            "L piece must be placed into _| cavity"
+        );
+        assert_eq!(app.tiling.board.grid[3][3], Some(77));
+        assert_eq!(app.tiling.board.grid[4][2], Some(77));
+        assert_eq!(app.tiling.board.grid[4][3], Some(77));
+        assert!(app.tiling.board.is_full());
     }
 }

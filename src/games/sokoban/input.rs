@@ -1,8 +1,9 @@
 // Sokoban input handling: Game::handle_event impl for SokobanState.
 //
-// Keyboard: arrows / WASD move; Ctrl/Cmd+Z undo; Shift+Z (or Cmd+Shift+Z)
-// redo; R reset. Mouse: left-click an orthogonally-adjacent cell moves the
-// player toward it (clicking an adjacent box attempts a push in that direction).
+// Keyboard: arrows / WASD move; Z / Ctrl/Cmd+Z undo; Ctrl/Cmd+Shift+Z / Ctrl/Cmd+Y
+// redo; Shift+R reset (never bare R, preventing cross-game collision with Tiling
+// rotate — P5). Mouse: left-click an adjacent cell moves/pushes toward it, and
+// left-click along a clear straight corridor walks directly there (P2).
 
 use iced::widget::canvas;
 use iced::{keyboard, mouse, Rectangle, Size};
@@ -78,11 +79,14 @@ impl Game for SokobanState {
         if let canvas::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
             if modifiers.command() {
                 if let keyboard::Key::Character(c) = key.as_ref() {
-                    if c.to_lowercase() == "z" {
+                    if c.eq_ignore_ascii_case("z") {
                         if modifiers.shift() {
                             return (canvas::event::Status::Captured, Some(SokobanMessage::Redo));
                         }
                         return (canvas::event::Status::Captured, Some(SokobanMessage::Undo));
+                    }
+                    if c.eq_ignore_ascii_case("y") {
+                        return (canvas::event::Status::Captured, Some(SokobanMessage::Redo));
                     }
                 }
                 return (canvas::event::Status::Ignored, None);
@@ -100,7 +104,10 @@ impl Game for SokobanState {
                     "s" => Some(Direction::Down),
                     "a" => Some(Direction::Left),
                     "d" => Some(Direction::Right),
-                    "r" => {
+                    "z" => {
+                        return (canvas::event::Status::Captured, Some(SokobanMessage::Undo));
+                    }
+                    "r" if modifiers.shift() => {
                         return (canvas::event::Status::Captured, Some(SokobanMessage::Reset));
                     }
                     _ => None,
@@ -132,8 +139,12 @@ impl Game for SokobanState {
                 let Some(target) = pixel_to_cell(cursor_pos.x, cursor_pos.y, &self.level, bounds.size()) else {
                     return (canvas::event::Status::Ignored, None);
                 };
-                match direction_to_adjacent(self.player, target) {
-                    Some(d) => (canvas::event::Status::Captured, Some(SokobanMessage::ClickMove(d))),
+                match self.straight_line_walk_steps(target) {
+                    Some((d, 1)) => (canvas::event::Status::Captured, Some(SokobanMessage::ClickMove(d))),
+                    Some((d, steps)) => (
+                        canvas::event::Status::Captured,
+                        Some(SokobanMessage::ClickLineMove(d, steps)),
+                    ),
                     None => (canvas::event::Status::Ignored, None),
                 }
             }
@@ -460,18 +471,54 @@ mod tests {
     }
 
     #[test]
-    fn uppercase_keys_match_case_insensitively() {
+    fn uppercase_keys_match_case_insensitively_and_require_shift_for_reset() {
         let s = state();
         let mut cs = SokobanCanvasState::default();
 
+        // Bare R (without Shift) MUST NOT trigger Reset (P5 cross-game consistency).
+        for ch in ["r", "R"] {
+            let (status, msg) = s.handle_event(
+                &mut cs,
+                key_event(ch, keyboard::Modifiers::default()),
+                bounds(),
+                mouse::Cursor::Unavailable,
+            );
+            assert_eq!(
+                status,
+                canvas::event::Status::Ignored,
+                "bare {ch} must not reset Sokoban"
+            );
+            assert_eq!(msg, None);
+        }
+
+        // Shift+R triggers Reset.
         let (status, msg) = s.handle_event(
             &mut cs,
-            key_event("R", keyboard::Modifiers::default()),
+            key_event("R", keyboard::Modifiers::SHIFT),
             bounds(),
             mouse::Cursor::Unavailable,
         );
         assert_eq!(status, canvas::event::Status::Captured);
         assert_eq!(msg, Some(SokobanMessage::Reset));
+
+        // Bare Z triggers Undo; Cmd+Y triggers Redo.
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("z", keyboard::Modifiers::default()),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Undo));
+
+        let (status, msg) = s.handle_event(
+            &mut cs,
+            key_event("y", keyboard::Modifiers::COMMAND),
+            bounds(),
+            mouse::Cursor::Unavailable,
+        );
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::Redo));
 
         let (status, msg) = s.handle_event(
             &mut cs,
@@ -499,5 +546,21 @@ mod tests {
         );
         assert_eq!(status, canvas::event::Status::Captured);
         assert_eq!(msg, Some(SokobanMessage::Redo));
+    }
+
+    #[test]
+    fn click_clear_straight_corridor_emits_line_move() {
+        use super::super::level::{parse_xsb, Difficulty};
+        let xsb = ["#######", "#@   .#", "#  $  #", "#######"].join("\n");
+        let lvl = parse_xsb("corridor_click", "Corridor", Difficulty::Intro, &xsb).expect("parses");
+        let s = SokobanState::new(lvl);
+        let mut cs = SokobanCanvasState::default();
+        let b = bounds();
+        let layout = compute_sokoban_board_layout(s.level.height, s.level.width, b.size()).expect("valid layout");
+        let (px, py) = cell_center(layout, 1, 4);
+        let ev = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let (status, msg) = s.handle_event(&mut cs, ev, b, cursor_at(px, py));
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(SokobanMessage::ClickLineMove(Direction::Right, 3)));
     }
 }

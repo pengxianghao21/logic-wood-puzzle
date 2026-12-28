@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
-use iced::widget::{button, canvas, column, container, horizontal_space, row, text};
-use iced::{mouse, Alignment, Element, Length, Rectangle, Size};
+use iced::widget::{button, canvas, column, container, horizontal_space, row, text, Space};
+use iced::{mouse, Alignment, Background, Border, Element, Length, Rectangle, Size};
 
 use crate::core::{
     hint_cost, resolve_hint, star_from_hint_max, CompletionReport, Game, GameKind, HintLevel, HintProvider, HintResult,
@@ -35,10 +35,12 @@ impl PuzzleApp {
 
     pub(super) fn handle_memory_flip_card(&mut self, idx: usize) {
         self.memory_status = None;
-        let flipped_two = self.memory.flipped_this_turn.len() == 1;
+        // When input_locked is true, clicking a 3rd face-down card immediately resolves
+        // the old mismatch and flips card #1 of the next turn (P4).
+        let was_second = !self.memory.input_locked && self.memory.flipped_this_turn.len() == 1;
         let accepted = self.memory.flip_card(idx);
         if accepted {
-            if flipped_two {
+            if was_second {
                 // Second card flipped — match or mismatch sound.
                 if !self.memory.input_locked {
                     if self.meta.sound_enabled {
@@ -52,6 +54,22 @@ impl PuzzleApp {
                 }
             } else if self.meta.sound_enabled {
                 // First card flipped — crisp wooden tile tap.
+                sound::play(SoundEffect::Rotate);
+            }
+        }
+    }
+
+    pub(super) fn handle_memory_skip_preview(&mut self) {
+        if self.memory.skip_preview() && self.meta.sound_enabled {
+            sound::play(SoundEffect::Rotate);
+        }
+    }
+
+    pub(super) fn handle_memory_undo_reset(&mut self) {
+        if self.memory.undo_reset() {
+            self.memory_status = None;
+            self.last_meta_delta = None;
+            if self.meta.sound_enabled {
                 sound::play(SoundEffect::Rotate);
             }
         }
@@ -496,34 +514,60 @@ impl PuzzleApp {
         .style(theme::alert_button_mat(mat))
         .on_press(Message::MemoryReset);
 
-        let header = container(
-            row![
-                btn_back,
-                text(MemoryI18n::t(lang, MemoryI18nKey::Title))
-                    .size(ts.h2 - 2.0)
-                    .color(p.ink_primary),
-                text(stats).size(ts.toolbar + 1.0).color(p.ink_secondary),
-                horizontal_space(),
-                btn_hint,
-                btn_solve,
-                btn_reset,
-                self.view_global_controls(false),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
-        )
-        .width(Length::Fill)
-        .padding([8, 12])
-        .style(theme::toolbar_strip_style_mat(mat));
+        let mut header_row = row![
+            btn_back,
+            text(MemoryI18n::t(lang, MemoryI18nKey::Title))
+                .size(ts.h2 - 2.0)
+                .color(p.ink_primary),
+            text(stats).size(ts.toolbar + 1.0).color(p.ink_secondary),
+            horizontal_space(),
+            btn_hint,
+            btn_solve,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
 
-        let (card_size, gap, icon_size) = if is_coplay {
-            compute_memory_widget_sizes_with_chrome(self.memory.rows, self.memory.cols, self.window_size, 54.0)
+        if self.memory.can_undo_reset() {
+            let undo_reset_label = match lang {
+                Language::Chinese => "撤销重置",
+                Language::English => "Undo Reset",
+            };
+            header_row = header_row.push(
+                button(
+                    row![
+                        themed_icon(UiIcon::Undo, 16.0, p.ink_primary),
+                        text(undo_reset_label).size(ts.toolbar).color(p.ink_primary),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([7, 10])
+                .style(theme::secondary_button_mat(mat))
+                .on_press(Message::MemoryUndoReset),
+            );
+        }
+
+        let header = container(header_row.push(btn_reset).push(self.view_global_controls(false)))
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(theme::toolbar_strip_style_mat(mat));
+
+        let extra_chrome = if is_coplay { 54.0 } else { 0.0 }
+            + if self.memory.phase == MemoryPhase::Preview {
+                52.0
+            } else {
+                0.0
+            };
+        let (card_size, gap, icon_size) = if extra_chrome > 0.0 {
+            compute_memory_widget_sizes_with_chrome(self.memory.rows, self.memory.cols, self.window_size, extra_chrome)
         } else {
             compute_memory_widget_sizes(self.memory.rows, self.memory.cols, self.window_size)
         };
         let back_emblem_size = (card_size * 0.34).clamp(18.0, 42.0);
-        let can_click_board = self.memory.phase == MemoryPhase::Playing && !self.memory.input_locked;
+        let in_preview = self.memory.phase == MemoryPhase::Preview;
+        // P4: allow clicking a 3rd face-down card during mismatch to immediately resolve & flip.
+        let can_click_face_down = self.memory.phase == MemoryPhase::Playing;
 
         let mut grid_col = column![].spacing(gap).align_x(Alignment::Center);
         for r in 0..self.memory.rows {
@@ -537,59 +581,76 @@ impl PuzzleApp {
                 let is_peek = self.memory.peek_target == Some(idx);
                 let is_hint_glow = self.memory.hint_flash.is_some_and(|[a, b]| idx == a || idx == b);
 
-                let (visual, card_content, clickable): (MemoryCardVisual, Element<'_, Message>, bool) = match card.state
-                {
-                    CardState::Matched if is_coplay => {
-                        let is_p1 = card.matched_by != Some(PlayerTurn::Player2);
-                        let tint = if is_p1 { p.btn_primary_bg } else { p.accent_sage };
-                        (
-                            MemoryCardVisual::MatchedByPlayer(is_p1),
-                            memory_totem_svg(card.pattern_id, icon_size * 0.85, Some(theme::with_alpha(tint, 0.78))),
-                            false,
-                        )
-                    }
-                    CardState::Matched => (
-                        MemoryCardVisual::Matched,
-                        memory_totem_svg(
-                            card.pattern_id,
-                            icon_size * 0.85,
-                            Some(theme::with_alpha(p.accent_sage, 0.72)),
+                let (visual, card_content, press_msg): (MemoryCardVisual, Element<'_, Message>, Option<Message>) =
+                    match card.state {
+                        CardState::Matched if is_coplay => {
+                            let is_p1 = card.matched_by != Some(PlayerTurn::Player2);
+                            let tint = if is_p1 { p.btn_primary_bg } else { p.accent_sage };
+                            (
+                                MemoryCardVisual::MatchedByPlayer(is_p1),
+                                memory_totem_svg(
+                                    card.pattern_id,
+                                    icon_size * 0.85,
+                                    Some(theme::with_alpha(tint, 0.78)),
+                                ),
+                                None,
+                            )
+                        }
+                        CardState::Matched => (
+                            MemoryCardVisual::Matched,
+                            memory_totem_svg(
+                                card.pattern_id,
+                                icon_size * 0.85,
+                                Some(theme::with_alpha(p.accent_sage, 0.72)),
+                            ),
+                            None,
                         ),
-                        false,
-                    ),
-                    CardState::FaceUp if is_mismatch => (
-                        MemoryCardVisual::Mismatch,
-                        memory_totem_svg(card.pattern_id, icon_size, None),
-                        false,
-                    ),
-                    CardState::FaceUp => (
-                        MemoryCardVisual::FaceUp(memory_totem_accent_color(card.pattern_id)),
-                        memory_totem_svg(card.pattern_id, icon_size, None),
-                        false,
-                    ),
-                    CardState::FaceDown if is_peek => (
-                        MemoryCardVisual::PeekGold,
-                        memory_totem_svg(card.pattern_id, icon_size, None),
-                        can_click_board,
-                    ),
-                    CardState::FaceDown if is_hint_glow => (
-                        MemoryCardVisual::HintGlow,
-                        themed_icon(UiIcon::Stamp, back_emblem_size, p.accent_gold),
-                        can_click_board,
-                    ),
-                    CardState::FaceDown => {
-                        let back_tint = if mat.is_dark() {
-                            theme::with_alpha(p.accent_gold, 0.48)
-                        } else {
-                            theme::with_alpha(p.ink_secondary, 0.52)
-                        };
-                        (
-                            MemoryCardVisual::FaceDown,
-                            themed_icon(UiIcon::Stamp, back_emblem_size, back_tint),
-                            can_click_board,
-                        )
-                    }
+                        CardState::FaceUp if is_mismatch => (
+                            MemoryCardVisual::Mismatch,
+                            memory_totem_svg(card.pattern_id, icon_size, None),
+                            None,
+                        ),
+                        CardState::FaceUp => (
+                            MemoryCardVisual::FaceUp(memory_totem_accent_color(card.pattern_id)),
+                            memory_totem_svg(card.pattern_id, icon_size, None),
+                            if in_preview {
+                                Some(Message::MemorySkipPreview)
+                            } else {
+                                None
+                            },
+                        ),
+                        CardState::FaceDown if is_peek => (
+                            MemoryCardVisual::PeekGold,
+                            memory_totem_svg(card.pattern_id, icon_size, None),
+                            can_click_face_down.then_some(Message::MemoryFlipCard(idx)),
+                        ),
+                        CardState::FaceDown if is_hint_glow => (
+                            MemoryCardVisual::HintGlow,
+                            themed_icon(UiIcon::Stamp, back_emblem_size, p.accent_gold),
+                            can_click_face_down.then_some(Message::MemoryFlipCard(idx)),
+                        ),
+                        CardState::FaceDown => {
+                            let back_tint = if mat.is_dark() {
+                                theme::with_alpha(p.accent_gold, 0.48)
+                            } else {
+                                theme::with_alpha(p.ink_secondary, 0.52)
+                            };
+                            (
+                                MemoryCardVisual::FaceDown,
+                                themed_icon(UiIcon::Stamp, back_emblem_size, back_tint),
+                                can_click_face_down.then_some(Message::MemoryFlipCard(idx)),
+                            )
+                        }
+                    };
+
+                // Zero-reflow horizontal turn animation inside fixed card slot (P4).
+                let flip_scale = if card.flip_anim > 0.0 {
+                    let t = (1.0 - card.flip_anim).clamp(0.0, 1.0);
+                    (0.24 + 0.76 * (t * std::f32::consts::FRAC_PI_2).sin()).clamp(0.24, 1.0)
+                } else {
+                    1.0
                 };
+                let animated_w = (card_size * flip_scale).max(12.0);
 
                 let tile = button(
                     container(card_content)
@@ -598,17 +659,19 @@ impl PuzzleApp {
                         .align_x(iced::alignment::Horizontal::Center)
                         .align_y(iced::alignment::Vertical::Center),
                 )
-                .width(Length::Fixed(card_size))
+                .width(Length::Fixed(animated_w))
                 .height(Length::Fixed(card_size))
                 .padding(4)
                 .style(theme::memory_card_button_mat(mat, visual))
-                .on_press_maybe(if clickable {
-                    Some(Message::MemoryFlipCard(idx))
-                } else {
-                    None
-                });
+                .on_press_maybe(press_msg);
 
-                row_w = row_w.push(tile);
+                let slot = container(tile)
+                    .width(Length::Fixed(card_size))
+                    .height(Length::Fixed(card_size))
+                    .align_x(iced::alignment::Horizontal::Center)
+                    .align_y(iced::alignment::Vertical::Center);
+
+                row_w = row_w.push(slot);
             }
             grid_col = grid_col.push(row_w);
         }
@@ -685,6 +748,68 @@ impl PuzzleApp {
 
             page_col = page_col.push(
                 container(turn_plaque)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            );
+        }
+
+        if in_preview {
+            let rem = self.memory.preview_remaining.max(0.0);
+            let frac = self.memory.preview_fraction();
+            let bar_total = 180.0_f32;
+            let bar_fill = (bar_total * frac).clamp(0.0, bar_total);
+            let preview_text = match lang {
+                Language::Chinese => format!("记忆预览 {rem:.1}s · 点击牌面可提前开始"),
+                Language::English => format!("Memorize {rem:.1}s · Click any card to start"),
+            };
+            let skip_label = match lang {
+                Language::Chinese => "立即开始",
+                Language::English => "Start Now",
+            };
+            let fill_color = p.accent_gold;
+            let track_color = p.cell_slot;
+            let border_color = p.board_frame_edge;
+            let bar = container(
+                container(Space::new(Length::Fixed(bar_fill), Length::Fixed(8.0))).style(move |_t: &iced::Theme| {
+                    container::Style {
+                        background: Some(Background::Color(fill_color)),
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }
+                }),
+            )
+            .width(Length::Fixed(bar_total))
+            .height(Length::Fixed(8.0))
+            .style(move |_t: &iced::Theme| container::Style {
+                background: Some(Background::Color(track_color)),
+                border: Border {
+                    color: border_color,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            });
+
+            let preview_banner = container(
+                row![
+                    text(preview_text).size(ts.caption + 1.0).color(p.ink_primary),
+                    bar,
+                    button(text(skip_label).size(ts.caption + 1.0))
+                        .padding([6, 14])
+                        .style(theme::primary_button_mat(mat))
+                        .on_press(Message::MemorySkipPreview),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 16])
+            .style(theme::wooden_card_style_mat(mat));
+
+            page_col = page_col.push(
+                container(preview_banner)
                     .width(Length::Fill)
                     .align_x(iced::alignment::Horizontal::Center),
             );
@@ -967,6 +1092,7 @@ pub(super) fn memory_won_button_labels(lang: &Language) -> (&'static str, &'stat
 pub(super) fn memory_input_to_ui(input: MemoryInput) -> Message {
     match input {
         MemoryInput::FlipCard(idx) => Message::MemoryFlipCard(idx),
+        MemoryInput::SkipPreview => Message::MemorySkipPreview,
     }
 }
 

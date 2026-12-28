@@ -10,7 +10,7 @@ use iced::{mouse, Rectangle, Size};
 
 use crate::core::Game;
 
-use super::state::MemoryState;
+use super::state::{CardState, MemoryPhase, MemoryState};
 
 /// Default nominal card pixel size for the memory grid (kept for public compatibility).
 #[allow(dead_code)]
@@ -43,6 +43,8 @@ pub struct MemoryGridLayout {
 pub enum MemoryInput {
     /// Flip the card at the given linear deck index (`row * cols + col`).
     FlipCard(usize),
+    /// Skip the opening Preview countdown on board click (P4).
+    SkipPreview,
 }
 
 /// Memory-specific canvas interaction state (tracks the card currently under the cursor).
@@ -155,7 +157,17 @@ impl Game for MemoryState {
             return (canvas::event::Status::Ignored, None);
         };
 
+        if self.phase == MemoryPhase::Preview {
+            return (canvas::event::Status::Captured, Some(MemoryInput::SkipPreview));
+        }
+
         if self.input_locked {
+            // P4: allow clicking a 3rd face-down card to immediately cancel the mismatch and flip it.
+            if let Some(idx) = hit {
+                if self.cards.get(idx).is_some_and(|c| c.state == CardState::FaceDown) {
+                    return (canvas::event::Status::Captured, Some(MemoryInput::FlipCard(idx)));
+                }
+            }
             return (canvas::event::Status::Captured, None);
         }
 
@@ -354,19 +366,26 @@ mod tests {
     }
 
     #[test]
-    fn input_locked_captures_in_bounds_clicks_without_emitting_message() {
+    fn input_locked_allows_face_down_click_through_and_blocks_face_up_mismatch() {
         let mut state = MemoryState::new();
         state.start_game_seeded(MemoryDifficulty::Medium, 3);
+        state.cards[0].state = CardState::FaceUp;
         state.input_locked = true;
         let bounds = nominal_bounds();
         let layout = compute_memory_grid_layout(state.rows, state.cols, bounds.size()).expect("valid layout");
         let mut cs = MemoryCanvasState::default();
 
-        // Click inside bounds is captured with no message.
-        let pt = card_center(layout, 0, 0);
-        let (status, msg) = state.handle_event(&mut cs, left_click(), bounds, mouse::Cursor::Available(pt));
+        // Clicking an already face-up mismatched card is captured with no message.
+        let pt_up = card_center(layout, 0, 0);
+        let (status, msg) = state.handle_event(&mut cs, left_click(), bounds, mouse::Cursor::Available(pt_up));
         assert_eq!(status, canvas::event::Status::Captured);
         assert_eq!(msg, None);
+
+        // Clicking a 3rd face-down card during mismatch emits FlipCard immediately (P4).
+        let pt_down = card_center(layout, 0, 1);
+        let (status, msg) = state.handle_event(&mut cs, left_click(), bounds, mouse::Cursor::Available(pt_down));
+        assert_eq!(status, canvas::event::Status::Captured);
+        assert_eq!(msg, Some(MemoryInput::FlipCard(1)));
 
         // Click outside bounds remains ignored.
         let (status, msg) = state.handle_event(&mut cs, left_click(), bounds, mouse::Cursor::Unavailable);

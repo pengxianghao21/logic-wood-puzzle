@@ -224,12 +224,14 @@ impl PuzzleApp {
             .width(Length::Fill);
 
             if is_active {
-                button(card_content)
+                // Non-interactive active plaque (no redundant clickable affordance, P5).
+                container(card_content)
                     .width(Length::Fixed(244.0))
                     .height(Length::Fixed(112.0))
                     .padding([12, 16])
-                    .style(theme::active_pill_button_mat(mat))
-                    .on_press(Message::SelectMaterial(m))
+                    .align_x(iced::alignment::Horizontal::Center)
+                    .align_y(iced::alignment::Vertical::Center)
+                    .style(theme::flat_status_badge_style_mat(mat))
                     .into()
             } else {
                 button(card_content)

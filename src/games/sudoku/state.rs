@@ -45,6 +45,16 @@ pub enum SudokuAction {
         digit: u8,
         added: bool,
     },
+    /// Snapshot captured before an in-progress Reset so accidental resets are
+    /// 1-click Undo recoverable (P5).
+    Reset {
+        before_values: Vec<u8>,
+        before_notes: Vec<u16>,
+        before_selected: Option<(usize, usize)>,
+        before_moves: u32,
+        before_hint_count: u32,
+        before_max_hint: Option<HintLevel>,
+    },
 }
 
 /// Live Wood Sudoku game state for the currently-loaded puzzle.
@@ -398,6 +408,21 @@ impl SudokuState {
                 }
                 self.selected = Some((*row, *col));
             }
+            SudokuAction::Reset {
+                before_values,
+                before_notes,
+                before_selected,
+                before_moves,
+                before_hint_count,
+                before_max_hint,
+            } => {
+                self.values = before_values.clone();
+                self.notes = before_notes.clone();
+                self.selected = *before_selected;
+                self.moves = *before_moves;
+                self.hint_count = *before_hint_count;
+                self.max_hint_used = *before_max_hint;
+            }
         }
         self.redo_stack.push(action);
         self.clear_active_hint();
@@ -446,6 +471,14 @@ impl SudokuState {
                 }
                 self.selected = Some((*row, *col));
             }
+            SudokuAction::Reset { .. } => {
+                self.values = self.level.clues.clone();
+                self.notes.fill(0);
+                self.selected = None;
+                self.moves = 0;
+                self.hint_count = 0;
+                self.max_hint_used = None;
+            }
         }
         self.undo_stack.push(action);
         self.clear_active_hint();
@@ -455,9 +488,26 @@ impl SudokuState {
         true
     }
 
-    /// Reset the board to its initial clues, clearing notes, history, timers,
-    /// and hint statistics.
+    /// Reset the board to its initial clues. When resetting mid-game with edits or
+    /// notes present, pushes a pre-reset snapshot onto `undo_stack` so accidental
+    /// resets are 1-click recoverable (P5). Replaying from `Won` starts cleanly.
     pub fn reset(&mut self) {
+        let recoverable = self.phase == SudokuPhase::Playing
+            && (self.values != self.level.clues || self.notes.iter().any(|&n| n != 0));
+        if recoverable {
+            self.undo_stack.push(SudokuAction::Reset {
+                before_values: self.values.clone(),
+                before_notes: self.notes.clone(),
+                before_selected: self.selected,
+                before_moves: self.moves,
+                before_hint_count: self.hint_count,
+                before_max_hint: self.max_hint_used,
+            });
+            self.redo_stack.clear();
+        } else {
+            self.undo_stack.clear();
+            self.redo_stack.clear();
+        }
         self.values = self.level.clues.clone();
         self.notes.fill(0);
         self.selected = None;
@@ -467,9 +517,25 @@ impl SudokuState {
         self.moves = 0;
         self.hint_count = 0;
         self.max_hint_used = None;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
         self.clear_active_hint();
+    }
+
+    /// Number of remaining placements still needed for `digit` (`0` when all `dim`
+    /// non-conflicting copies are placed on the board, P6).
+    pub fn digit_remaining_count(&self, digit: u8) -> usize {
+        let dim = self.dim();
+        if digit == 0 || (digit as usize) > dim {
+            return 0;
+        }
+        let mut valid_count = 0usize;
+        for r in 0..dim {
+            for c in 0..dim {
+                if self.values[r * dim + c] == digit && !self.is_conflict(r, c) {
+                    valid_count += 1;
+                }
+            }
+        }
+        dim.saturating_sub(valid_count)
     }
 
     /// Whether there is at least one action available to undo.
@@ -777,7 +843,39 @@ mod tests {
         assert_eq!(s.hint_count, 0);
         assert_eq!(s.max_hint_used, None);
         assert_eq!(s.selected, None);
-        assert!(!s.can_undo() && !s.can_redo());
+        // Mid-game Reset pushes a recoverable snapshot onto undo_stack (P5).
+        assert!(s.can_undo() && !s.can_redo());
+
+        // 1-click Undo restores pre-reset values, moves, and hint tracking.
+        assert!(s.undo());
+        assert_eq!(s.value_at(r, c), 1);
+        assert_eq!(s.moves, 1);
+        assert_eq!(s.hint_count, 3);
+        assert_eq!(s.max_hint_used, Some(HintLevel::L3));
+
+        // Redo reapplies Reset cleanly.
+        assert!(s.redo());
+        assert_eq!(s.values, s.level.clues);
+        assert_eq!(s.moves, 0);
+    }
+
+    #[test]
+    fn digit_remaining_count_tracks_valid_placements_and_ignores_conflicts() {
+        let mut s = starter_4x4();
+        let dim = s.dim();
+        let initial_ones = s.digit_remaining_count(1);
+        assert!(initial_ones <= dim);
+        // Fill every remaining 1 from the solution -> remaining reaches 0.
+        let sol = s.level.solution.clone();
+        for r in 0..dim {
+            for c in 0..dim {
+                if !s.is_fixed(r, c) && sol[r * dim + c] == 1 {
+                    s.select_cell(Some((r, c)));
+                    assert!(s.input_digit(1));
+                }
+            }
+        }
+        assert_eq!(s.digit_remaining_count(1), 0);
     }
 
     #[test]

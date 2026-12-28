@@ -225,7 +225,9 @@ impl PuzzleApp {
 
     pub(super) fn handle_back_to_home(&mut self) {
         self.cancel_active_solver();
+        self.cancel_tiling_drag();
         self.tiling.solution_anim = None;
+        self.tiling.show_deadlock_nudge = false;
         self.memory_last_tick = None;
         self.memory_status = None;
         self.last_meta_delta = None;
@@ -235,6 +237,8 @@ impl PuzzleApp {
         self.on_collection = false;
         self.show_settings = false;
         self.show_material_picker = false;
+        self.meta.show_help = false;
+        self.meta.show_break_reminder = false;
         self.on_home = true;
     }
 

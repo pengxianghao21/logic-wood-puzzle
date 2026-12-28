@@ -1031,6 +1031,23 @@ pub fn stamp_badge_style(mode: ThemeMode) -> impl Fn(&Theme) -> container::Style
     stamp_badge_style_mat(material_for_theme_mode(mode))
 }
 
+/// Flat recessed non-interactive status badge (zero drop shadow — avoids false
+/// clickable-button affordances on read-only status indicators, P5).
+pub fn flat_status_badge_style_mat(mat: DesktopMaterial) -> impl Fn(&Theme) -> container::Style {
+    let p = palette_for_material(mat);
+    let bg = blend_color(p.cell_slot, p.card_surface, 0.35);
+    move |_theme| container::Style {
+        background: Some(Background::Color(bg)),
+        text_color: Some(p.ink_primary),
+        border: Border {
+            color: with_alpha(p.board_frame_edge, 0.55),
+            width: 1.0,
+            radius: 12.0.into(),
+        },
+        shadow: Shadow::default(),
+    }
+}
+
 /// Translucent scrim backdrop parameterized by `DesktopMaterial`.
 pub fn scrim_overlay_style_mat(mat: DesktopMaterial) -> impl Fn(&Theme) -> container::Style {
     let p = palette_for_material(mat);

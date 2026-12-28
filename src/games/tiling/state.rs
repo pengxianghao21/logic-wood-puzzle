@@ -414,7 +414,26 @@ impl TilingState {
 
     /// Resets the current puzzle to its initial empty board and full tray,
     /// preserving the active creative pattern or custom blueprint when active.
+    /// Pushes a pre-reset snapshot onto `undo_stack` when resetting an active board
+    /// so accidental resets are 1-click recoverable (P5).
     pub fn reset(&mut self) {
+        let recoverable = self.phase == GamePhase::Playing && !self.board.placed_blocks.is_empty();
+        let before_placed = if recoverable {
+            self.board.placed_blocks.clone()
+        } else {
+            Vec::new()
+        };
+        let before_tray = if recoverable {
+            self.tray_blocks.clone()
+        } else {
+            Vec::new()
+        };
+        let prev_undo = if recoverable {
+            std::mem::take(&mut self.undo_stack)
+        } else {
+            Vec::new()
+        };
+
         if let Some(pattern) = self.creative_pattern.clone() {
             self.start_creative(pattern);
         } else if let Some(bp) = self.custom_blueprint.clone() {
@@ -422,6 +441,16 @@ impl TilingState {
         } else {
             let mode = self.mode;
             self.start_game(mode);
+        }
+
+        if recoverable {
+            let after_tray = self.tray_blocks.clone();
+            self.undo_stack = prev_undo;
+            self.undo_stack.push(UndoAction::Reset {
+                before_placed,
+                before_tray,
+                after_tray,
+            });
         }
     }
 
@@ -690,6 +719,21 @@ impl TilingState {
                         }
                     }
                 }
+                UndoAction::Reset {
+                    before_placed,
+                    before_tray,
+                    after_tray: _,
+                } => {
+                    self.board.clear();
+                    for pb in before_placed {
+                        self.board.try_place(pb.block_id, &pb.block, pb.origin);
+                    }
+                    self.tray_blocks = before_tray;
+                    self.selected_block = None;
+                    self.hint_highlight = None;
+                    self.hint_level = 0;
+                    self.status_message = None;
+                }
             }
             self.redo_stack.push(action);
             if self.phase == GamePhase::Won {
@@ -726,6 +770,18 @@ impl TilingState {
                     if let Some(placed) = self.board.remove_block(block_id) {
                         self.tray_blocks.push((placed.block_id, placed.block));
                     }
+                }
+                UndoAction::Reset {
+                    before_placed: _,
+                    before_tray: _,
+                    after_tray,
+                } => {
+                    self.board.clear();
+                    self.tray_blocks = after_tray;
+                    self.selected_block = None;
+                    self.hint_highlight = None;
+                    self.hint_level = 0;
+                    self.status_message = None;
                 }
             }
             self.undo_stack.push(action);
@@ -855,6 +911,39 @@ mod tests {
         assert_eq!(state.tray_blocks.len(), tray_count);
         assert!(!state.board.is_full());
         assert_eq!(state.phase, GamePhase::Playing);
+    }
+
+    #[test]
+    fn test_reset_is_undo_and_redo_recoverable() {
+        let mut state = TilingState::new();
+        state.start_game(GameMode::Ladder(LadderLevel::Level1));
+        let initial_tray = state.tray_blocks.len();
+
+        let (id, block) = state.tray_blocks.remove(0);
+        let origin = BoardPos { row: 0, col: 0 };
+        assert!(state.board.try_place(id, &block, origin));
+        state.undo_stack.push(UndoAction::Place {
+            block_id: id,
+            block,
+            origin,
+            tray_index: 0,
+        });
+
+        state.reset();
+        assert!(state.board.placed_blocks.is_empty());
+        assert_eq!(state.tray_blocks.len(), initial_tray);
+        assert!(!state.undo_stack.is_empty(), "Reset must push a recoverable snapshot");
+
+        // 1-click Undo restores the pre-reset board and tray.
+        state.undo();
+        assert_eq!(state.board.placed_blocks.len(), 1);
+        assert_eq!(state.board.placed_blocks[0].block_id, id);
+        assert_eq!(state.tray_blocks.len(), initial_tray - 1);
+
+        // Redo reapplies the reset cleanly.
+        state.redo();
+        assert!(state.board.placed_blocks.is_empty());
+        assert_eq!(state.tray_blocks.len(), initial_tray);
     }
 
     proptest! {

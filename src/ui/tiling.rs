@@ -19,10 +19,10 @@ use crate::games::tiling::blueprint_io::{BLUEPRINT_COLS, BLUEPRINT_ROWS};
 use crate::games::tiling::solver::CancelFlag;
 use crate::games::tiling::{
     all_stages, daily_puzzle_for_date, discover_blueprints_in_dir, export_blueprint_to_dir, import_blueprint_from_path,
-    snap_to_grid, stage_by_index, stages_in_chapter, Block, BlueprintVerifyStatus, BoardPos, CreativeCategory,
-    CreativePattern, CustomBlueprint, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel,
-    PlaceAnimation, SolutionAnimation, Solver, StageChapter, TilingHintProvider, TilingInput, TilingState,
-    TutorialStep, UndoAction, BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, STAGE_COUNT,
+    stage_by_index, stages_in_chapter, Block, BlueprintVerifyStatus, BoardPos, CreativeCategory, CreativePattern,
+    CustomBlueprint, DragState, GameMode, GamePhase, HintHighlight, I18n, I18nKey, LadderLevel, PlaceAnimation,
+    SolutionAnimation, Solver, StageChapter, TilingHintProvider, TilingInput, TilingState, TutorialStep, UndoAction,
+    BOARD_OFFSET_X, BOARD_OFFSET_Y, CELL_SIZE, STAGE_COUNT,
 };
 use crate::sound::{self, SoundEffect};
 
@@ -50,26 +50,29 @@ pub fn reload_saved_blueprints(data_dir: Option<&Path>) -> (Vec<(PathBuf, Custom
 }
 
 impl PuzzleApp {
-    /// Compute the board snap position for a dragged block centered at canonical pixel `(x, y)`.
+    /// Compute the board snap position for a dragged block centered at canonical pixel `(x, y)`
+    /// using local cavity magnetism and strict in-bounds clamping (P2 & P3).
     fn compute_drag_snap(&self, block: &Block, x: f32, y: f32) -> Option<BoardPos> {
         let min_r = block.cells.iter().map(|c| c.0).min().unwrap_or(0) as f32;
         let max_r = block.cells.iter().map(|c| c.0).max().unwrap_or(0) as f32;
         let min_c = block.cells.iter().map(|c| c.1).min().unwrap_or(0) as f32;
         let max_c = block.cells.iter().map(|c| c.1).max().unwrap_or(0) as f32;
-        let half_w = (max_c - min_c + 1.0) * CELL_SIZE / 2.0;
-        let half_h = (max_r - min_r + 1.0) * CELL_SIZE / 2.0;
-        let bx = x - BOARD_OFFSET_X - half_w + CELL_SIZE / 2.0;
-        let by = y - BOARD_OFFSET_Y - half_h + CELL_SIZE / 2.0;
-        let board_w = self.tiling.board.active_cols as f32 * CELL_SIZE;
-        let board_h = self.tiling.board.rows as f32 * CELL_SIZE;
-        if bx >= -CELL_SIZE && by >= -CELL_SIZE && bx < board_w && by < board_h {
-            Some(snap_to_grid(
-                bx.max(0.0),
-                by.max(0.0),
-                CELL_SIZE,
-                self.tiling.board.rows,
-                self.tiling.board.active_cols,
-            ))
+        let block_w_cells = max_c - min_c + 1.0;
+        let block_h_cells = max_r - min_r + 1.0;
+        let fcol = (x - BOARD_OFFSET_X) / CELL_SIZE;
+        let frow = (y - BOARD_OFFSET_Y) / CELL_SIZE;
+        let board_cols = self.tiling.board.active_cols as f32;
+        let board_rows = self.tiling.board.rows as f32;
+        if fcol >= -1.0 && frow >= -1.0 && fcol < board_cols + 1.0 && frow < board_rows + 1.0 {
+            let ideal_col = fcol - block_w_cells * 0.5;
+            let ideal_row = frow - block_h_cells * 0.5;
+            let cursor_col = fcol.floor().clamp(0.0, (board_cols - 1.0).max(0.0)) as usize;
+            let cursor_row = frow.floor().clamp(0.0, (board_rows - 1.0).max(0.0)) as usize;
+            let snap = self
+                .tiling
+                .board
+                .resolve_drag_snap(block, ideal_row, ideal_col, cursor_row, cursor_col);
+            Some(snap.origin)
         } else {
             None
         }
@@ -574,6 +577,70 @@ impl PuzzleApp {
             });
             self.tiling.redo_stack.clear();
             self.tiling.tray_blocks.push((placed.block_id, placed.block));
+        }
+    }
+
+    /// Click-to-place the currently selected in-hand tray block onto the board using
+    /// entity-cell magnetic snap (P2 dual drag + click manipulation).
+    pub(super) fn handle_click_place(&mut self, x: f32, y: f32) {
+        if self.tiling.phase != GamePhase::Playing || self.tiling.dragging.is_some() {
+            return;
+        }
+        let Some(sel_id) = self.tiling.selected_block else {
+            return;
+        };
+        let Some(tray_idx) = self.tiling.tray_blocks.iter().position(|(id, _)| *id == sel_id) else {
+            return;
+        };
+        let bx = x - BOARD_OFFSET_X;
+        let by = y - BOARD_OFFSET_Y;
+        if bx < 0.0 || by < 0.0 {
+            return;
+        }
+        let target_col = (bx / CELL_SIZE) as usize;
+        let target_row = (by / CELL_SIZE) as usize;
+        if target_row >= self.tiling.board.rows || target_col >= self.tiling.board.active_cols {
+            return;
+        }
+        let block = self.tiling.tray_blocks[tray_idx].1.clone();
+        let snap = self
+            .tiling
+            .board
+            .resolve_magnetic_snap(&block, target_row, target_col, true);
+        if snap.valid && self.tiling.board.try_place(sel_id, &block, snap.origin) {
+            self.tiling.tray_blocks.remove(tray_idx);
+            self.tiling.selected_block = self.tiling.tray_blocks.first().map(|(id, _)| *id);
+            self.tiling.hint_highlight = None;
+            self.tiling.hint_level = 0;
+            self.tiling.status_message = None;
+            self.tiling.undo_stack.push(UndoAction::Place {
+                block_id: sel_id,
+                block,
+                origin: snap.origin,
+                tray_index: tray_idx,
+            });
+            self.tiling.redo_stack.clear();
+            self.tiling.attempt_count += 1;
+            self.tiling.place_anim = Some(PlaceAnimation {
+                block_id: sel_id,
+                frames_remaining: 8,
+            });
+            let has_silhouette = self.tiling.active_target_cells().is_some();
+            let is_creative_win = has_silhouette && self.tiling.check_creative_complete();
+            let is_challenge_win =
+                !has_silhouette && self.tiling.mode != GameMode::FreePlay && self.tiling.board.is_full();
+            if self.awards_completion(is_challenge_win) {
+                self.complete_tiling_level(false);
+            } else if is_creative_win {
+                self.complete_creative_tiling();
+            } else if self.meta.sound_enabled {
+                sound::play(SoundEffect::Place);
+            }
+        } else {
+            self.tiling.attempt_count += 1;
+            if self.meta.sound_enabled {
+                sound::play(SoundEffect::Error);
+            }
         }
     }
 
@@ -2006,14 +2073,95 @@ impl PuzzleApp {
         .on_press_maybe(if can_transform { Some(Message::FlipBlock) } else { None });
 
         let compact_cue = match lang {
-            Language::Chinese => "右键移除 · H 快捷键",
-            Language::English => "Right-click: Remove · H: Keys",
+            Language::Chinese => "点选落位 / 拖中右键·滚轮旋转 · H 快捷键",
+            Language::English => "Click/Drag · Wheel/R-click: Rotate · H: Keys",
+        };
+
+        // Persistent In-Hand workbench preview beside Rotate/Flip (P1).
+        let in_hand_block: Option<&Block> = self
+            .tiling
+            .dragging
+            .as_ref()
+            .map(|d| &d.block)
+            .or_else(|| {
+                self.tiling.selected_block.and_then(|sid| {
+                    self.tiling
+                        .tray_blocks
+                        .iter()
+                        .find(|(id, _)| *id == sid)
+                        .map(|(_, b)| b)
+                })
+            })
+            .or_else(|| self.tiling.tray_blocks.first().map(|(_, b)| b));
+
+        let in_hand_pill: Element<'_, Message> = if let Some(blk) = in_hand_block {
+            let max_r = blk.cells.iter().map(|c| c.0).max().unwrap_or(0).max(0) as usize;
+            let max_c = blk.cells.iter().map(|c| c.1).max().unwrap_or(0).max(0) as usize;
+            let cell_px = if (max_r + 1).max(max_c + 1) >= 4 { 7.0 } else { 9.0 };
+            let blk_color = theme::morandi_block_color(blk.block_type);
+            let blk_border = theme::darken(blk_color, 0.28);
+            let mut grid_col = column![].spacing(1.5).align_x(Alignment::Center);
+            for r in 0..=max_r {
+                let mut r_row = row![].spacing(1.5).align_y(Alignment::Center);
+                for c in 0..=max_c {
+                    if blk.cells.contains(&(r as i8, c as i8)) {
+                        r_row = r_row.push(
+                            container(Space::new(Length::Fixed(cell_px), Length::Fixed(cell_px))).style(
+                                move |_t: &iced::Theme| container::Style {
+                                    background: Some(Background::Color(blk_color)),
+                                    border: Border {
+                                        color: blk_border,
+                                        width: 0.8,
+                                        radius: 2.0.into(),
+                                    },
+                                    ..Default::default()
+                                },
+                            ),
+                        );
+                    } else {
+                        r_row = r_row.push(Space::new(Length::Fixed(cell_px), Length::Fixed(cell_px)));
+                    }
+                }
+                grid_col = grid_col.push(r_row);
+            }
+            let in_hand_label = match lang {
+                Language::Chinese => "手中",
+                Language::English => "In hand",
+            };
+            container(
+                row![
+                    text(in_hand_label).size(ts.caption).color(p.ink_secondary),
+                    container(grid_col)
+                        .width(Length::Fixed(40.0))
+                        .height(Length::Fixed(34.0))
+                        .align_x(iced::alignment::Horizontal::Center)
+                        .align_y(iced::alignment::Vertical::Center),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .height(Length::Fixed(48.0))
+            .padding([4, 12])
+            .align_y(iced::alignment::Vertical::Center)
+            .style(move |_t: &iced::Theme| container::Style {
+                background: Some(Background::Color(p.cell_slot)),
+                border: Border {
+                    color: p.board_frame_edge,
+                    width: 1.2,
+                    radius: 10.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+        } else {
+            Space::with_width(Length::Fixed(0.0)).into()
         };
 
         let bottom_bar = container(
             row![
                 text(stats_str).size(ts.caption).color(p.ink_secondary),
                 horizontal_space(),
+                in_hand_pill,
                 btn_rotate,
                 btn_flip,
                 horizontal_space(),
@@ -2386,6 +2534,7 @@ pub(super) fn tiling_input_to_ui(input: TilingInput) -> Message {
     match input {
         TilingInput::StartDrag(id, x, y) => Message::StartDrag(id, x, y),
         TilingInput::PickUpBlock(id, x, y) => Message::PickUpBlock(id, x, y),
+        TilingInput::ClickPlace(x, y) => Message::ClickPlace(x, y),
         TilingInput::ReturnBlockToTray(id) => Message::ReturnBlockToTray(id),
         TilingInput::DragMove(x, y) => Message::DragMove(x, y),
         TilingInput::EndDrag => Message::EndDrag,
@@ -2421,6 +2570,7 @@ mod tests {
 
     use super::super::tests::{fresh_app, fresh_app_with_dir, TempTestDir};
     use super::*;
+    use crate::games::tiling::snap_to_grid;
     use crate::meta::ThemeMode;
 
     proptest! {

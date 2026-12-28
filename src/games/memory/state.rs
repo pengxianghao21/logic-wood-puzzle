@@ -73,6 +73,8 @@ pub struct Card {
     pub state: CardState,
     /// Which player matched this card in `MemoryPlayMode::CoPlay` (`None` in `Solo` or before matching).
     pub matched_by: Option<PlayerTurn>,
+    /// Visual flip animation countdown (`1.0 -> 0.0` over ~0.22s; `0.0` = settled, P4).
+    pub flip_anim: f32,
 }
 
 /// Difficulty levels (PRD §四 难度曲线).
@@ -218,6 +220,28 @@ fn fisher_yates_shuffle<T>(slice: &mut [T], rng: &mut Lcg) {
 // MemoryState
 // ---------------------------------------------------------------------------
 
+/// One-slot snapshot captured right before an active-round Reset so accidental
+/// resets are 1-click recoverable without enabling mid-round flip cheating (P5).
+#[derive(Clone, Debug)]
+struct MemoryResetSnapshot {
+    cards: Vec<Card>,
+    rows: usize,
+    cols: usize,
+    difficulty: MemoryDifficulty,
+    play_mode: MemoryPlayMode,
+    current_turn: PlayerTurn,
+    player_scores: [usize; 2],
+    last_turn_bonus: bool,
+    flipped_this_turn: Vec<usize>,
+    matched_pairs: usize,
+    hint_count: usize,
+    hint_tier: u8,
+    auto_solved: bool,
+    elapsed_secs: f64,
+    input_locked: bool,
+    preview_remaining: f64,
+}
+
 /// Memory match game state (Elm-model: pure data, mutations via methods).
 #[derive(Debug)]
 pub struct MemoryState {
@@ -256,6 +280,8 @@ pub struct MemoryState {
     pub hint_flash_remaining: f64,
     /// L2 peek remaining time (PRD §六: 0.6s). Cleared by `tick`.
     pub peek_remaining: f64,
+    /// Recoverable pre-reset snapshot (cleared as soon as the player flips in the new round, P5).
+    last_reset_snapshot: Option<MemoryResetSnapshot>,
 }
 
 impl Default for MemoryState {
@@ -289,6 +315,7 @@ impl MemoryState {
             peek_target: None,
             hint_flash_remaining: 0.0,
             peek_remaining: 0.0,
+            last_reset_snapshot: None,
         }
     }
 
@@ -325,6 +352,7 @@ impl MemoryState {
                 pattern_id,
                 state: CardState::FaceDown,
                 matched_by: None,
+                flip_anim: 0.0,
             })
             .collect();
 
@@ -349,6 +377,7 @@ impl MemoryState {
         self.peek_remaining = 0.0;
         self.hint_tier = 0;
         self.auto_solved = false;
+        self.last_reset_snapshot = None;
         let preview = difficulty.preview_secs();
         self.preview_remaining = preview;
         // Medium/Hard have no preview (PRD §四) — go straight to Playing.
@@ -365,28 +394,101 @@ impl MemoryState {
     }
 
     /// Restart a fresh round preserving both `self.difficulty` and `self.play_mode`.
+    /// Captures a 1-slot pre-reset snapshot when resetting an in-progress round so
+    /// accidental resets can be undone in 1 click (P5).
     pub fn restart_current(&mut self) {
+        let should_snapshot = self.phase == MemoryPhase::Playing
+            && (self.matched_pairs > 0 || !self.flipped_this_turn.is_empty() || self.elapsed_secs > 1.0);
+        let snapshot = should_snapshot.then(|| MemoryResetSnapshot {
+            cards: self.cards.clone(),
+            rows: self.rows,
+            cols: self.cols,
+            difficulty: self.difficulty,
+            play_mode: self.play_mode,
+            current_turn: self.current_turn,
+            player_scores: self.player_scores,
+            last_turn_bonus: self.last_turn_bonus,
+            flipped_this_turn: self.flipped_this_turn.clone(),
+            matched_pairs: self.matched_pairs,
+            hint_count: self.hint_count,
+            hint_tier: self.hint_tier,
+            auto_solved: self.auto_solved,
+            elapsed_secs: self.elapsed_secs,
+            input_locked: self.input_locked,
+            preview_remaining: self.preview_remaining,
+        });
         self.start_game_with_mode(self.difficulty, self.play_mode);
+        self.last_reset_snapshot = snapshot;
+    }
+
+    /// Whether an accidental Reset can currently be undone (P5).
+    pub fn can_undo_reset(&self) -> bool {
+        self.last_reset_snapshot.is_some()
+    }
+
+    /// Restore the pre-reset round state if a recoverable Reset snapshot exists (P5).
+    pub fn undo_reset(&mut self) -> bool {
+        let Some(snap) = self.last_reset_snapshot.take() else {
+            return false;
+        };
+        self.cards = snap.cards;
+        self.rows = snap.rows;
+        self.cols = snap.cols;
+        self.difficulty = snap.difficulty;
+        self.play_mode = snap.play_mode;
+        self.current_turn = snap.current_turn;
+        self.player_scores = snap.player_scores;
+        self.last_turn_bonus = snap.last_turn_bonus;
+        self.flipped_this_turn = snap.flipped_this_turn;
+        self.matched_pairs = snap.matched_pairs;
+        self.hint_count = snap.hint_count;
+        self.hint_tier = snap.hint_tier;
+        self.auto_solved = snap.auto_solved;
+        self.elapsed_secs = snap.elapsed_secs;
+        self.input_locked = snap.input_locked;
+        self.preview_remaining = snap.preview_remaining;
+        self.hint_flash = None;
+        self.peek_target = None;
+        self.hint_flash_remaining = 0.0;
+        self.peek_remaining = 0.0;
+        self.phase = MemoryPhase::Playing;
+        true
+    }
+
+    /// Immediately end the opening Preview phase and start Playing (P4).
+    pub fn skip_preview(&mut self) -> bool {
+        if self.phase != MemoryPhase::Preview {
+            return false;
+        }
+        for c in &mut self.cards {
+            c.state = CardState::FaceDown;
+            c.flip_anim = 1.0;
+        }
+        self.preview_remaining = 0.0;
+        self.phase = MemoryPhase::Playing;
+        true
+    }
+
+    /// Remaining fraction (`0.0..=1.0`) of the opening Preview countdown (P4).
+    pub fn preview_fraction(&self) -> f32 {
+        if self.phase != MemoryPhase::Preview {
+            return 0.0;
+        }
+        let total = self.difficulty.preview_secs();
+        if total <= 0.0 {
+            return 0.0;
+        }
+        (self.preview_remaining / total).clamp(0.0, 1.0) as f32
     }
 
     // --- turn logic --------------------------------------------------------
 
-    /// Flip a face-down card. No-op if input is locked, the card is not
-    /// face-down, or two cards are already up this turn. Returns `true` if the
-    /// flip was accepted.
-    ///
-    /// When the second card is flipped: a match promotes both to `Matched` and
-    /// clears the turn; a mismatch locks input and arms the show timer, so
-    /// `tick` auto-resolves (flips both back) after `mismatch_show_secs`. The
-    /// UI never has to arm the timer itself — `tick` is self-sufficient.
+    /// Flip a face-down card. Clicking a 3rd face-down card during a mismatch
+    /// immediately resolves the old mismatched pair and flips the new card (P4 —
+    /// zero sluggish dead-time). Clicking an already face-up or matched card is a
+    /// no-op. Returns `true` if the flip was accepted.
     pub fn flip_card(&mut self, index: usize) -> bool {
         if self.phase != MemoryPhase::Playing {
-            return false;
-        }
-        if self.input_locked {
-            return false;
-        }
-        if self.flipped_this_turn.len() >= 2 {
             return false;
         }
         if index >= self.cards.len() {
@@ -395,8 +497,18 @@ impl MemoryState {
         if self.cards[index].state != CardState::FaceDown {
             return false;
         }
+        if self.input_locked {
+            // P4: click-through mismatch cancellation — immediately flip back
+            // the old mismatched pair (advancing Co-Play turn) and proceed.
+            self.resolve_mismatch();
+        }
+        if self.flipped_this_turn.len() >= 2 {
+            return false;
+        }
 
+        self.last_reset_snapshot = None;
         self.cards[index].state = CardState::FaceUp;
+        self.cards[index].flip_anim = 1.0;
         self.flipped_this_turn.push(index);
         // Clear transient hint visuals on any player action.
         self.hint_flash = None;
@@ -425,10 +537,8 @@ impl MemoryState {
                 }
             } else {
                 // Mismatch — lock input and arm the show timer here so `tick`
-                // is self-sufficient: it counts this down and auto-resolves
-                // after `mismatch_show_secs`. preview_remaining is ≤0 after the
-                // preview phase, so without arming, `tick` would resolve on the
-                // very next frame and the player would never see the 2nd card.
+                // auto-resolves after `mismatch_show_secs`, while clicking a 3rd
+                // face-down card can resolve early (P4).
                 self.input_locked = true;
                 self.last_turn_bonus = false;
                 self.preview_remaining = self.difficulty.mismatch_show_secs();
@@ -438,7 +548,8 @@ impl MemoryState {
     }
 
     /// Flip back a mismatched pair and unlock input. Called by the UI tick
-    /// after `mismatch_show_secs` have elapsed. In `CoPlay` mode, switches
+    /// after `mismatch_show_secs` have elapsed or immediately when the player
+    /// clicks a 3rd face-down card (P4). In `CoPlay` mode, switches
     /// `current_turn` to the other player.
     pub fn resolve_mismatch(&mut self) {
         if !self.input_locked || self.flipped_this_turn.len() != 2 {
@@ -447,6 +558,7 @@ impl MemoryState {
         for &i in &self.flipped_this_turn {
             if self.cards[i].state == CardState::FaceUp {
                 self.cards[i].state = CardState::FaceDown;
+                self.cards[i].flip_anim = 1.0;
             }
         }
         self.flipped_this_turn.clear();
@@ -456,9 +568,15 @@ impl MemoryState {
         }
     }
 
-    /// Advance the game clock by `dt` seconds. Handles preview countdown and
-    /// mismatch auto-resolve so the UI just calls this every frame.
+    /// Advance the game clock by `dt` seconds. Handles preview countdown,
+    /// smooth card-flip animation decay, and mismatch auto-resolve.
     pub fn tick(&mut self, dt: f64) {
+        let anim_step = (dt as f32) / 0.22;
+        for c in &mut self.cards {
+            if c.flip_anim > 0.0 {
+                c.flip_anim = (c.flip_anim - anim_step).max(0.0);
+            }
+        }
         match self.phase {
             MemoryPhase::Preview => {
                 self.preview_remaining -= dt;
@@ -466,7 +584,9 @@ impl MemoryState {
                     // Flip everything face-down and enter play.
                     for c in &mut self.cards {
                         c.state = CardState::FaceDown;
+                        c.flip_anim = 1.0;
                     }
+                    self.preview_remaining = 0.0;
                     self.phase = MemoryPhase::Playing;
                 }
             }
@@ -708,6 +828,7 @@ impl MemoryState {
         self.hint_flash_remaining = 0.0;
         self.peek_remaining = 0.0;
         self.preview_remaining = 0.0;
+        self.last_reset_snapshot = None;
         self.rows = 0;
         self.cols = 0;
         self.phase = MemoryPhase::DifficultySelection;
@@ -899,13 +1020,54 @@ mod tests {
     }
 
     #[test]
-    fn flip_third_card_rejected() {
+    fn clicking_third_card_during_mismatch_resolves_and_flips_immediately() {
         let mut s = MemoryState::new();
         s.start_game_seeded(MemoryDifficulty::Beginner, 7);
         s.tick(s.difficulty.preview_secs() + 0.01);
-        s.flip_card(0);
-        s.flip_card(1);
-        assert!(!s.flip_card(2), "third flip in one turn must be rejected");
+        let [a, b] = find_non_pair(&s);
+        let third = (0..s.cards.len()).find(|&i| i != a && i != b).unwrap();
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        assert!(s.input_locked);
+        // Clicking an already face-up mismatched card is still rejected.
+        assert!(!s.flip_card(a));
+        assert!(!s.flip_card(b));
+        // Clicking a 3rd face-down card resolves the mismatch immediately and flips it (P4).
+        assert!(s.flip_card(third));
+        assert!(!s.input_locked);
+        assert_eq!(s.cards[a].state, CardState::FaceDown);
+        assert_eq!(s.cards[b].state, CardState::FaceDown);
+        assert_eq!(s.cards[third].state, CardState::FaceUp);
+        assert_eq!(s.flipped_this_turn, vec![third]);
+        assert!(s.cards[third].flip_anim > 0.0, "flip animation should trigger");
+    }
+
+    #[test]
+    fn preview_skip_and_recoverable_reset_work() {
+        let mut s = MemoryState::new();
+        s.start_game_seeded(MemoryDifficulty::Beginner, 13);
+        assert_eq!(s.phase, MemoryPhase::Preview);
+        assert!(s.preview_fraction() > 0.9);
+        assert!(s.skip_preview());
+        assert_eq!(s.phase, MemoryPhase::Playing);
+        assert_eq!(s.preview_fraction(), 0.0);
+        assert!(s.cards.iter().all(|c| c.state == CardState::FaceDown));
+
+        // Match one pair then accidentally reset -> 1-click Undo Reset restores progress (P5).
+        let [a, b] = find_pair(&s);
+        assert!(s.flip_card(a));
+        assert!(s.flip_card(b));
+        assert_eq!(s.matched_pairs, 1);
+
+        s.restart_current();
+        assert_eq!(s.matched_pairs, 0);
+        assert!(s.can_undo_reset());
+        assert!(s.undo_reset());
+        assert_eq!(s.phase, MemoryPhase::Playing);
+        assert_eq!(s.matched_pairs, 1);
+        assert_eq!(s.cards[a].state, CardState::Matched);
+        assert_eq!(s.cards[b].state, CardState::Matched);
+        assert!(!s.can_undo_reset());
     }
 
     #[test]

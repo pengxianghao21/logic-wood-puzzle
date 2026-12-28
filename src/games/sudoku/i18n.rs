@@ -87,8 +87,8 @@ impl I18n {
             (English, Redo) => "Redo (Cmd+Shift+Z)",
             #[cfg(not(target_os = "macos"))]
             (English, Redo) => "Redo (Ctrl+Shift+Z)",
-            (Chinese, Reset) => "重置 (R)",
-            (English, Reset) => "Reset (R)",
+            (Chinese, Reset) => "重置 (Shift+R)",
+            (English, Reset) => "Reset (Shift+R)",
             (Chinese, Back) => "返回",
             (English, Back) => "Back",
             (Chinese, BackToLevels) => "选关",
@@ -118,13 +118,17 @@ impl I18n {
             (Chinese, NewStamp) => "获得新工坊印章!",
             (English, NewStamp) => "New Workshop Stamp!",
             #[cfg(target_os = "macos")]
-            (Chinese, Controls) => "点击/方向键选格  数字键填入  N: 草稿  0/退格: 擦除  Cmd+Z: 撤销  R: 重置",
+            (Chinese, Controls) => "点击/方向键选格  数字键填入  N: 草稿  0/退格: 擦除  Cmd+Z: 撤销  Shift+R: 重置",
             #[cfg(not(target_os = "macos"))]
-            (Chinese, Controls) => "点击/方向键选格  数字键填入  N: 草稿  0/退格: 擦除  Ctrl+Z: 撤销  R: 重置",
+            (Chinese, Controls) => "点击/方向键选格  数字键填入  N: 草稿  0/退格: 擦除  Ctrl+Z: 撤销  Shift+R: 重置",
             #[cfg(target_os = "macos")]
-            (English, Controls) => "Click/Arrows: Select  1-9: Digit  N: Notes  0/Bksp: Erase  Cmd+Z: Undo  R: Reset",
+            (English, Controls) => {
+                "Click/Arrows: Select  1-9: Digit  N: Notes  0/Bksp: Erase  Cmd+Z: Undo  Shift+R: Reset"
+            }
             #[cfg(not(target_os = "macos"))]
-            (English, Controls) => "Click/Arrows: Select  1-9: Digit  N: Notes  0/Bksp: Erase  Ctrl+Z: Undo  R: Reset",
+            (English, Controls) => {
+                "Click/Arrows: Select  1-9: Digit  N: Notes  0/Bksp: Erase  Ctrl+Z: Undo  Shift+R: Reset"
+            }
         }
     }
 

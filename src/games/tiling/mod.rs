@@ -87,6 +87,7 @@ pub(crate) fn compute_tray_layout(blocks: &[(usize, Block)], tray_start_x: f32) 
 }
 
 /// Snap pixel coordinates to the nearest grid cell.
+#[cfg(test)]
 pub(crate) fn snap_to_grid(px: f32, py: f32, cell_size: f32, rows: usize, active_cols: usize) -> BoardPos {
     let col = (px / cell_size).floor().max(0.0).min((active_cols as f32) - 1.0) as usize;
     let row = (py / cell_size).floor().max(0.0).min((rows as f32) - 1.0) as usize;
@@ -95,12 +96,13 @@ pub(crate) fn snap_to_grid(px: f32, py: f32, cell_size: f32, rows: usize, active
 
 // --- Canvas interaction state ---
 
-/// Tiling-specific canvas state (invalid-placement flash, hover tracking).
+/// Tiling-specific canvas state (invalid-placement flash, hover tracking, smooth scroll-wheel accum).
 #[derive(Debug, Default)]
 pub struct TilingCanvasState {
     pub invalid_flash_remaining: u32,
     pub invalid_cells: Vec<(usize, usize)>,
     pub hover_pos: Option<(f32, f32)>,
+    pub wheel_accum: f32,
 }
 
 // --- GamePlugin registration ---

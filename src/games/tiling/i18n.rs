@@ -153,13 +153,13 @@ impl I18n {
             (Chinese, BoardFull) => "底盘已满",
             (English, BoardFull) => "Board is full",
             #[cfg(target_os = "macos")]
-            (Chinese, Controls) => "R: 旋转  F: 翻转  右键: 移除积木  Cmd+Z: 撤销",
+            (Chinese, Controls) => "R/滚轮/拖中右键: 旋转  F: 翻转  右键: 收回  Cmd+Z: 撤销",
             #[cfg(not(target_os = "macos"))]
-            (Chinese, Controls) => "R: 旋转  F: 翻转  右键: 移除积木  Ctrl+Z: 撤销",
+            (Chinese, Controls) => "R/滚轮/拖中右键: 旋转  F: 翻转  右键: 收回  Ctrl+Z: 撤销",
             #[cfg(target_os = "macos")]
-            (English, Controls) => "R: Rotate  F: Flip  Right-click: Remove  Cmd+Z: Undo",
+            (English, Controls) => "R/Wheel: Rotate  F: Flip  Right-click: Remove  Cmd+Z: Undo",
             #[cfg(not(target_os = "macos"))]
-            (English, Controls) => "R: Rotate  F: Flip  Right-click: Remove  Ctrl+Z: Undo",
+            (English, Controls) => "R/Wheel: Rotate  F: Flip  Right-click: Remove  Ctrl+Z: Undo",
             (Chinese, FullChallenge) => "全盘挑战",
             (English, FullChallenge) => "Full Board",
             (Chinese, Free) => "自由拼图",
@@ -186,19 +186,19 @@ impl I18n {
             (English, HelpTitle) => "Keyboard Shortcuts",
             #[cfg(target_os = "macos")]
             (Chinese, HelpContent) => {
-                "R: 旋转积木  F: 翻转积木\n右键: 移除积木到托盘\nCmd+Z: 撤销  Cmd+Shift+Z: 重做\nH: 显示/隐藏此帮助"
+                "R / 滚轮 / 拖拽中右键: 旋转积木  F: 翻转积木\n左键点选积木后可直接点棋盘落位，或拖拽摆放\n右键已放积木: 收回托盘  Cmd+Z: 撤销  Cmd+Shift+Z / Cmd+Y: 重做\nH: 显示/隐藏此帮助"
             }
             #[cfg(not(target_os = "macos"))]
             (Chinese, HelpContent) => {
-                "R: 旋转积木  F: 翻转积木\n右键: 移除积木到托盘\nCtrl+Z: 撤销  Ctrl+Shift+Z: 重做\nH: 显示/隐藏此帮助"
+                "R / 滚轮 / 拖拽中右键: 旋转积木  F: 翻转积木\n左键点选积木后可直接点棋盘落位，或拖拽摆放\n右键已放积木: 收回托盘  Ctrl+Z: 撤销  Ctrl+Shift+Z / Ctrl+Y: 重做\nH: 显示/隐藏此帮助"
             }
             #[cfg(target_os = "macos")]
             (English, HelpContent) => {
-                "R: Rotate  F: Flip\nRight-click: Remove block\nCmd+Z: Undo  Cmd+Shift+Z: Redo\nH: Toggle this help"
+                "R / Wheel / Right-click while dragging: Rotate  F: Flip\nDrag or select a piece then click the board to place\nRight-click placed block: Remove  Cmd+Z: Undo  Cmd+Shift+Z / Cmd+Y: Redo\nH: Toggle this help"
             }
             #[cfg(not(target_os = "macos"))]
             (English, HelpContent) => {
-                "R: Rotate  F: Flip\nRight-click: Remove block\nCtrl+Z: Undo  Ctrl+Shift+Z: Redo\nH: Toggle this help"
+                "R / Wheel / Right-click while dragging: Rotate  F: Flip\nDrag or select a piece then click the board to place\nRight-click placed block: Remove  Ctrl+Z: Undo  Ctrl+Shift+Z / Ctrl+Y: Redo\nH: Toggle this help"
             }
             (Chinese, Creative) => "创意拼图",
             (English, Creative) => "Creative Mode",
