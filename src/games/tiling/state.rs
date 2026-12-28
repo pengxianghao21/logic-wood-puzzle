@@ -417,6 +417,16 @@ impl TilingState {
     /// Pushes a pre-reset snapshot onto `undo_stack` when resetting an active board
     /// so accidental resets are 1-click recoverable (P5).
     pub fn reset(&mut self) {
+        // Regression (monkey seed=1424031749): return any in-flight dragged block
+        // to the tray before snapshotting `before_tray`, so Undo after Reset never
+        // drops the dragged piece.
+        if let Some(drag) = self.dragging.take() {
+            let idx = drag
+                .tray_index
+                .unwrap_or(self.tray_blocks.len())
+                .min(self.tray_blocks.len());
+            self.tray_blocks.insert(idx, (drag.block_id, drag.block));
+        }
         let recoverable = self.phase == GamePhase::Playing && !self.board.placed_blocks.is_empty();
         let before_placed = if recoverable {
             self.board.placed_blocks.clone()
@@ -944,6 +954,42 @@ mod tests {
         state.redo();
         assert!(state.board.placed_blocks.is_empty());
         assert_eq!(state.tray_blocks.len(), initial_tray);
+    }
+
+    #[test]
+    fn test_reset_while_dragging_then_undo_preserves_all_blocks() {
+        // Regression (monkey seed=1424031749): resetting mid-drag and undoing must
+        // never drop the held piece from total piece area.
+        let mut state = TilingState::new();
+        state.start_stage(0);
+        let playable = state.active_area();
+
+        // Place one piece on the board so Reset captures a recoverable snapshot.
+        let (placed_id, placed_blk) = state.tray_blocks.remove(0);
+        assert!(state
+            .board
+            .try_place(placed_id, &placed_blk, BoardPos { row: 0, col: 0 }));
+
+        // Hold a second piece in mid-air drag.
+        let (drag_id, drag_blk) = state.tray_blocks.remove(0);
+        state.dragging = Some(super::super::DragState {
+            block_id: drag_id,
+            block: drag_blk,
+            cursor_pos: (100.0, 100.0),
+            snap_pos: None,
+            from_board: false,
+            tray_index: Some(0),
+        });
+
+        state.reset();
+        state.undo();
+        let placed_area: usize = state.board.placed_blocks.iter().map(|pb| pb.block.cells.len()).sum();
+        let tray_area: usize = state.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+        assert_eq!(
+            placed_area + tray_area,
+            playable,
+            "Undo after mid-drag Reset must preserve 100% of block area"
+        );
     }
 
     proptest! {

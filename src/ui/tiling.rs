@@ -419,6 +419,7 @@ impl PuzzleApp {
 
     pub(super) fn handle_tiling_reset(&mut self) {
         self.cancel_active_solver();
+        self.cancel_tiling_drag();
         self.last_meta_delta = None;
         self.tiling.reset();
     }
@@ -525,6 +526,10 @@ impl PuzzleApp {
     }
 
     pub(super) fn handle_start_drag(&mut self, block_id: usize, x: f32, y: f32) {
+        // Regression (monkey seed=1424031749): never overwrite an active drag state.
+        if self.tiling.dragging.is_some() {
+            return;
+        }
         self.tiling.hint_highlight = None;
         self.tiling.hint_level = 0;
         self.tiling.status_message = None;
@@ -544,6 +549,9 @@ impl PuzzleApp {
     }
 
     pub(super) fn handle_pick_up_block(&mut self, block_id: usize, x: f32, y: f32) {
+        if self.tiling.dragging.is_some() {
+            return;
+        }
         self.tiling.hint_highlight = None;
         self.tiling.hint_level = 0;
         self.tiling.status_message = None;

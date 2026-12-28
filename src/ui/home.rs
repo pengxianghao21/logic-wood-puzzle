@@ -201,6 +201,7 @@ impl PuzzleApp {
 
     pub(super) fn handle_select_game(&mut self, kind: GameKind) {
         self.cancel_active_solver();
+        self.cancel_tiling_drag();
         self.tiling.solution_anim = None;
         self.memory_last_tick = None;
         self.memory_status = None;
