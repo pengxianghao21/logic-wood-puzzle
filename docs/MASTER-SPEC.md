@@ -406,3 +406,20 @@
   - **推箱仓库**：画布直点相邻推箱、直线寻路步进、触控轻滑与 110ms 平滑插值；取消裸 `R` 重置改为 `Shift+R`，重置压入撤销栈并补齐 `重做`。
   - **木刻数独**：填数自动清理同行/列/宫过期草稿、数字盘显示剩余数与填满灰显 `✓`、提示升级为 `L1 → L2 候选高亮 → L3 填入`、重置可撤销 + 重做。
   - **全局壳层**：顶栏「工坊印章」升级为可点 15 枚印章册浮层（一键直达关卡）、统一 `Esc` 状态栈与全局 `Ctrl/Cmd+Z` / `Shift+Z`；核心壳层 + WASM gzip 后 **`69.15 KiB`**（`< 250 KiB`），全量离线包 **`175.14 KiB`**，线上浏览器 `0` 报错、`0` 失败请求。
+
+### 6.10 v1.1 桌面端 Rust App 按 P1–P6 铁律反向审计与手感对齐验收记录（2026-12-28）
+
+- [x] **木块拼图桌面端（P1 / P2 / P3 / P5）**：
+  - **手中塑形与空中转向**：底栏新增持久「手中」木块实时形状预览胶囊，紧邻 `旋转 (R)` / `翻转 (F)`；修复拖拽中右键误删棋盘下方已放积木的缺陷（拖拽中右键强制旋转手持积木），补齐滚轮旋转（含 macOS 触控板 `wheel_accum` 像素平滑防抖）与 `Cmd/Ctrl+Y` 重做。
+  - **实体格磁吸与点选落位双模式**：在 `Board` 新增 `resolve_magnetic_snap`（实体格覆盖 + 1 格邻域凹槽磁吸 + 严格盘内钳制回退）与 `resolve_drag_snap`，新增 `TilingInput::ClickPlace` 支持「点选木块 → 棋盘悬停虚影 → 点击落位」并与拖拽并行；单测与实机验证 6×4 第 1 关 `_|` 凹槽在 `(0,0)` 被占时一次落位。
+  - **物理木缝与碰撞标记**：`draw_wood_cell_joined_impl` 按 `CellJoins` 融合同块内部拼缝并保留异块外缘深凹木缝（`draw_grid_lines_impl` 跳过同块内部网格线），非法预览严格钳制在棋盘内并对每个冲突格绘制赤陶 **`×`** 标记；`UndoAction::Reset` 使盘中重置支持一键撤销/重做。
+- [x] **记忆翻牌桌面端（P4 / P5）**：
+  - 消除失配期硬锁定（直点第 3 张暗牌立即翻回旧失配对并在双人模式下切回合，随后翻开第 3 张牌）；单/双人模式统一呈现记忆预览倒计时条与「立即开始」按钮（点击牌面也可提前开局）；引入固定槽位零重排水平翻转动画（`Card::flip_anim`，0.22s）与 1 槽位防误重置「撤销重置」（不破坏牌局防作弊公平性）。
+- [x] **推箱仓库桌面端（P2 / P4 / P5）**：
+  - 消除裸 `R` 与拼图旋转键的破坏性冲突（强制 `Shift+R` 重置），补齐裸 `Z` 撤销与 `Cmd/Ctrl+Y` 重做；盘中重置压入 `MoveRecord::Reset` 支持一键撤销/重做；支持无障碍直线走廊直点步行（`SokobanMessage::ClickLineMove`）与 110ms 木偶/木箱平滑滑行插值（`SokobanSlideAnim`），悬停高亮与指针光标仅作用于可达格（零误导性可点提示）。
+- [x] **木刻数独与全局壳层桌面端（P5 / P6）**：
+  - **木刻数独**：数字盘补齐各数字剩余计数、填满自动降噪灰显与 `L2` 候选数字金色高亮；强制 `Shift+R` 重置 + `Cmd/Ctrl+Y` 重做 + `SudokuAction::Reset` 一键撤销/重做。
+  - **全局壳层**：修复 `EscapeKey` 严格按 `Help → BreakReminder → DeadlockNudge（移除 note_input 提前误清）→ MaterialPicker → BlueprintEditor → CollectionBook → 取消拖拽并安全归还木块 → 清除选中 → 返回木盒` 逐层退栈；`canvas::Program::update` 增加弹窗与通关遮罩键盘防穿透守卫；`collection.rs` / `meta_hud.rs` 只读状态徽章与「使用中」材质切换为无投影平嵌样式 `flat_status_badge_style_mat` 消除假按钮误导。
+- [x] **工程门禁与隔离实机 GUI 验收**：
+  - `cargo fmt -- --check`、`cargo clippy --all-targets --offline -- -D warnings`（`0` 警告）、`cargo test --offline`（**`519/519`** 通过，新增 12 项 P1–P6 回归测试）、`cargo test --release --offline -- perf_under_100ms_release`（`0.02s < 100ms`）、隔离 `HOME` `--smoke` 与 `src/games/` 严格 `0` 条 `use crate::ui` 全部通过。
+  - 在隔离 `HOME=/tmp/lwp-v11-qa-home` 下启动 Release 二进制，通过 `orca computer` 后台截屏与交互实机复核：拼图同色双 `C` 块无缝内部融合 + 清晰中间木缝、底栏「手中」预览、赤陶 `×` 冲突标记、死锁弹窗防穿透 + `Esc` 逐层退栈；记忆翻牌预览倒计时条 +「立即开始」；数独数字盘剩余数与 L2 候选金色高亮；收藏册平嵌只读徽章；推箱 `Shift+R` 底栏。真实配置目录 `~/Library/Application Support/logic-wood-puzzle/*` 5 个文件 SHA-256 逐字节零变更。

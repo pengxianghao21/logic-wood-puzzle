@@ -62,7 +62,7 @@ Synthesized from Don Norman (*The Design of Everyday Things*), Celia Hodent (*Th
   - Desktop Rust changes:
     - `cargo fmt -- --check`
     - `cargo clippy --all-targets -- -D warnings` (compatible with latest stable Rust clippy)
-    - `cargo test` (`507` desktop tests passing)
+    - `cargo test` (`519` desktop tests passing)
     - `cargo test --release -- perf_under_100ms_release` (`< 100ms` budget; `~0.02s` actual)
     - `cargo run -- --smoke`
   - Web/WASM changes (`web/`):
