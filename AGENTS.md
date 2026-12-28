@@ -54,24 +54,45 @@ Synthesized from Don Norman (*The Design of Everyday Things*), Celia Hodent (*Th
 
 ---
 
-## 4. Build, Test & Verification Policy
+## 4. Build, Test, Parity & Performance Governance
 
-- **Current Version & MSRV**: `v1.0.1`, Rust `1.87+` (`wasm32-unknown-unknown` target for `web/wasm/`).
-- **Zero Real Config Pollution**: Tests and GUI QA MUST NEVER mutate the user's real OS data directory (`~/Library/Application Support/logic-wood-puzzle/`). Always use `MetaState::with_data_dir(None)` or isolated temporary `HOME` directories.
-- **Required Gates Before Commit / Release**:
-  - Desktop Rust changes:
-    - `cargo fmt -- --check`
-    - `cargo clippy --all-targets -- -D warnings` (compatible with latest stable Rust clippy)
-    - `cargo test` (`519` desktop tests passing)
-    - `cargo test --release -- perf_under_100ms_release` (`< 100ms` budget; `~0.02s` actual)
-    - `cargo run -- --smoke`
-  - Web/WASM changes (`web/`):
-    - `cargo test --manifest-path web/wasm/Cargo.toml` (`11` WASM engine tests)
-    - `cargo clippy --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`
-    - `node --check web/app.js`
-    - `./scripts/build-web-demo.sh` (verifies `0` external URLs, `< 120 KiB` gzipped WASM, `< 250 KiB` gzipped core shell+WASM)
-    - Live browser verification on desktop (`1280×800`) and mobile (`390×844`) viewports with `0` console/network errors
-  - Packaging scripts: `bash -n scripts/*.sh`
+- **Current Version & MSRV**: `v1.0.1` (`v1.1` desktop + QA/perf governance ready on `main`), Rust `1.87+` (`wasm32-unknown-unknown` target for `web/wasm/`).
+- **Zero Real Config Pollution**: Tests, Monkey fuzzers, perf benchmarks, and GUI QA MUST NEVER mutate the user's real OS data directory (`~/Library/Application Support/logic-wood-puzzle/`). Always use `MetaState::with_data_dir(None)` or isolated temporary `HOME` directories.
+
+### 4.1 Mandatory Regression Test Rule (No Fix Without Regression Test)
+- **Every bug fix, defect patch, or edge-case fix MUST ship with at least 1 automated regression test** reproducing the exact root cause (`// Regression: <root cause>`) — in `src/` (`cargo test` / `proptest`), `web/wasm/` (`cargo test --manifest-path web/wasm/Cargo.toml`), or `scripts/web-e2e.py`.
+- A bug found in manual QA, Monkey testing, or user feedback is by definition a test-coverage gap: never patch production code alone without closing the test gap.
+- Only pure OS window/pixel rendering defects that cannot be asserted headlessly may omit a unit test — and MUST record the exemption reason plus isolated real GUI/browser screenshot evidence in [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
+
+### 4.2 Cross-Platform Parity & Anti-Drift Policy (`Desktop src/` ↔ `Web/WASM web/`)
+- **Mandatory Synchronous Parity**: Shared gameplay rules, `P1–P6` interaction invariants, cross-game shortcuts (`Shift+R` reset, `Escape` state stack, `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`), 4 Craft Material semantics, and shared bug fixes MUST stay aligned across BOTH Desktop (`src/`) and Web/WASM (`web/`).
+- If a cross-platform fix must be split across PRs due to size, open/record a tracked parity debt item immediately; **no new release tag (`v*`) may be cut while an open cross-platform parity gap exists**.
+- **Documented Product Scope Boundaries (Intentional, Never Silent Drift)**:
+  - Desktop (`src/`): full 101-level local archive, Silhouette Blueprint Editor (JSON import/export), external `.xsb`/`.json` Sokoban level packs, native rodio audio, signed installers.
+  - Web/WASM (`web/`): zero-install offline mobile & desktop edition (`< 120 KiB` gzipped WASM, `< 250 KiB` gzipped core shell+WASM, `0` external URLs) with 15 curated Workshop Stamps.
+  - Never excuse an unported bug fix or UX regression as a "platform difference."
+
+### 4.3 Three-Tier Automated QA Pyramid, Monkey Stability & Performance Ownership
+Performance and stability naturally regress across versions unless guarded by automated baselines and explicit ownership:
+
+1. **L1 · Every PR / Push Hard Gate (`.github/workflows/ci.yml`, `< 5 min`)**:
+   - `cargo fmt -- --check` & `bash -n scripts/*.sh` & `python3 -m py_compile scripts/web-e2e.py`
+   - `cargo clippy --all-targets -- -D warnings` (Linux / macOS / Windows, latest stable Rust)
+   - `cargo test` (`525+` tests, including P1–P6 regressions + deterministic **Monkey stability smoke** `2,000` ops/game + UI shell Monkey `1,500` ops)
+   - `cargo test --release -- perf_under_100ms_release` & `perf_suite_all_four_games_release --nocapture` (all 4 game engines)
+   - Web parity gate on every PR: `cargo clippy` + `cargo test` for `web/wasm/`, `node --check web/app.js`, `./scripts/build-web-demo.sh` (`0` external URLs, `< 120 KiB` WASM, `< 250 KiB` core shell)
+   - Automated `./scripts/perf-guard.sh` against [`benchmarks/perf-baseline.json`](benchmarks/perf-baseline.json) (posts Markdown scorecard to GitHub Actions Step Summary)
+2. **L2 · Weekly Scheduled & Pre-Release Deep QA (`.github/workflows/nightly-qa.yml`)**:
+   - **Deep Monkey Soak**: `LWP_MONKEY_STEPS=50000 cargo test --release -- monkey_ --nocapture` (prints reproducible seed on any failure)
+   - **Headless Chromium Web E2E**: `python3 scripts/web-e2e.py` across Desktop (`1280×800`) and Mobile (`390×844`) — verifies `0` console/page errors, `0` failed/external requests, `0` mobile horizontal overflow, and core P1–P6 flows across all 4 games
+   - **Automated Performance Regression Reporter**: runs `./scripts/perf-guard.sh --report-out perf-report.md`; warns above `+15%` latency / `+10%` bundle drift (beyond noise floor `min_delta`), fails above `+30%` latency / `+20%` bundle regression or any hard budget breach, and **automatically opens or updates a `[Perf Regression]` GitHub Issue** labeled `perf-regression`.
+3. **L3 · Release Tag Sign-Off (`v*`)**:
+   - Confirm zero open cross-platform parity debt and zero open `perf-regression` issues; run isolated-`HOME` desktop GUI + live browser visual verification; archive the release scorecard in [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
+
+**Explicit Ownership (Authoring vs. Verification Split)**:
+- **Automated Sentinel (`ci.yml` + `nightly-qa.yml` + `scripts/perf-guard.sh`)**: 24/7 continuous monitor & automated reporter (Step Summary + `[Perf Regression]` Issue).
+- **PR Author / Coding Agent**: First-line owner — must supply regression tests for every bug fix, verify cross-platform parity, and resolve red CI/perf gates before merge (never loosen budgets to silence a regression).
+- **Independent Release Reviewer / Maintainer**: Audits L2/L3 QA reports independently of authoring; ONLY an independent reviewer may approve updating [`benchmarks/perf-baseline.json`](benchmarks/perf-baseline.json) (`./scripts/perf-guard.sh --update-baseline`) when intentional content growth justifies a new baseline.
 
 ---
 
@@ -82,9 +103,10 @@ AGENTS.md                        # Canonical AI agent governance & P1–P6 gamep
 CLAUDE.md                        # Bridge pointer to AGENTS.md for Claude Code
 README.md / README.zh-CN.md      # Bilingual Pyramid-Principle user entrypoints
 assets/                          # 31 SVGs, 7 wooden Foley WAVs, icons (.icns/.ico/hicolor), packs/, screenshots/
+benchmarks/                      # Version-controlled perf-baseline.json for automated regression guard
 docs/                            # MASTER-SPEC.md, RELEASE-SIGNING.md, design-collection.md, user-guide.md, archive/
 packaging/                       # macOS entitlements.plist + Windows NSIS / WiX v4 MSI definitions
-scripts/                         # Cross-platform packaging, signing, Web/WASM build & deploy scripts
+scripts/                         # Packaging, signing, Web/WASM build, perf-guard.sh & headless web-e2e.py
 web/                             # Zero-CDN offline Web/WASM app (index.html, style.css, app.js, wasm/ crate)
 src/
 ├── main.rs & sound.rs           # Entry, --smoke, CJK font loading, lazy rodio Foley worker thread

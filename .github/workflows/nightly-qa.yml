@@ -1,0 +1,171 @@
+name: Nightly & Pre-Release QA (Monkey, Web E2E, Perf Guard)
+
+on:
+  schedule:
+    # Weekly Monday 02:00 UTC deep QA & performance trend audit.
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      monkey_steps:
+        description: "Randomized Monkey steps per game & UI shell (default: 50000)"
+        required: false
+        default: "50000"
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: nightly-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Deep seeded Monkey / fuzz stability soak across all 4 engines + UI shell.
+  deep-monkey-soak:
+    name: Deep Monkey Stability Soak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libvulkan-dev libvulkan1 libasound2-dev
+
+      - name: Run deep Monkey stability soak
+        env:
+          LWP_MONKEY_STEPS: ${{ inputs.monkey_steps || '50000' }}
+        run: cargo test --release -- monkey_ --nocapture
+
+  # Headless Chromium E2E across Desktop (1280x800) & Mobile (390x844) on built Web/WASM bundle.
+  web-e2e:
+    name: Headless Chromium Web E2E (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/wasm -> target
+
+      - name: Ensure wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Build offline Web/WASM bundle
+        run: ./scripts/build-web-demo.sh
+
+      - name: Install Playwright & Chromium
+        run: |
+          python3 -m pip install --upgrade pip playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run Desktop (1280x800) & Mobile (390x844) Web E2E suite
+        run: python3 scripts/web-e2e.py
+
+  # Performance & payload trend guard with automatic GitHub Issue reporting on regression.
+  perf-regression-guard:
+    name: Performance Baseline Guard & Auto-Reporter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            web/wasm -> target
+
+      - name: Install system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libvulkan-dev libvulkan1 libasound2-dev
+
+      - name: Ensure wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Run performance & payload guard
+        id: perf
+        continue-on-error: true
+        run: ./scripts/perf-guard.sh --report-out perf-report.md
+
+      - name: Upload performance scorecard artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-scorecard-${{ github.run_number }}
+          path: perf-report.md
+          retention-days: 30
+
+      - name: Open or update GitHub Issue on performance regression
+        if: steps.perf.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            const report = fs.existsSync("perf-report.md")
+              ? fs.readFileSync("perf-report.md", "utf8")
+              : "Performance guard failed before generating perf-report.md.";
+            const title = "[Perf Regression] Automated Performance / Payload Guard Alert";
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              `Automated performance/payload regression detected on commit \`${context.sha.slice(0, 7)}\`.`,
+              "",
+              `- **Workflow Run**: ${runUrl}`,
+              `- **Reproduce locally**: \`./scripts/perf-guard.sh\``,
+              "",
+              report,
+            ].join("\n");
+
+            // Ensure `perf-regression` label exists (best-effort).
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: "perf-regression",
+                color: "B86B3B",
+                description: "Automated performance or payload budget regression alert",
+              });
+            } catch (_) {}
+
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              labels: "perf-regression",
+              per_page: 20,
+            });
+            const match = existing.data.find((i) => i.title === title);
+            if (match) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: match.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ["perf-regression"],
+              });
+            }
+
+      - name: Fail job when performance guard failed
+        if: steps.perf.outcome == 'failure'
+        run: exit 1

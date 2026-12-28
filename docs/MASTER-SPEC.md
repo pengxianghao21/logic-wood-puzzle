@@ -423,3 +423,15 @@
 - [x] **工程门禁与隔离实机 GUI 验收**：
   - `cargo fmt -- --check`、`cargo clippy --all-targets --offline -- -D warnings`（`0` 警告）、`cargo test --offline`（**`519/519`** 通过，新增 12 项 P1–P6 回归测试）、`cargo test --release --offline -- perf_under_100ms_release`（`0.02s < 100ms`）、隔离 `HOME` `--smoke` 与 `src/games/` 严格 `0` 条 `use crate::ui` 全部通过。
   - 在隔离 `HOME=/tmp/lwp-v11-qa-home` 下启动 Release 二进制，通过 `orca computer` 后台截屏与交互实机复核：拼图同色双 `C` 块无缝内部融合 + 清晰中间木缝、底栏「手中」预览、赤陶 `×` 冲突标记、死锁弹窗防穿透 + `Esc` 逐层退栈；记忆翻牌预览倒计时条 +「立即开始」；数独数字盘剩余数与 L2 候选金色高亮；收藏册平嵌只读徽章；推箱 `Shift+R` 底栏。真实配置目录 `~/Library/Application Support/logic-wood-puzzle/*` 5 个文件 SHA-256 逐字节零变更。
+
+### 6.11 工程治理升级 · 缺陷回归测试、多端对齐与三层自动化 QA / 性能守护（2026-12-28）
+
+- [x] **三大治理红线写入规范（`AGENTS.md §4.1–§4.3`）**：
+  - **缺陷必补回归测试（§4.1）**：任何缺陷修复必须同 Patch 补齐对应根因回归测试（`// Regression: ...`），闭环覆盖盲区。
+  - **跨端一致性与防漂移（§4.2）**：明确 `src/` 与 `web/` 的强制同步范围（玩法规则、`P1–P6`、快捷键、4 材质语义、共享 Bug 修复）与产品分层边界，存在未闭环跨端欠账禁止发版。
+  - **三层自动化 QA 金字塔与性能责任分权（§4.3）**：确立 `L1 PR 门禁` / `L2 定时深度巡检` / `L3 发版签核` 及「自动哨兵（监控与自动提 Issue）→ 改动作者（第一修复责任）→ 独立发版评审（唯一基线更新审批）」三权分立机制。
+- [x] **确定性 Monkey 稳定性测试 & 首跑即捕获真实缺陷**：
+  - 新增 `src/games/stability_and_perf_tests.rs`（4 款游戏状态机确定性 Monkey）与 `src/ui/mod.rs` UI 壳层 Monkey（PR 默认 2,000/1,500 步，周巡检 `LWP_MONKEY_STEPS=50000`）；首次运行即在 `seed=1424031749 step=748` 捕获「拖拽中触发 `Reset` 后点击 `Undo` 以及重复 `StartDrag` 导致在手木块丢失」的真实状态缺陷，已在 `TilingState::reset`、`handle_start_drag` / `handle_pick_up_block`、`handle_tiling_reset`、`handle_select_game` 根治，并补充 `test_reset_while_dragging_then_undo_preserves_all_blocks` 回归单测。
+- [x] **4 游戏性能基线守护、Web Playwright E2E 与自动化工作流**：
+  - 新增 `benchmarks/perf-baseline.json`、`scripts/perf-guard.sh`（覆盖 4 游戏 Release 求解 + WASM/核心/全量 gzip 体积 + 隔离 `--smoke` 启动耗时共 9 项指标，输出 Markdown 成绩单）、`scripts/web-e2e.py`（Playwright 无头 Chromium 覆盖桌面 `1280×800` 与移动端 `390×844` 零溢出/零报错/零外部请求与 4 游戏 P1–P6 闭环）。
+  - 升级 `.github/workflows/ci.yml`（L1 补齐 Web 壳层语法与体积门禁、4 游戏 Release 性能套与 `perf-guard` Step Summary），新增 `.github/workflows/nightly-qa.yml`（L2 周度/手动 50,000 步 Monkey 压力、Playwright E2E、性能衰退自动创建/更新 `perf-regression` GitHub Issue）与 `.github/ISSUE_TEMPLATE/perf-regression.md`。

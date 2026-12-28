@@ -14,7 +14,7 @@ on:
       - "docs/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -34,9 +34,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
-  # Fast shell syntax verification for all build/packaging scripts.
+  # Fast shell & Python QA script syntax verification.
   shell-check:
-    name: Shell Scripts Syntax
+    name: Scripts Syntax Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -44,9 +44,12 @@ jobs:
       - name: Validate shell scripts (bash -n)
         run: bash -n scripts/*.sh
 
-  # Zero-dependency pure-Rust WASM engine unit tests, clippy, and wasm32 release build.
+      - name: Validate Python E2E script syntax
+        run: python3 -m py_compile scripts/web-e2e.py
+
+  # Zero-dependency pure-Rust WASM engine tests, clippy, JS syntax, and offline bundle budget gate.
   wasm-check:
-    name: Web WASM Engine Check
+    name: Web & WASM Parity Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -67,10 +70,13 @@ jobs:
       - name: Test WASM engine (native unit tests)
         run: cargo test --manifest-path web/wasm/Cargo.toml
 
-      - name: Build WASM release binary
-        run: cargo build --manifest-path web/wasm/Cargo.toml --target wasm32-unknown-unknown --release
+      - name: Check Web shell JavaScript syntax
+        run: node --check web/app.js
 
-  # Cross-platform clippy, test, release perf, and smoke check.
+      - name: Build Web/WASM bundle & enforce zero-CDN + payload budgets
+        run: ./scripts/build-web-demo.sh
+
+  # Cross-platform clippy, unit + Monkey stability tests, release perf suite, and smoke check.
   test:
     name: Clippy, Test & Build (${{ matrix.os }})
     strategy:
@@ -96,15 +102,45 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Run tests
+      - name: Run full test suite (includes P1-P6 regressions & Monkey smoke)
         run: cargo test
 
       - name: Build release
         run: cargo build --release
 
-      - name: Run release performance test
-        run: cargo test --release -- perf_under_100ms_release
+      - name: Run release performance suite (all 4 games)
+        run: |
+          cargo test --release -- perf_under_100ms_release
+          cargo test --release -- perf_suite_all_four_games_release --nocapture
 
       - name: Smoke test (--smoke, Linux)
         if: runner.os == 'Linux'
         run: ./target/release/logic-wood-puzzle --smoke
+
+  # L1 Performance & Payload Baseline Guard (posts Markdown scorecard to Step Summary).
+  perf-guard:
+    name: Performance & Payload Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            web/wasm -> target
+
+      - name: Install system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libvulkan-dev libvulkan1 libasound2-dev
+
+      - name: Ensure wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Run automated performance & payload guard against baseline
+        run: ./scripts/perf-guard.sh
