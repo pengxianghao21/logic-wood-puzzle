@@ -10,3 +10,7 @@ pub mod tiling;
 // non-trivial / win-trigger). Compiled only under `cargo test`.
 #[cfg(test)]
 mod victory_integration_tests;
+
+// Deterministic Monkey stability fuzzing + 4-game release performance budgets.
+#[cfg(test)]
+mod stability_and_perf_tests;

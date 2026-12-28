@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-28",
+  "version_ref": "v1.1-desktop-p1-p6",
+  "notes": "Baseline metrics and regression guard thresholds. Update ONLY via maintainer-approved --update-baseline review when intentional content growth justifies a new baseline.",
+  "metrics": {
+    "tiling_difficulty_score_ms": {
+      "label": "Tiling FullBoard Difficulty Score",
+      "unit": "ms",
+      "baseline": 50.0,
+      "min_delta": 25.0,
+      "warn_pct": 15.0,
+      "fail_pct": 30.0,
+      "hard_max": 100.0
+    },
+    "tiling_24_stages_solve_ms": {
+      "label": "Tiling All 24 Stages Solve",
+      "unit": "ms",
+      "baseline": 120.0,
+      "min_delta": 60.0,
+      "warn_pct": 15.0,
+      "fail_pct": 30.0,
+      "hard_max": 500.0
+    },
+    "sokoban_54_levels_bfs_ms": {
+      "label": "Sokoban All 54 Levels BFS",
+      "unit": "ms",
+      "baseline": 120.0,
+      "min_delta": 80.0,
+      "warn_pct": 15.0,
+      "fail_pct": 30.0,
+      "hard_max": 1500.0
+    },
+    "sudoku_18_levels_solve_ms": {
+      "label": "Sudoku All 18 Levels Unique+Solve",
+      "unit": "ms",
+      "baseline": 5.0,
+      "min_delta": 20.0,
+      "warn_pct": 15.0,
+      "fail_pct": 30.0,
+      "hard_max": 250.0
+    },
+    "memory_hard_1000_deals_ms": {
+      "label": "Memory Hard 1,000 Shuffles",
+      "unit": "ms",
+      "baseline": 5.0,
+      "min_delta": 15.0,
+      "warn_pct": 15.0,
+      "fail_pct": 30.0,
+      "hard_max": 100.0
+    },
+    "wasm_gzip_bytes": {
+      "label": "WASM Binary (gzip -9)",
+      "unit": "B",
+      "baseline": 32887,
+      "min_delta": 1024,
+      "warn_pct": 10.0,
+      "fail_pct": 20.0,
+      "hard_max": 122880
+    },
+    "web_core_gzip_bytes": {
+      "label": "Web Core Shell + WASM (gzip -9)",
+      "unit": "B",
+      "baseline": 70808,
+      "min_delta": 2048,
+      "warn_pct": 10.0,
+      "fail_pct": 20.0,
+      "hard_max": 256000
+    },
+    "web_total_gzip_bytes": {
+      "label": "Web Full Offline Bundle (gzip -9)",
+      "unit": "B",
+      "baseline": 179341,
+      "min_delta": 4096,
+      "warn_pct": 10.0,
+      "fail_pct": 20.0,
+      "hard_max": 512000
+    },
+    "desktop_smoke_ms": {
+      "label": "Desktop Binary --smoke Startup (median of 3)",
+      "unit": "ms",
+      "baseline": 80.0,
+      "min_delta": 80.0,
+      "warn_pct": 20.0,
+      "fail_pct": 50.0,
+      "hard_max": 2000.0
+    }
+  }
+}

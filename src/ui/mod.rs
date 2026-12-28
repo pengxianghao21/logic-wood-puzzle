@@ -1940,4 +1940,96 @@ mod tests {
         assert_eq!(app.tiling.board.grid[4][3], Some(77));
         assert!(app.tiling.board.is_full());
     }
+
+    #[test]
+    fn monkey_shell_ui_messages_preserve_zero_panic_and_block_conservation() {
+        let seed: u64 = std::env::var("LWP_MONKEY_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0x54E1_0005);
+        let steps: usize = std::env::var("LWP_MONKEY_STEPS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(1_500);
+
+        let mut rng = seed | 1;
+        let mut next = |bound: usize| -> usize {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            let v = rng.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            if bound <= 1 {
+                0
+            } else {
+                (v as usize) % bound
+            }
+        };
+
+        let mut app = fresh_app(); // Uses MetaState::with_data_dir(None): zero disk pollution.
+        app.on_home = false;
+        app.active_game = GameKind::Tiling;
+        app.tiling.start_stage(0);
+
+        let dirs = [Direction::Up, Direction::Down, Direction::Left, Direction::Right];
+        let games = [GameKind::Tiling, GameKind::Memory, GameKind::Sokoban, GameKind::Sudoku];
+
+        for step in 0..steps {
+            let msg = match next(20) {
+                0 => {
+                    if let Some(&(id, _)) = app.tiling.tray_blocks.first() {
+                        Message::StartDrag(id, 120.0 + next(200) as f32, 80.0 + next(200) as f32)
+                    } else {
+                        Message::RotateBlock
+                    }
+                }
+                1 => Message::DragMove(30.0 + next(250) as f32, 30.0 + next(250) as f32),
+                2 => Message::EndDrag,
+                3 => Message::ClickPlace(30.0 + next(200) as f32, 20.0 + next(240) as f32),
+                4 => Message::RotateBlock,
+                5 => Message::FlipBlock,
+                6 => Message::Undo,
+                7 => Message::Redo,
+                8 => Message::Reset,
+                9 => Message::EscapeKey,
+                10 => Message::ToggleHelp,
+                11 => Message::ToggleMaterialPicker,
+                12 => Message::OpenCollectionBook,
+                13 => Message::CloseCollectionBook,
+                14 => Message::SelectGame(games[next(games.len())]),
+                15 => Message::MemorySelectDifficulty(MemoryDifficulty::Beginner),
+                16 => Message::MemoryFlipCard(next(12)),
+                17 => Message::SokoMove(dirs[next(dirs.len())]),
+                18 => {
+                    let _ = app.update(Message::SudokuSelectCell(next(4), next(4)));
+                    Message::SudokuInputDigit((next(4) + 1) as u8)
+                }
+                _ => Message::Tick,
+            };
+            let _ = app.update(msg);
+
+            // Invariant: in Tiling Playing phase, pieces are never lost or duplicated across board/tray/drag.
+            if app.active_game == GameKind::Tiling && app.tiling.phase == GamePhase::Playing {
+                let placed_area: usize = app
+                    .tiling
+                    .board
+                    .placed_blocks
+                    .iter()
+                    .map(|pb| pb.block.cells.len())
+                    .sum();
+                let tray_area: usize = app.tiling.tray_blocks.iter().map(|(_, b)| b.cells.len()).sum();
+                let drag_area: usize = app.tiling.dragging.as_ref().map_or(0, |d| d.block.cells.len());
+                assert_eq!(
+                    placed_area + tray_area + drag_area,
+                    app.tiling.active_area(),
+                    "seed={seed} step={step}: UI monkey lost/duplicated a tiling block"
+                );
+            }
+
+            // Periodically smoke-render view() to verify zero widget/layout panics.
+            if step % 150 == 0 {
+                drop(app.view());
+            }
+        }
+    }
 }
