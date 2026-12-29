@@ -1,0 +1,40 @@
+# Cross-platform differential parity golden fixtures.
+# Consumed verbatim via `include_str!` by BOTH:
+#   - Desktop engine tests: `src/games/stability_and_perf_tests.rs`
+#   - Zero-dep Web/WASM tests: `web/wasm/src/lib.rs`
+#
+# Pipe-delimited records (`#` comments and blank lines ignored):
+#   SUDOKU|<dim>|<clues>|<expected_solution>
+#   SOKO_DEADLOCK|<name>|<xsb_with_literal_\n>|<sorted_coords_semicolon_or_NONE>
+#   TILING_TRANSFORM|<block_code>|<rotation>|<flipped>|<sorted_cells_semicolon>
+#   TILING_STAGE|<key>|<rows>|<cols>|<blocked_or_NONE>|<block_codes_csv>
+
+# --- Wood Sudoku (4x4, 6x6, 9x9 unique solution & exact solved grid) ---
+SUDOKU|4|0400010343201234|3412214343211234
+SUDOKU|4|0400130232104003|2431134232144123
+SUDOKU|6|010036020001564120000500156300342605|415236623451564123231564156342342615
+SUDOKU|6|100000426150601230030040304060562010|153426426153641235235641314562562314
+SUDOKU|9|070480916104069520306010007428000730000097805709348000063074091010000070000100358|275483916184769523396512487428651739631297845759348162563874291812935674947126358
+SUDOKU|9|000900604407020900008000070000203005009000201236518700670300100904651327312079000|523987614467125983198436572741293865859764231236518749675342198984651327312879456
+
+# --- Sokoban Freeze-Deadlock Fixpoint Parity ---
+SOKO_DEADLOCK|corner|#####\n#$  #\n#   #\n#@ .#\n#####|1,1
+SOKO_DEADLOCK|wall_pair|######\n# $$ #\n# .. #\n# @  #\n######|1,2;1,3
+SOKO_DEADLOCK|cluster_2x2|######\n#    #\n# $$ #\n# $$ #\n#@...#\n#.   #\n######|2,2;2,3;3,2;3,3
+SOKO_DEADLOCK|goal_corner_safe|#####\n#*  #\n#@  #\n#####|NONE
+SOKO_DEADLOCK|open_safe|#####\n#   #\n#.$ #\n# @ #\n#####|NONE
+
+# --- Tiling Block Transform Order Parity (Flip Horizontal -> Rotate CW) ---
+TILING_TRANSFORM|D|1|false|0,0;0,1;1,1
+TILING_TRANSFORM|D|2|false|0,1;1,0;1,1
+TILING_TRANSFORM|D|0|true|0,0;0,1;1,1
+TILING_TRANSFORM|E|1|false|0,0;0,1;0,2;1,0
+TILING_TRANSFORM|E|1|true|0,0;1,0;1,1;1,2
+TILING_TRANSFORM|G|0|true|0,1;0,2;1,0;1,1
+TILING_TRANSFORM|G|1|true|0,0;1,0;1,1;2,1
+TILING_TRANSFORM|J|1|false|0,0;0,1;1,0;2,0;2,1
+
+# --- Tiling Shared Stages Solvability Parity ---
+TILING_STAGE|ladder_Level1|6|4|NONE|C,C,D,D,D,D,B
+TILING_STAGE|ladder_Level2|6|6|NONE|A,A,C,C,E,E,F,G,J,Filler
+TILING_STAGE|tiling_pegged_demo|6|6|2,2;3,3|B,C,E,E,F,G,J,J

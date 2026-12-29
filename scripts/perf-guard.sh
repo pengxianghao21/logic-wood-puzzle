@@ -139,7 +139,7 @@ if update_baseline:
     for key, spec in metrics_spec.items():
         if key in actual:
             val = actual[key]
-            spec["baseline"] = int(val) if spec["unit"] == "B" else round(val, 2)
+            spec["baseline"] = int(val) if spec["unit"] != "ms" else round(val, 2)
     baseline_doc["updated_at"] = time.strftime("%Y-%m-%d")
     baseline_path.write_text(json.dumps(baseline_doc, indent=2) + "\n", encoding="utf-8")
     print(f"Updated baseline values in {baseline_path}")
@@ -147,7 +147,9 @@ if update_baseline:
 def fmt_val(val: float, unit: str) -> str:
     if unit == "B":
         return f"{val / 1024.0:.2f} KiB"
-    return f"{val:.2f} ms"
+    if unit == "ms":
+        return f"{val:.2f} ms"
+    return f"{int(round(val))} {unit}"
 
 rows = []
 warnings = []

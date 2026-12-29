@@ -1044,12 +1044,7 @@ fn parse_box_pairs(bytes: &[u8]) -> Option<Vec<(usize, usize)>> {
     if !rem.is_empty() {
         return None;
     }
-    Some(
-        chunks
-            .iter()
-            .map(|&[r, c]| (r as usize, c as usize))
-            .collect(),
-    )
+    Some(chunks.iter().map(|&[r, c]| (r as usize, c as usize)).collect())
 }
 
 /// Return all 4 curated Sokoban levels (parsed from XSB, including BFS-verified `par`).
@@ -2177,5 +2172,141 @@ mod tests {
             let dir = sokoban_hint_dir(99, 0, 0, empty.as_ptr(), 0);
             assert_eq!(dir, -1);
         }
+    }
+
+    fn parse_parity_block_type(code: &str) -> BlockType {
+        match code {
+            "A" => BlockType::A,
+            "B" => BlockType::B,
+            "C" => BlockType::C,
+            "D" => BlockType::D,
+            "E" => BlockType::E,
+            "F" => BlockType::F,
+            "G" => BlockType::G,
+            "H" => BlockType::H,
+            "I" => BlockType::I,
+            "J" => BlockType::J,
+            "Filler" => BlockType::Filler,
+            other => panic!("unknown parity block code: {other}"),
+        }
+    }
+
+    fn parse_parity_coords_usize(raw: &str) -> Vec<(usize, usize)> {
+        if raw == "NONE" || raw.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<(usize, usize)> = raw
+            .split(';')
+            .map(|pair| {
+                let (r, c) = pair.split_once(',').expect("coord pair r,c");
+                (r.parse().expect("row usize"), c.parse().expect("col usize"))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    fn parse_parity_coords_i8(raw: &str) -> Vec<(i8, i8)> {
+        let mut out: Vec<(i8, i8)> = raw
+            .split(';')
+            .map(|pair| {
+                let (r, c) = pair.split_once(',').expect("coord pair r,c");
+                (r.parse().expect("row i8"), c.parse().expect("col i8"))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn cross_platform_differential_parity_cases_match_golden_contract() {
+        const FIXTURES: &str = include_str!("../../../benchmarks/parity-cases.tsv");
+        let mut counts = (0usize, 0usize, 0usize, 0usize);
+
+        for raw_line in FIXTURES.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('|').collect();
+            match cols[0] {
+                "SUDOKU" => {
+                    counts.0 += 1;
+                    let dim: usize = cols[1].parse().expect("sudoku dim");
+                    let size = SudokuSize::from_dim(dim).expect("supported sudoku dim");
+                    let clues = parse_sudoku_digits(cols[2]);
+                    let expected = parse_sudoku_digits(cols[3]);
+                    assert_eq!(
+                        sudoku_count_solutions_capped(size, &clues, 2),
+                        1,
+                        "wasm sudoku parity: puzzle must have unique solution"
+                    );
+                    assert_eq!(
+                        sudoku_solve(size, &clues).as_deref(),
+                        Some(expected.as_slice()),
+                        "wasm sudoku parity: solved grid diverged"
+                    );
+                }
+                "SOKO_DEADLOCK" => {
+                    counts.1 += 1;
+                    let name = cols[1];
+                    let xsb = cols[2].replace("\\n", "\n");
+                    let expected = parse_parity_coords_usize(cols[3]);
+                    let spec = SokoLevelSpec {
+                        key: "parity",
+                        name_zh: "parity",
+                        name_en: "parity",
+                        par_coef_num: 120,
+                        par_coef_den: 100,
+                        xsb: Box::leak(xsb.into_boxed_str()),
+                    };
+                    let lvl = parse_xsb(&spec).expect("parity sokoban XSB must parse");
+                    assert_eq!(
+                        sokoban_deadlocked_boxes(&lvl, &lvl.boxes),
+                        expected,
+                        "wasm sokoban deadlock parity diverged on '{name}'"
+                    );
+                }
+                "TILING_TRANSFORM" => {
+                    counts.2 += 1;
+                    let bt = parse_parity_block_type(cols[1]);
+                    let rot: u8 = cols[2].parse().expect("rotation u8");
+                    let flipped: bool = cols[3].parse().expect("flipped bool");
+                    let expected = parse_parity_coords_i8(cols[4]);
+                    let mut actual = transform_block(bt, rot, flipped);
+                    actual.sort_unstable();
+                    assert_eq!(
+                        actual, expected,
+                        "wasm tiling transform parity diverged on {bt:?} rot={rot} flip={flipped}"
+                    );
+                }
+                "TILING_STAGE" => {
+                    counts.3 += 1;
+                    let key = cols[1];
+                    let rows: usize = cols[2].parse().expect("rows");
+                    let stage_cols: usize = cols[3].parse().expect("cols");
+                    let blocked = parse_parity_coords_usize(cols[4]);
+                    let blocks: Vec<BlockType> = cols[5].split(',').map(parse_parity_block_type).collect();
+                    let stage = TilingStageSpec {
+                        key: "parity",
+                        name_zh: "parity",
+                        name_en: "parity",
+                        rows,
+                        cols: stage_cols,
+                        blocked: Box::leak(blocked.into_boxed_slice()),
+                        blocks: Box::leak(blocks.into_boxed_slice()),
+                    };
+                    let steps = tiling_solve_stage(&stage, 0, 0)
+                        .unwrap_or_else(|| panic!("wasm parity stage {key} must solve"));
+                    assert_eq!(steps.len(), stage.blocks.len(), "stage {key} placement count");
+                }
+                other => panic!("unknown parity fixture record kind: {other}"),
+            }
+        }
+
+        assert!(counts.0 >= 6, "expected >= 6 SUDOKU parity fixtures");
+        assert!(counts.1 >= 5, "expected >= 5 SOKO_DEADLOCK parity fixtures");
+        assert!(counts.2 >= 8, "expected >= 8 TILING_TRANSFORM parity fixtures");
+        assert!(counts.3 >= 3, "expected >= 3 TILING_STAGE parity fixtures");
     }
 }

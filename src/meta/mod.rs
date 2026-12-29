@@ -23,3 +23,7 @@ mod regression;
 // CT-1 P2 region-unlock integration regression suite (LOG-34).
 #[cfg(test)]
 mod region_unlock_regression;
+
+// P1.1 golden upgrade compatibility fixtures & untrusted external parser fuzzing.
+#[cfg(test)]
+mod upgrade_and_fuzz_tests;

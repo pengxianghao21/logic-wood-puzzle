@@ -479,4 +479,58 @@ mod tests {
 
         assert_eq!(totem_meta(15), None);
     }
+
+    #[test]
+    fn asset_manifest_consistency_covers_all_svgs_audio_and_web_staging() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let svg_src = include_str!("svg_assets.rs");
+        let sound_src = include_str!("../sound.rs");
+        let web_build_script = include_str!("../../scripts/build-web-demo.sh");
+        let web_app_js = include_str!("../../web/app.js");
+
+        // 1. Every SVG under assets/svg/ must be embedded in svg_assets.rs (no orphan/forgotten art).
+        let svg_dir = root.join("assets").join("svg");
+        let mut svg_files: Vec<String> = std::fs::read_dir(&svg_dir)
+            .expect("assets/svg directory must exist")
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".svg"))
+            .collect();
+        svg_files.sort();
+        assert_eq!(svg_files.len(), 31, "expected 31 bespoke workshop SVGs in assets/svg/");
+        for file in &svg_files {
+            assert!(
+                svg_src.contains(&format!("assets/svg/{file}")),
+                "assets/svg/{file} is missing from src/ui/svg_assets.rs include_bytes! manifest"
+            );
+        }
+
+        // 2. Every WAV under assets/audio/ must be embedded in src/sound.rs.
+        let audio_dir = root.join("assets").join("audio");
+        let mut wav_files: Vec<String> = std::fs::read_dir(&audio_dir)
+            .expect("assets/audio directory must exist")
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        wav_files.sort();
+        assert_eq!(wav_files.len(), 7, "expected 7 wooden Foley WAVs in assets/audio/");
+        for file in &wav_files {
+            assert!(
+                sound_src.contains(&format!("assets/audio/{file}")),
+                "assets/audio/{file} is missing from src/sound.rs include_bytes! manifest"
+            );
+        }
+
+        // 3. Web build script stages every SVG + WAV + logo.svg, and all web/app.js totem files exist.
+        assert!(web_build_script.contains("cp assets/svg/*.svg"));
+        assert!(web_build_script.contains("cp assets/audio/*.wav"));
+        assert!(web_build_script.contains("cp assets/logo.svg"));
+        for file in svg_files.iter().filter(|f| f.starts_with("totem_")) {
+            assert!(
+                web_app_js.contains(file),
+                "totem SVG {file} must be referenced in web/app.js TOTEMS list"
+            );
+        }
+    }
 }

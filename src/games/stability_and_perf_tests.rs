@@ -17,9 +17,14 @@ use crate::core::difficulty::DifficultyScorer;
 use crate::core::HintResult;
 
 use super::memory::{CardState, MemoryDifficulty, MemoryPhase, MemoryPlayMode, MemoryState};
-use super::sokoban::level::{library as soko_library, ALL_DIRECTIONS};
+use super::sokoban::level::{library as soko_library, parse_xsb, Difficulty as SokoDifficulty, ALL_DIRECTIONS};
 use super::sokoban::{SokobanHintProvider, SokobanState};
-use super::sudoku::{has_unique_solution, library as sudoku_library, solve as solve_sudoku, SudokuPhase, SudokuState};
+use super::sudoku::{
+    analyze_puzzle, has_unique_solution, library as sudoku_library, solve as solve_sudoku, SudokuPhase, SudokuSize,
+    SudokuState,
+};
+use super::tiling::block::{Block, BlockType};
+use super::tiling::board::Board;
 use super::tiling::difficulty::{TilingDifficultyScorer, TilingLevel};
 use super::tiling::solver::SolveOutcome;
 use super::tiling::{all_stages, LadderLevel, Solver, TilingHintProvider, TilingState, UndoAction};
@@ -421,78 +426,110 @@ fn monkey_sudoku_state_machine_preserves_invariants() {
     }
 }
 
+/// Run `runs` iterations and return the median wall-clock duration in milliseconds,
+/// damping shared CI runner scheduling noise while preserving real regressions.
+fn median_ms(runs: usize, mut f: impl FnMut()) -> f64 {
+    let n = runs.max(1);
+    let mut samples = Vec::with_capacity(n);
+    for _ in 0..n {
+        let t = Instant::now();
+        f();
+        samples.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    samples[n / 2]
+}
+
 /// Cross-game Release performance suite enforcing hard latency budgets across all
-/// 4 engines and printing machine-parseable `PERF_METRIC` lines for `scripts/perf-guard.sh`.
+/// 4 engines and printing machine-parseable `PERF_METRIC` lines (both median
+/// timings and 100% deterministic workload counters) for `scripts/perf-guard.sh`.
 #[test]
 fn perf_suite_all_four_games_release() {
-    // 1. Tiling difficulty scoring (FullBoard 6×11) — budget < 100ms in release.
+    // 1. Tiling difficulty scoring (FullBoard 6×11) — median of 3 runs, budget < 100ms in release.
     let scorer = TilingDifficultyScorer::new();
     let full = TilingLevel::from_ladder(LadderLevel::Level5);
-    let t0 = Instant::now();
-    let score = scorer.score(&full);
-    let tiling_score_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    assert!(score.scalar.is_finite());
+    let tiling_score_ms = median_ms(3, || {
+        let score = scorer.score(&full);
+        assert!(score.scalar.is_finite());
+    });
 
-    // 2. Tiling solver across all 24 handcrafted stages — budget < 500ms in release.
+    // 2. Tiling solver across all 24 handcrafted stages — median of 3 runs, budget < 500ms in release.
     let cancel = AtomicBool::new(false);
-    let t1 = Instant::now();
-    for stage in all_stages() {
-        let board = stage.build_board();
-        let blocks: Vec<_> = stage.build_blocks().into_iter().enumerate().collect();
-        assert!(
-            matches!(
-                Solver::solve_cancellable(&board, &blocks, &cancel),
-                SolveOutcome::Found(_)
-            ),
-            "stage {} must be solvable",
-            stage.key
-        );
-    }
-    let tiling_24_stages_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    let mut tiling_24_pieces_total = 0usize;
+    let tiling_24_stages_ms = median_ms(3, || {
+        let mut placed_total = 0usize;
+        for stage in all_stages() {
+            let board = stage.build_board();
+            let blocks: Vec<_> = stage.build_blocks().into_iter().enumerate().collect();
+            match Solver::solve_cancellable(&board, &blocks, &cancel) {
+                SolveOutcome::Found(placements) => {
+                    assert_eq!(placements.len(), blocks.len(), "stage {} placement count", stage.key);
+                    placed_total += placements.len();
+                }
+                other => panic!("stage {} must be solvable, got {other:?}", stage.key),
+            }
+        }
+        tiling_24_pieces_total = placed_total;
+    });
 
-    // 3. Sokoban bounded BFS across all 54 shipped levels — budget < 1500ms in release.
+    // 3. Sokoban bounded BFS across all 54 shipped levels — median of 3 runs, budget < 1500ms in release.
     let provider = SokobanHintProvider::new();
-    let t2 = Instant::now();
-    for lvl in soko_library() {
-        let s = SokobanState::new(lvl);
-        assert!(
-            matches!(provider.l4_solve(&s), HintResult::Ok(ref path) if !path.is_empty()),
-            "sokoban level {} must solve within BFS budget",
-            s.level.key
-        );
-    }
-    let sokoban_54_bfs_ms = t2.elapsed().as_secs_f64() * 1000.0;
+    let soko_levels = soko_library();
+    let mut sokoban_54_optimal_steps_total = 0usize;
+    let sokoban_54_bfs_ms = median_ms(3, || {
+        let mut steps_total = 0usize;
+        for lvl in &soko_levels {
+            let s = SokobanState::new(lvl.clone());
+            match provider.l4_solve(&s) {
+                HintResult::Ok(path) if !path.is_empty() => steps_total += path.len(),
+                other => panic!(
+                    "sokoban level {} must solve within BFS budget, got {other:?}",
+                    s.level.key
+                ),
+            }
+        }
+        sokoban_54_optimal_steps_total = steps_total;
+    });
 
-    // 4. Wood Sudoku unique-solution check + solve across all 18 levels (4×4/6×6/9×9) — budget < 250ms in release.
-    let t3 = Instant::now();
-    for lvl in sudoku_library() {
-        assert!(
-            has_unique_solution(lvl.size, &lvl.clues),
-            "sudoku level {} must have unique solution",
-            lvl.key
-        );
-        assert!(
-            solve_sudoku(lvl.size, &lvl.clues).is_some(),
-            "sudoku level {} must solve",
-            lvl.key
-        );
-    }
-    let sudoku_18_solve_ms = t3.elapsed().as_secs_f64() * 1000.0;
+    // 4. Wood Sudoku unique-solution check + solve across all 18 levels (4×4/6×6/9×9) — median of 3 runs.
+    let sudoku_levels = sudoku_library();
+    let mut sudoku_18_nodes_explored = 0u64;
+    let sudoku_18_solve_ms = median_ms(3, || {
+        let mut nodes_total = 0u64;
+        for lvl in &sudoku_levels {
+            let metrics = analyze_puzzle(lvl.size, &lvl.clues, 2);
+            assert_eq!(
+                metrics.solutions_found, 1,
+                "sudoku level {} must have strictly 1 unique solution",
+                lvl.key
+            );
+            nodes_total += metrics.nodes_explored;
+            assert!(
+                solve_sudoku(lvl.size, &lvl.clues).is_some(),
+                "sudoku level {} must solve",
+                lvl.key
+            );
+        }
+        sudoku_18_nodes_explored = nodes_total;
+    });
 
-    // 5. Memory Match 1,000 Hard 5×6 shuffles + deck checks — budget < 100ms in release.
-    let t4 = Instant::now();
-    let mut mem = MemoryState::new();
-    for seed in 1u64..=1_000 {
-        mem.start_game_seeded(MemoryDifficulty::Hard, seed);
-        assert_eq!(mem.cards.len(), 30);
-    }
-    let memory_1000_deals_ms = t4.elapsed().as_secs_f64() * 1000.0;
+    // 5. Memory Match 1,000 Hard 5×6 shuffles + deck checks — median of 3 runs, budget < 100ms in release.
+    let memory_1000_deals_ms = median_ms(3, || {
+        let mut mem = MemoryState::new();
+        for seed in 1u64..=1_000 {
+            mem.start_game_seeded(MemoryDifficulty::Hard, seed);
+            assert_eq!(mem.cards.len(), 30);
+        }
+    });
 
     println!("PERF_METRIC tiling_difficulty_score_ms={tiling_score_ms:.2}");
     println!("PERF_METRIC tiling_24_stages_solve_ms={tiling_24_stages_ms:.2}");
     println!("PERF_METRIC sokoban_54_levels_bfs_ms={sokoban_54_bfs_ms:.2}");
     println!("PERF_METRIC sudoku_18_levels_solve_ms={sudoku_18_solve_ms:.2}");
     println!("PERF_METRIC memory_hard_1000_deals_ms={memory_1000_deals_ms:.2}");
+    println!("PERF_METRIC sudoku_18_nodes_explored={sudoku_18_nodes_explored}");
+    println!("PERF_METRIC sokoban_54_optimal_steps_total={sokoban_54_optimal_steps_total}");
+    println!("PERF_METRIC tiling_24_stages_pieces_total={tiling_24_pieces_total}");
 
     // Strict hard latency ceilings enforced under `--release` builds (debug builds run
     // unoptimized ~10-20x slower and still verify functional correctness without flakiness).
@@ -519,4 +556,145 @@ fn perf_suite_all_four_games_release() {
             "memory_hard_1000_deals_ms {memory_1000_deals_ms:.2}ms exceeded 100ms hard budget"
         );
     }
+}
+
+fn parse_block_type_code(code: &str) -> BlockType {
+    match code {
+        "A" => BlockType::A,
+        "B" => BlockType::B,
+        "C" => BlockType::C,
+        "D" => BlockType::D,
+        "E" => BlockType::E,
+        "F" => BlockType::F,
+        "G" => BlockType::G,
+        "H" => BlockType::H,
+        "I" => BlockType::I,
+        "J" => BlockType::J,
+        "Filler" => BlockType::Filler,
+        other => panic!("unknown parity block code: {other}"),
+    }
+}
+
+fn parse_coord_list_usize(raw: &str) -> Vec<(usize, usize)> {
+    if raw == "NONE" || raw.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(usize, usize)> = raw
+        .split(';')
+        .map(|pair| {
+            let (r, c) = pair.split_once(',').expect("coord pair r,c");
+            (r.parse().expect("row usize"), c.parse().expect("col usize"))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn parse_coord_list_i8(raw: &str) -> Vec<(i8, i8)> {
+    let mut out: Vec<(i8, i8)> = raw
+        .split(';')
+        .map(|pair| {
+            let (r, c) = pair.split_once(',').expect("coord pair r,c");
+            (r.parse().expect("row i8"), c.parse().expect("col i8"))
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Cross-platform differential parity contract: verifies Desktop (`src/games/`)
+/// matches every golden record in `benchmarks/parity-cases.tsv`, which is also
+/// asserted identically by `web/wasm/src/lib.rs` (zero drift across engines).
+#[test]
+fn cross_platform_differential_parity_cases_match_golden_contract() {
+    const FIXTURES: &str = include_str!("../../benchmarks/parity-cases.tsv");
+    let cancel = AtomicBool::new(false);
+    let mut counts = (0usize, 0usize, 0usize, 0usize);
+
+    for raw_line in FIXTURES.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('|').collect();
+        match cols[0] {
+            "SUDOKU" => {
+                counts.0 += 1;
+                let dim: usize = cols[1].parse().expect("sudoku dim");
+                let size = match dim {
+                    4 => SudokuSize::Mini4x4,
+                    6 => SudokuSize::Mid6x6,
+                    9 => SudokuSize::Classic9x9,
+                    other => panic!("unsupported sudoku dim {other}"),
+                };
+                let clues: Vec<u8> = cols[2].bytes().map(|b| b - b'0').collect();
+                let expected: Vec<u8> = cols[3].bytes().map(|b| b - b'0').collect();
+                assert!(
+                    has_unique_solution(size, &clues),
+                    "desktop sudoku parity: puzzle must have unique solution"
+                );
+                assert_eq!(
+                    solve_sudoku(size, &clues).as_deref(),
+                    Some(expected.as_slice()),
+                    "desktop sudoku parity: solved grid diverged"
+                );
+            }
+            "SOKO_DEADLOCK" => {
+                counts.1 += 1;
+                let name = cols[1];
+                let xsb = cols[2].replace("\\n", "\n");
+                let expected = parse_coord_list_usize(cols[3]);
+                let level = parse_xsb(name, name, SokoDifficulty::Intro, &xsb).expect("parity sokoban XSB must parse");
+                let state = SokobanState::new(level);
+                assert_eq!(
+                    state.deadlocked_boxes(),
+                    expected,
+                    "desktop sokoban deadlock parity diverged on '{name}'"
+                );
+            }
+            "TILING_TRANSFORM" => {
+                counts.2 += 1;
+                let bt = parse_block_type_code(cols[1]);
+                let rot: u8 = cols[2].parse().expect("rotation u8");
+                let flipped: bool = cols[3].parse().expect("flipped bool");
+                let expected = parse_coord_list_i8(cols[4]);
+                let mut blk = Block::new(bt);
+                blk.rotation = rot;
+                blk.flipped = flipped;
+                blk.apply_transform();
+                let mut actual = blk.cells;
+                actual.sort_unstable();
+                assert_eq!(
+                    actual, expected,
+                    "desktop tiling transform parity diverged on {bt:?} rot={rot} flip={flipped}"
+                );
+            }
+            "TILING_STAGE" => {
+                counts.3 += 1;
+                let key = cols[1];
+                let rows: usize = cols[2].parse().expect("rows");
+                let active_cols: usize = cols[3].parse().expect("cols");
+                let blocked = parse_coord_list_usize(cols[4]);
+                let blocks: Vec<(usize, Block)> = cols[5]
+                    .split(',')
+                    .enumerate()
+                    .map(|(i, code)| (i, Block::new(parse_block_type_code(code))))
+                    .collect();
+                assert_eq!(rows, 6, "desktop board expects 6 rows for parity stage {key}");
+                let board = Board::with_obstacles(active_cols, &blocked);
+                match Solver::solve_cancellable(&board, &blocks, &cancel) {
+                    SolveOutcome::Found(placements) => {
+                        assert_eq!(placements.len(), blocks.len(), "stage {key} placement count");
+                    }
+                    other => panic!("desktop tiling parity stage {key} must solve, got {other:?}"),
+                }
+            }
+            other => panic!("unknown parity fixture record kind: {other}"),
+        }
+    }
+
+    assert!(counts.0 >= 6, "expected >= 6 SUDOKU parity fixtures");
+    assert!(counts.1 >= 5, "expected >= 5 SOKO_DEADLOCK parity fixtures");
+    assert!(counts.2 >= 8, "expected >= 8 TILING_TRANSFORM parity fixtures");
+    assert!(counts.3 >= 3, "expected >= 3 TILING_STAGE parity fixtures");
 }

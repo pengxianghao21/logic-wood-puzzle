@@ -84,6 +84,33 @@
       "warn_pct": 20.0,
       "fail_pct": 50.0,
       "hard_max": 2000.0
+    },
+    "sudoku_18_nodes_explored": {
+      "label": "Sudoku 18 Levels MRV Search Nodes (deterministic)",
+      "unit": "nodes",
+      "baseline": 539,
+      "min_delta": 0,
+      "warn_pct": 5.0,
+      "fail_pct": 15.0,
+      "hard_max": 2000
+    },
+    "sokoban_54_optimal_steps_total": {
+      "label": "Sokoban 54 Levels Optimal BFS Steps (deterministic)",
+      "unit": "steps",
+      "baseline": 1338,
+      "min_delta": 0,
+      "warn_pct": 1.0,
+      "fail_pct": 2.0,
+      "hard_max": 1600
+    },
+    "tiling_24_stages_pieces_total": {
+      "label": "Tiling 24 Stages Placed Pieces (deterministic)",
+      "unit": "pieces",
+      "baseline": 307,
+      "min_delta": 0,
+      "warn_pct": 1.0,
+      "fail_pct": 2.0,
+      "hard_max": 400
     }
   }
 }
