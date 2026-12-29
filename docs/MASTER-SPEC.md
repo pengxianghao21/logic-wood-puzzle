@@ -435,3 +435,16 @@
 - [x] **4 游戏性能基线守护、Web Playwright E2E 与自动化工作流**：
   - 新增 `benchmarks/perf-baseline.json`、`scripts/perf-guard.sh`（覆盖 4 游戏 Release 求解 + WASM/核心/全量 gzip 体积 + 隔离 `--smoke` 启动耗时共 9 项指标，输出 Markdown 成绩单）、`scripts/web-e2e.py`（Playwright 无头 Chromium 覆盖桌面 `1280×800` 与移动端 `390×844` 零溢出/零报错/零外部请求与 4 游戏 P1–P6 闭环）。
   - 升级 `.github/workflows/ci.yml`（L1 补齐 Web 壳层语法与体积门禁、4 游戏 Release 性能套与 `perf-guard` Step Summary），新增 `.github/workflows/nightly-qa.yml`（L2 周度/手动 50,000 步 Monkey 压力、Playwright E2E、性能衰退自动创建/更新 `perf-regression` GitHub Issue）与 `.github/ISSUE_TEMPLATE/perf-regression.md`。
+
+### 6.12 测试专家审计补强 · P0+P1 差分一致性、升级夹具、Fuzz 与多引擎浏览器 E2E（2026-12-29）
+
+- [x] **P0.1 · Web E2E 深度交互升级与 PR 实时拦截 + Nightly WebKit 双引擎**：
+  - 升级 `scripts/web-e2e.py` 支持 `--browsers chromium[,webkit]` 与 `--screenshots-dir`：新增损坏/旧版 `localStorage` 重载容错、第 1 关 `6×4` 真实 `_|` 凹槽磁吸落位、真实鼠标拖拽跟手虚影与棋盘预览、记忆翻牌 850ms 倒计时前点击第 3 张瞬时抢断取消、推箱画布真实手势滑动、100 步确定性 Web Monkey + 20 次跨屏切换 DOM 泄漏校验、基础 A11y（`role="dialog"` / `role="grid"` / `aria-label`）以及移动端 `390×844` 控件包围盒无重叠与触控区校验。
+  - 将无头 Chromium Web E2E 前移至 `.github/workflows/ci.yml`（L1 每次 PR/Push 实时拦截），并将 `.github/workflows/nightly-qa.yml` 升级为 Chromium + WebKit（iOS Safari 同源引擎）双引擎并归档 14 天验证截图产物。
+- [x] **P0.2 · 跨端差分一致性契约（Desktop ↔ WASM）与资源清单守卫**：
+  - 新增单一真相源夹具 `benchmarks/parity-cases.tsv`，由 `src/games/stability_and_perf_tests.rs` 与零依赖 `web/wasm/src/lib.rs` 通过 `include_str!` 同源断言 6 关数独唯一解、5 组推箱冻结死锁（角锁/双箱墙锁/2×2 方阵锁/安全态）、8 组拼图旋转翻转变换顺序与 3 关共享拼图可解性，彻底杜绝双端引擎逻辑漂移。
+  - 在 `src/ui/svg_assets.rs` 新增 `asset_manifest_consistency_covers_all_svgs_audio_and_web_staging`，自动核验 `assets/svg/*.svg`（31 份）、`assets/audio/*.wav`（7 份）、`scripts/build-web-demo.sh` 与 `web/app.js` 全覆盖零遗漏。
+- [x] **P1.1 · 跨版本存档升级黄金夹具与外部不可信输入 Fuzzing**：
+  - 新增 `src/meta/upgrade_and_fuzz_tests.rs`：固化匿名 v0.3/v0.5/v1.0 `profile.json`、`settings.json`、`save.json`（v0/v1）、`best_times.json`、`best_steps.json` 黄金升级夹具，验证零印章/星级丢失、未来未知字段兼容与损坏/高版本文件隔离备份（全程隔离临时目录，零污染真实配置目录）；新增 4 组 `proptest` Fuzz 测试（128 用例/项）轰炸 `sokoban::pack`（`.xsb`/`.json`）与 `tiling::blueprint_io`（`.json`）解析器，保证任意恶意/超界输入均优雅返回 `Err` 且零 Panic。
+- [x] **P1.2 · 去抖性能守卫与确定性工作量指标**：
+  - `perf_suite_all_four_games_release` 升级为 3 次中位数计时，并新增 3 项零硬件波动的确定性工作量指标（`sudoku_18_nodes_explored=539`、`sokoban_54_optimal_steps_total=1338`、`tiling_24_stages_pieces_total=307`）写入 `benchmarks/perf-baseline.json`（共 12 项指标），并在 `AGENTS.md §4.1` 补充 Flake 零容忍治理规则。

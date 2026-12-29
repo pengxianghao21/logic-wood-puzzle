@@ -44,11 +44,11 @@ Contains cross-platform desktop packaging, signing, and Web/WASM demo build scri
 
 ### 7. `perf-guard.sh`
 - **Usage**: `./scripts/perf-guard.sh [--skip-build] [--offline] [--report-out FILE] [--update-baseline]`
-- Measures all 4 Rust game engines under `--release` (`perf_suite_all_four_games_release`), exact `gzip -9` Web/WASM payload sizes (`web/dist/`), and isolated-`HOME` `--smoke` startup latency (median of 3 runs), compares them against `benchmarks/perf-baseline.json`, outputs a Markdown scorecard (plus `$GITHUB_STEP_SUMMARY`), and exits non-zero on budget breach or regression.
+- Measures all 4 Rust game engines under `--release` (`perf_suite_all_four_games_release`, median of 3 runs + 3 CPU-independent deterministic workload counters), exact `gzip -9` Web/WASM payload sizes (`web/dist/`), and isolated-`HOME` `--smoke` startup latency (median of 3 runs), compares all 12 metrics against `benchmarks/perf-baseline.json`, outputs a Markdown scorecard (plus `$GITHUB_STEP_SUMMARY`), and exits non-zero on budget breach or regression.
 
 ### 8. `web-e2e.py`
-- **Usage**: `./scripts/build-web-demo.sh && python3 scripts/web-e2e.py`
-- Serves `web/dist/` on an ephemeral localhost port with strict `application/wasm` MIME headers and runs headless Chromium Playwright E2E checks across Desktop (`1280×800`) and Mobile (`390×844`) viewports (0 console/page errors, 0 failed/external requests, 0 mobile horizontal overflow, and core P1–P6 interactions across all 4 games).
+- **Usage**: `./scripts/build-web-demo.sh && python3 scripts/web-e2e.py [--browsers chromium[,webkit]] [--screenshots-dir DIR]`
+- Serves `web/dist/` on an ephemeral localhost port with strict `application/wasm` MIME headers and runs headless Playwright E2E checks (Chromium on every PR; Chromium + WebKit on Nightly) across Desktop (`1280×800`) and Mobile (`390×844`) viewports: 0 console/page errors, 0 failed/external requests, corrupted/legacy `localStorage` resilience, real `_|` cavity snap & pointer drag-and-drop, Memory click-through mismatch cancellation, Sokoban pointer swipe, 100-step deterministic Web Monkey + DOM leak guard, basic A11y, and Mobile `390×844` zero horizontal overflow & non-overlap checks.
 
 ## Invariants
 - **Strict Shell Safety & Cleanup Traps**: Every `.sh` script uses `set -euo pipefail`, anchors to repository root, and registers `trap cleanup EXIT` to remove temporary staging directories, isolated smoke `HOME` directories, and cleanly detach any mounted DMG volume on both success and failure.

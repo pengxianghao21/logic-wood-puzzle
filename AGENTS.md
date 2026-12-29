@@ -66,6 +66,7 @@ Synthesized from Don Norman (*The Design of Everyday Things*), Celia Hodent (*Th
   - **Feature evolved / behavior intentionally changed**: update or replace the affected regression test in the *same PR* to assert the new contract.
   - **Feature removed / deprecated**: delete obsolete regression tests in the *same PR* that removes the feature, noting the retired feature in the commit message (tests protect live invariants, never dead code).
   - **Strictly forbidden**: deleting, weakening, or skipping (`#[ignore]` / `test.skip`) a failing regression test merely to silence CI while its underlying feature or invariant is still live.
+- **Zero-Tolerance Flake Governance**: Flaky tests are treated as P1 test defects, never "rerun until green". Every randomized test (Monkey / `proptest` / Web Monkey) MUST be deterministically seeded and print its reproducing seed on failure; timing-sensitive benchmarks use median-of-3 plus CPU-independent deterministic workload counters (`sudoku_18_nodes_explored`, `sokoban_54_optimal_steps_total`, `tiling_24_stages_pieces_total`).
 - Only pure OS window/pixel rendering defects that cannot be asserted headlessly may omit a unit test — and MUST record the exemption reason plus isolated real GUI/browser screenshot evidence in [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
 
 ### 4.2 Cross-Platform Parity & Anti-Drift Policy (`Desktop src/` ↔ `Web/WASM web/`)
@@ -82,14 +83,14 @@ Performance and stability naturally regress across versions unless guarded by au
 1. **L1 · Every PR / Push Hard Gate (`.github/workflows/ci.yml`, `< 5 min`)**:
    - `cargo fmt -- --check` & `bash -n scripts/*.sh` & `python3 -m py_compile scripts/web-e2e.py`
    - `cargo clippy --all-targets -- -D warnings` (Linux / macOS / Windows, latest stable Rust)
-   - `cargo test` (`525+` tests, including P1–P6 regressions + deterministic **Monkey stability smoke** `2,000` ops/game + UI shell Monkey `1,500` ops)
-   - `cargo test --release -- perf_under_100ms_release` & `perf_suite_all_four_games_release --nocapture` (all 4 game engines)
-   - Web parity gate on every PR: `cargo clippy` + `cargo test` for `web/wasm/`, `node --check web/app.js`, `./scripts/build-web-demo.sh` (`0` external URLs, `< 120 KiB` WASM, `< 250 KiB` core shell)
-   - Automated `./scripts/perf-guard.sh` against [`benchmarks/perf-baseline.json`](benchmarks/perf-baseline.json) (posts Markdown scorecard to GitHub Actions Step Summary)
+   - `cargo test` (`535+` tests, including P1–P6 regressions, **cross-platform differential parity** against [`benchmarks/parity-cases.tsv`](benchmarks/parity-cases.tsv), **asset manifest consistency**, **v0.3/v1.0 golden upgrade fixtures**, **`proptest` untrusted XSB/JSON/blueprint parser fuzzing**, and deterministic **Monkey stability smoke** `2,000` ops/game + UI shell Monkey `1,500` ops)
+   - `cargo test --release -- perf_under_100ms_release` & `perf_suite_all_four_games_release --nocapture` (all 4 game engines, median of 3 + deterministic workload counters)
+   - Web parity & browser E2E gate on every PR: `cargo clippy` + `cargo test` for `web/wasm/` (asserting the same [`benchmarks/parity-cases.tsv`](benchmarks/parity-cases.tsv) contract), `node --check web/app.js`, `./scripts/build-web-demo.sh` (`0` external URLs, `< 120 KiB` WASM, `< 250 KiB` core shell), and **headless Chromium E2E** (`python3 scripts/web-e2e.py --browsers chromium`: `_|` cavity snap, drag-and-drop, Memory click-through cancel, Sokoban swipe, corrupted `localStorage`, 100-step Web Monkey + DOM leak guard, Mobile `390×844` non-overlap & A11y)
+   - Automated `./scripts/perf-guard.sh` against [`benchmarks/perf-baseline.json`](benchmarks/perf-baseline.json) (12 metrics: median latency + deterministic search/step counters + gzip payloads; posts Markdown scorecard to GitHub Actions Step Summary)
 2. **L2 · Weekly Scheduled & Pre-Release Deep QA (`.github/workflows/nightly-qa.yml`)**:
    - **Deep Monkey Soak**: `LWP_MONKEY_STEPS=50000 cargo test --release -- monkey_ --nocapture` (prints reproducible seed on any failure)
-   - **Headless Chromium Web E2E**: `python3 scripts/web-e2e.py` across Desktop (`1280×800`) and Mobile (`390×844`) — verifies `0` console/page errors, `0` failed/external requests, `0` mobile horizontal overflow, and core P1–P6 flows across all 4 games
-   - **Automated Performance Regression Reporter**: runs `./scripts/perf-guard.sh --report-out perf-report.md`; warns above `+15%` latency / `+10%` bundle drift (beyond noise floor `min_delta`), fails above `+30%` latency / `+20%` bundle regression or any hard budget breach, and **automatically opens or updates a `[Perf Regression]` GitHub Issue** labeled `perf-regression`.
+   - **Cross-Engine Headless Chromium + WebKit (iOS Safari) Web E2E**: `python3 scripts/web-e2e.py --browsers chromium,webkit --screenshots-dir qa-screenshots` across Desktop (`1280×800`) and Mobile (`390×844`), uploading screenshots as a 14-day CI artifact
+   - **Automated Performance Regression Reporter**: runs `./scripts/perf-guard.sh --report-out perf-report.md`; warns above `+15%` latency / `+10%` bundle / `+5%` deterministic node drift (beyond `min_delta`), fails above `+30%` latency / `+20%` bundle / `+15%` deterministic node regression or any hard budget breach, and **automatically opens or updates a `[Perf Regression]` GitHub Issue** labeled `perf-regression`.
 3. **L3 · Release Tag Sign-Off (`v*`)**:
    - Confirm zero open cross-platform parity debt and zero open `perf-regression` issues; run isolated-`HOME` desktop GUI + live browser visual verification; archive the release scorecard in [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
 

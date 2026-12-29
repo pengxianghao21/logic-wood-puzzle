@@ -76,6 +76,34 @@ jobs:
       - name: Build Web/WASM bundle & enforce zero-CDN + payload budgets
         run: ./scripts/build-web-demo.sh
 
+  # L1 Headless Chromium Web E2E on every PR/push (real drag/drop, `_|` cavity snap,
+  # click-through cancel, swipe, corrupted localStorage, 100-step Web Monkey, 390x844 mobile).
+  web-e2e:
+    name: Headless Chromium Web E2E (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/wasm -> target
+
+      - name: Ensure wasm32-unknown-unknown target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Build offline Web/WASM bundle
+        run: ./scripts/build-web-demo.sh
+
+      - name: Install Playwright & Chromium
+        run: |
+          python3 -m pip install --upgrade pip playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run Desktop (1280x800) & Mobile (390x844) Chromium E2E suite
+        run: python3 scripts/web-e2e.py --browsers chromium
+
   # Cross-platform clippy, unit + Monkey stability tests, release perf suite, and smoke check.
   test:
     name: Clippy, Test & Build (${{ matrix.os }})

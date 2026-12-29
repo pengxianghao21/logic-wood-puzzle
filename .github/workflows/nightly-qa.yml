@@ -45,9 +45,9 @@ jobs:
           LWP_MONKEY_STEPS: ${{ inputs.monkey_steps || '50000' }}
         run: cargo test --release -- monkey_ --nocapture
 
-  # Headless Chromium E2E across Desktop (1280x800) & Mobile (390x844) on built Web/WASM bundle.
+  # Headless Chromium + WebKit (iOS Safari engine) E2E across Desktop (1280x800) & Mobile (390x844).
   web-e2e:
-    name: Headless Chromium Web E2E (Desktop + Mobile)
+    name: Headless Chromium & WebKit Web E2E (Desktop + Mobile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -64,13 +64,21 @@ jobs:
       - name: Build offline Web/WASM bundle
         run: ./scripts/build-web-demo.sh
 
-      - name: Install Playwright & Chromium
+      - name: Install Playwright, Chromium & WebKit
         run: |
           python3 -m pip install --upgrade pip playwright
-          python3 -m playwright install --with-deps chromium
+          python3 -m playwright install --with-deps chromium webkit
 
-      - name: Run Desktop (1280x800) & Mobile (390x844) Web E2E suite
-        run: python3 scripts/web-e2e.py
+      - name: Run Desktop (1280x800) & Mobile (390x844) Chromium + WebKit E2E suite
+        run: python3 scripts/web-e2e.py --browsers chromium,webkit --screenshots-dir qa-screenshots
+
+      - name: Upload Web E2E verification screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-screenshots-${{ github.run_number }}
+          path: qa-screenshots
+          retention-days: 14
 
   # Performance & payload trend guard with automatic GitHub Issue reporting on regression.
   perf-regression-guard:
