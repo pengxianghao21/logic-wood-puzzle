@@ -448,3 +448,13 @@
   - 新增 `src/meta/upgrade_and_fuzz_tests.rs`：固化匿名 v0.3/v0.5/v1.0 `profile.json`、`settings.json`、`save.json`（v0/v1）、`best_times.json`、`best_steps.json` 黄金升级夹具，验证零印章/星级丢失、未来未知字段兼容与损坏/高版本文件隔离备份（全程隔离临时目录，零污染真实配置目录）；新增 4 组 `proptest` Fuzz 测试（128 用例/项）轰炸 `sokoban::pack`（`.xsb`/`.json`）与 `tiling::blueprint_io`（`.json`）解析器，保证任意恶意/超界输入均优雅返回 `Err` 且零 Panic。
 - [x] **P1.2 · 去抖性能守卫与确定性工作量指标**：
   - `perf_suite_all_four_games_release` 升级为 3 次中位数计时，并新增 3 项零硬件波动的确定性工作量指标（`sudoku_18_nodes_explored=539`、`sokoban_54_optimal_steps_total=1338`、`tiling_24_stages_pieces_total=307`）写入 `benchmarks/perf-baseline.json`（共 12 项指标），并在 `AGENTS.md §4.1` 补充 Flake 零容忍治理规则。
+
+### 6.13 双语展示、实机截图与发版级回归防线（2026-12-29）
+
+- [x] **双语截图与最新 v1.1 实机全面对齐**：
+  - 在隔离临时 `HOME` 下使用 v1.1 Release 桌面端（`orca computer`）与无头 Chromium 完整重截 **16 张高分实机图**：8 张中文版刷新至 `assets/screenshots/*.png`（供 `README.zh-CN.md`），8 张纯英文版新增至 `assets/screenshots/en/*.png`（供 `README.md`），彻底清零 v0.3 三卡 `home_walnut.png`、旧 `R: 重置` 快捷键提示与英文 README 混贴中文图的回归。
+- [x] **Web/桌面端语言与品牌资产统一**：
+  - 全仓中文名统一为「逻辑木拼」；桌面端 `PuzzleApp::title()` 随 `Language` 动态切换（英文纯 `Logic Wood Puzzle` 零中文残留）；Web 端 `web/app.js` 支持 `?lang=en|zh` 入口参数、无缓存按 `navigator.language` 自动识别语言及 `document.title` 同步；`web/index.html` 顶栏 32×32 图标与 favicon 改用 1:1 方形 `assets/icon.svg`；`assets/logo.svg` 副标题补齐 `· Sudoku`；`docs/user-guide.md` 与双语 README 全面更新至 v1.1。
+- [x] **L1 自动化哨兵 + L3 发版验收用例闭环**：
+  - 新增自动化回归单测 `bilingual_readme_screenshots_logo_and_user_guide_stay_in_sync`（`src/ui/svg_assets.rs`）与 `window_title_localizes_cleanly_without_cjk_leak_in_english`（`src/ui/mod.rs`），并在 `scripts/web-e2e.py` 补齐 `?lang=en|zh`、`en-US` 自动识别与 `svg/icon.svg` 1:1 比例回归断言。
+  - 在 `docs/RELEASE-SIGNING.md §6` 与 `AGENTS.md §4.3 (L3)` 固化发版前 5 条双语与视觉一致性验收用例（`TC-REL-01`–`TC-REL-05`），将截图新鲜度与跨语种目检纳入每次打 `v*` Tag 的必过门禁。
