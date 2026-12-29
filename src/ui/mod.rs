@@ -395,7 +395,10 @@ pub struct PuzzleApp {
 impl PuzzleApp {
     /// Window title displayed by iced.
     pub fn title(&self) -> String {
-        String::from("益智木质拼图 - Logic Wood Puzzle")
+        match self.meta.language {
+            Language::Chinese => String::from("逻辑木拼 · Logic Wood Puzzle"),
+            Language::English => String::from("Logic Wood Puzzle"),
+        }
     }
 
     /// Check whether a tiling save file exists in `self.meta.data_dir`.
@@ -2031,5 +2034,22 @@ mod tests {
                 drop(app.view());
             }
         }
+    }
+
+    // Regression: switching desktop language to English previously left Chinese text in the window title bar.
+    #[test]
+    fn window_title_localizes_cleanly_without_cjk_leak_in_english() {
+        let mut app = fresh_app();
+        app.meta.language = Language::English;
+        let en_title = app.title();
+        assert_eq!(en_title, "Logic Wood Puzzle");
+        assert!(
+            en_title.is_ascii(),
+            "English window title must not leak CJK characters: {en_title}"
+        );
+
+        app.meta.language = Language::Chinese;
+        let zh_title = app.title();
+        assert_eq!(zh_title, "逻辑木拼 · Logic Wood Puzzle");
     }
 }

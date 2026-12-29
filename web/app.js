@@ -227,9 +227,27 @@
   // --------------------------------------------------------------------------
   // Persistent User Preferences (try/catch safe localStorage)
   // --------------------------------------------------------------------------
+  function detectQueryLang() {
+    try {
+      const q = (new URLSearchParams(window.location.search).get("lang") || "").toLowerCase();
+      if (q === "en" || q.startsWith("en-")) return "en";
+      if (q === "zh" || q.startsWith("zh-")) return "zh";
+    } catch (_) {}
+    return null;
+  }
+
+  function detectBrowserLang() {
+    try {
+      const nav = (navigator.language || "").toLowerCase();
+      return nav.startsWith("zh") ? "zh" : "en";
+    } catch (_) {
+      return "zh";
+    }
+  }
+
   const prefs = {
     material: "sunlit-birch",
-    lang: "zh",
+    lang: detectBrowserLang(),
     sound: true,
     stamps: new Set(),
   };
@@ -237,17 +255,20 @@
   function loadPrefs() {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (MATERIALS.includes(parsed.material)) prefs.material = parsed.material;
-      if (parsed.lang === "zh" || parsed.lang === "en") prefs.lang = parsed.lang;
-      if (typeof parsed.sound === "boolean") prefs.sound = parsed.sound;
-      if (Array.isArray(parsed.stamps)) {
-        prefs.stamps = new Set(parsed.stamps.filter((s) => typeof s === "string"));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (MATERIALS.includes(parsed.material)) prefs.material = parsed.material;
+        if (parsed.lang === "zh" || parsed.lang === "en") prefs.lang = parsed.lang;
+        if (typeof parsed.sound === "boolean") prefs.sound = parsed.sound;
+        if (Array.isArray(parsed.stamps)) {
+          prefs.stamps = new Set(parsed.stamps.filter((s) => typeof s === "string"));
+        }
       }
     } catch (_) {
       // Storage unavailable — continue gracefully.
     }
+    const queryLang = detectQueryLang();
+    if (queryLang) prefs.lang = queryLang;
   }
 
   function savePrefs() {
@@ -446,9 +467,10 @@
     }
   }
 
-  function applyLanguage(lang) {
+  function applyLanguage(lang, persist = true) {
     prefs.lang = lang === "en" ? "en" : "zh";
     document.documentElement.lang = prefs.lang === "zh" ? "zh-CN" : "en";
+    document.title = prefs.lang === "zh" ? "逻辑木拼 · Logic Wood Puzzle" : "Logic Wood Puzzle";
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
       el.textContent = t(key);
@@ -460,7 +482,7 @@
     if (activeScreen === "memory") renderMemory();
     if (activeScreen === "sokoban") renderSokoban();
     if (activeScreen === "sudoku") renderSudoku();
-    savePrefs();
+    if (persist) savePrefs();
   }
 
   function updateSoundUi() {
@@ -3243,7 +3265,7 @@
   // --------------------------------------------------------------------------
   loadPrefs();
   applyMaterial(prefs.material);
-  applyLanguage(prefs.lang);
+  applyLanguage(prefs.lang, false);
   bindEvents();
   initWasm();
 })();

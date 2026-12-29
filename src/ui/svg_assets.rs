@@ -522,14 +522,104 @@ mod tests {
             );
         }
 
-        // 3. Web build script stages every SVG + WAV + logo.svg, and all web/app.js totem files exist.
+        // 3. Web build script stages every SVG + WAV + logo.svg + icon.svg, and all web/app.js totem files exist.
         assert!(web_build_script.contains("cp assets/svg/*.svg"));
         assert!(web_build_script.contains("cp assets/audio/*.wav"));
         assert!(web_build_script.contains("cp assets/logo.svg"));
+        assert!(web_build_script.contains("cp assets/icon.svg"));
         for file in svg_files.iter().filter(|f| f.starts_with("totem_")) {
             assert!(
                 web_app_js.contains(file),
                 "totem SVG {file} must be referenced in web/app.js TOTEMS list"
+            );
+        }
+    }
+
+    // Regression: English README previously embedded Chinese screenshots, web/index.html
+    // squashed the wide 1200x360 logo.svg into a 32x32 square, assets/logo.svg omitted
+    // Sudoku, and docs/user-guide.md drifted back at v0.2.0.
+    #[test]
+    fn bilingual_readme_screenshots_logo_and_user_guide_stay_in_sync() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let readme_en = include_str!("../../README.md");
+        let readme_zh = include_str!("../../README.zh-CN.md");
+        let logo_svg = include_str!("../../assets/logo.svg");
+        let web_html = include_str!("../../web/index.html");
+        let user_guide = include_str!("../../docs/user-guide.md");
+
+        fn extract_screenshot_paths(md: &str) -> Vec<String> {
+            let mut out = Vec::new();
+            let mut rest = md;
+            while let Some(pos) = rest.find("assets/screenshots/") {
+                let tail = &rest[pos..];
+                let end = tail.find(')').unwrap_or(tail.len());
+                out.push(tail[..end].to_string());
+                rest = &tail[end..];
+            }
+            out
+        }
+
+        let en_shots = extract_screenshot_paths(readme_en);
+        let zh_shots = extract_screenshot_paths(readme_zh);
+        assert_eq!(en_shots.len(), 8, "README.md must link all 8 English screenshots");
+        assert_eq!(zh_shots.len(), 8, "README.zh-CN.md must link all 8 Chinese screenshots");
+
+        for rel in &en_shots {
+            assert!(
+                rel.starts_with("assets/screenshots/en/"),
+                "English README.md must only link English screenshots under assets/screenshots/en/, found: {rel}"
+            );
+            let meta = std::fs::metadata(root.join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
+            assert!(meta.len() > 10_000, "{rel} looks empty or corrupt ({} B)", meta.len());
+        }
+        for rel in &zh_shots {
+            assert!(
+                !rel.starts_with("assets/screenshots/en/"),
+                "Chinese README.zh-CN.md must link Chinese screenshots, not EN: {rel}"
+            );
+            let meta = std::fs::metadata(root.join(rel)).unwrap_or_else(|e| panic!("missing {rel}: {e}"));
+            assert!(meta.len() > 10_000, "{rel} looks empty or corrupt ({} B)", meta.len());
+        }
+
+        let en_names: Vec<&str> = en_shots.iter().filter_map(|s| s.rsplit('/').next()).collect();
+        let zh_names: Vec<&str> = zh_shots.iter().filter_map(|s| s.rsplit('/').next()).collect();
+        assert_eq!(
+            en_names, zh_names,
+            "ZH and EN READMEs must showcase matching screens in the same order"
+        );
+
+        // Online demo links pass explicit language query parameters.
+        assert!(readme_en.contains("logic-wood-puzzle/?lang=en"));
+        assert!(readme_zh.contains("logic-wood-puzzle/?lang=zh"));
+
+        // Brand banner lists all 4 shipped games, and Web shell uses square icon.svg (never wide logo.svg).
+        for game in ["Tiling", "Memory", "Sokoban", "Sudoku"] {
+            assert!(logo_svg.contains(game), "assets/logo.svg subtitle missing '{game}'");
+        }
+        assert!(
+            web_html.contains("svg/icon.svg"),
+            "web/index.html must use square svg/icon.svg"
+        );
+        assert!(
+            !web_html.contains("svg/logo.svg"),
+            "web/index.html must not squash wide 1200x360 svg/logo.svg into 32x32 icon slots"
+        );
+
+        // Player guide stays aligned with all 4 games and v1.1 controls (no retired v0.2 markers).
+        for required in ["逻辑木拼", "木块拼图", "记忆翻牌", "推箱仓库", "木刻数独", "Shift+R"] {
+            assert!(user_guide.contains(required), "docs/user-guide.md missing '{required}'");
+        }
+        for retired in [
+            "v0.2.0",
+            "敬请期待",
+            "Coming Soon",
+            "5 步教程",
+            "暗木工坊",
+            "逻辑木工坊",
+        ] {
+            assert!(
+                !user_guide.contains(retired),
+                "docs/user-guide.md still contains retired legacy marker '{retired}'"
             );
         }
     }

@@ -48,6 +48,7 @@ cp web/app.js "$DIST_DIR/app.js"
 cp "$WASM_TARGET_FILE" "$DIST_DIR/logic_wood_wasm.wasm"
 
 cp assets/logo.svg "$DIST_DIR/svg/logo.svg"
+cp assets/icon.svg "$DIST_DIR/svg/icon.svg"
 cp assets/svg/*.svg "$DIST_DIR/svg/"
 cp assets/audio/*.wav "$DIST_DIR/audio/"
 
@@ -58,6 +59,7 @@ for req in \
     "$DIST_DIR/app.js" \
     "$DIST_DIR/logic_wood_wasm.wasm" \
     "$DIST_DIR/svg/logo.svg" \
+    "$DIST_DIR/svg/icon.svg" \
     "$DIST_DIR/svg/game_tiling.svg" \
     "$DIST_DIR/svg/game_memory.svg" \
     "$DIST_DIR/svg/game_sokoban.svg" \

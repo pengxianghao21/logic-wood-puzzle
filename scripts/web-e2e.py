@@ -137,9 +137,40 @@ def run_browser_suite(pw, browser_name: str, base_url: str, shots_dir: Path | No
         # ------------------------------------------------------------------
         # 1. Desktop 1280x800 Full 4-Game + P1-P6 + Storage Resilience + Monkey
         # ------------------------------------------------------------------
-        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US")
         page = ctx.new_page()
         attach_guards(page)
+
+        # Regression: English locale auto-detection & ?lang=en / ?lang=zh query entry + 1:1 square icon.
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
+        assert page.evaluate("() => document.documentElement.lang") == "en", (
+            "Fresh en-US browser must auto-detect English UI without localStorage"
+        )
+        assert page.title() == "Logic Wood Puzzle", f"Expected English document.title, got {page.title()!r}"
+        stamps_en = page.locator("#btn-stamps").inner_text()
+        assert "Stamps" in stamps_en and all(ord(ch) < 0x4E00 for ch in stamps_en), (
+            f"English UI leaked non-English text in #btn-stamps: {stamps_en!r}"
+        )
+        logo_ratio = page.evaluate(
+            """() => {
+                const img = document.querySelector(".brand-logo");
+                return img ? { nw: img.naturalWidth, nh: img.naturalHeight, src: img.getAttribute("src") } : null;
+            }"""
+        )
+        assert logo_ratio and logo_ratio["src"] == "svg/icon.svg" and logo_ratio["nw"] == logo_ratio["nh"] > 0, (
+            f"Brand logo must use 1:1 square svg/icon.svg, got: {logo_ratio}"
+        )
+
+        page.goto(f"{base_url}?lang=zh", wait_until="networkidle")
+        page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
+        assert page.evaluate("() => document.documentElement.lang") == "zh-CN"
+        assert "工坊印章" in page.locator("#btn-stamps").inner_text()
+
+        page.goto(f"{base_url}?lang=en", wait_until="networkidle")
+        page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
+        assert page.evaluate("() => document.documentElement.lang") == "en"
+        assert "Stamps" in page.locator("#btn-stamps").inner_text()
 
         page.goto(base_url, wait_until="networkidle")
         page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)

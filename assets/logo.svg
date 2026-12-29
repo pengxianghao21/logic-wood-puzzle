@@ -154,6 +154,6 @@
     <rect x="152" y="138" width="24" height="4" rx="2" fill="#5F8564"/>
 
     <!-- Subtitle -->
-    <text x="2" y="184" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="0.2" fill="#6A4B33">Sunlit Wooden Puzzle Collection · Tiling · Memory · Sokoban</text>
+    <text x="2" y="184" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" letter-spacing="0.1" fill="#6A4B33">Sunlit Wooden Puzzle Collection · Tiling · Memory · Sokoban · Sudoku</text>
   </g>
 </svg>

@@ -120,7 +120,7 @@ impl I18n {
         use I18nKey::*;
         use Language::*;
         match (lang, key) {
-            (Chinese, Title) => "益智木质拼图",
+            (Chinese, Title) => "逻辑木拼",
             (English, Title) => "Logic Wood Puzzle",
             (Chinese, SelectMode) => "选择游戏模式",
             (English, SelectMode) => "Select Game Mode",

@@ -584,10 +584,17 @@ mod tests {
             }
         }
 
+        // Strict < 500ms budget in release builds; debug builds run unoptimized alongside
+        // 530+ parallel tests, so use a generous 15s anti-hang ceiling to prevent CI flakes.
+        let budget = if cfg!(debug_assertions) {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_millis(500)
+        };
         let total = suite_start.elapsed();
         assert!(
-            total < Duration::from_secs(3),
-            "full 24-stage solvability test took {total:?}, budget < 3s"
+            total < budget,
+            "full 24-stage solvability test took {total:?}, budget < {budget:?}"
         );
     }
 }
