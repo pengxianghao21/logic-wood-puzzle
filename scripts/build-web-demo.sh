@@ -24,11 +24,11 @@ MAX_WASM_GZIP_BYTES=$((120 * 1024))   # 120 KB
 MAX_CORE_GZIP_BYTES=$((250 * 1024))   # 250 KB
 
 echo "==> Checking zero external CDN/URL policy in web shell..."
-if grep -En 'https?://' web/index.html web/style.css web/app.js; then
+if grep -En 'https?://' web/index.html web/style.css web/app.js web/manifest.webmanifest web/sw.js; then
     echo "Error: external http:// or https:// URL detected in web shell!" >&2
     exit 1
 fi
-echo "    OK: 0 external URLs in web/index.html, web/style.css, web/app.js"
+echo "    OK: 0 external URLs in web/index.html, web/style.css, web/app.js, web/manifest.webmanifest, web/sw.js"
 
 echo "==> Building zero-dep Rust WASM engine (wasm32-unknown-unknown --release)..."
 cargo build --manifest-path "$WASM_MANIFEST" --target wasm32-unknown-unknown --release
@@ -40,15 +40,18 @@ fi
 
 echo "==> Staging self-contained static bundle in $DIST_DIR/..."
 rm -rf "$DIST_DIR"
-mkdir -p "$DIST_DIR/svg" "$DIST_DIR/audio"
+mkdir -p "$DIST_DIR/svg" "$DIST_DIR/audio" "$DIST_DIR/icons"
 
 cp web/index.html "$DIST_DIR/index.html"
 cp web/style.css "$DIST_DIR/style.css"
 cp web/app.js "$DIST_DIR/app.js"
+cp web/manifest.webmanifest "$DIST_DIR/manifest.webmanifest"
+cp web/sw.js "$DIST_DIR/sw.js"
 cp "$WASM_TARGET_FILE" "$DIST_DIR/logic_wood_wasm.wasm"
 
-cp assets/logo.svg "$DIST_DIR/svg/logo.svg"
 cp assets/icon.svg "$DIST_DIR/svg/icon.svg"
+cp assets/icons/pwa/icon-192.png "$DIST_DIR/icons/icon-192.png"
+cp assets/icons/pwa/icon-512.png "$DIST_DIR/icons/icon-512.png"
 cp assets/svg/*.svg "$DIST_DIR/svg/"
 cp assets/audio/*.wav "$DIST_DIR/audio/"
 
@@ -57,9 +60,12 @@ for req in \
     "$DIST_DIR/index.html" \
     "$DIST_DIR/style.css" \
     "$DIST_DIR/app.js" \
+    "$DIST_DIR/manifest.webmanifest" \
+    "$DIST_DIR/sw.js" \
     "$DIST_DIR/logic_wood_wasm.wasm" \
-    "$DIST_DIR/svg/logo.svg" \
     "$DIST_DIR/svg/icon.svg" \
+    "$DIST_DIR/icons/icon-192.png" \
+    "$DIST_DIR/icons/icon-512.png" \
     "$DIST_DIR/svg/game_tiling.svg" \
     "$DIST_DIR/svg/game_memory.svg" \
     "$DIST_DIR/svg/game_sokoban.svg" \

@@ -454,10 +454,21 @@
   let victoryActionNext = null;
   let victoryActionReplay = null;
 
+  const MATERIAL_THEME_COLORS = {
+    "sunlit-birch": "#F6EFE2",
+    "warm-walnut": "#231A14",
+    "sage-felt": "#E6EDE4",
+    "honey-cedar": "#F4E4C8",
+  };
+
   function applyMaterial(mat) {
     if (!MATERIALS.includes(mat)) return;
     prefs.material = mat;
     document.documentElement.setAttribute("data-material", mat);
+    const metaTheme = document.getElementById("meta-theme-color");
+    if (metaTheme && MATERIAL_THEME_COLORS[mat]) {
+      metaTheme.setAttribute("content", MATERIAL_THEME_COLORS[mat]);
+    }
     document.querySelectorAll("[data-pick-material]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-pick-material") === mat);
     });
@@ -3261,11 +3272,17 @@
   }
 
   // --------------------------------------------------------------------------
-  // Bootstrap
+  // Bootstrap & Offline PWA Service Worker Registration
   // --------------------------------------------------------------------------
   loadPrefs();
   applyMaterial(prefs.material);
   applyLanguage(prefs.lang, false);
   bindEvents();
   initWasm();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
 })();

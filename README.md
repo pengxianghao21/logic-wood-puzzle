@@ -16,15 +16,15 @@ English | [简体中文](README.zh-CN.md)
 
 - **4 complete wooden games, 120+ handcrafted challenges** — Tiling Puzzle (24 obstacle stages + 26 blueprints + blueprint editor + daily puzzle), Memory Match (solo & 2-player local co-play), Sokoban (54 levels + external `.xsb`/`.json` packs), and Wood Sudoku (4×4, 6×6, 9×9).
 - **Zero distractions, kid-friendly by design** — 100% offline, no coins, no stamina, no streak penalties. Every game includes free 4-step progressive hints, real wooden Foley sound effects, undo-safe resets (`Shift+R`), and colorblind-safe wood grain & notch textures.
-- **Play anywhere in seconds** — Native macOS / Windows / Linux installers, or run the pure-Rust WebAssembly demo (`~69 KiB` gzipped core shell + WASM, `~175 KiB` full offline bundle, zero CDN) in any desktop or mobile browser.
+- **Play anywhere in seconds** — Native macOS / Windows / Linux installers, or run the installable offline PWA / pure-Rust WebAssembly demo (`~70 KiB` gzipped core shell + WASM, `~197 KiB` full offline bundle, zero CDN) in any desktop or mobile browser.
 
 ---
 
 ## Quick Start
 
-### Option 1: Play Online Instantly (Zero Install)
+### Option 1: Play Online Instantly (Zero Install · Offline PWA)
 
-Open **[https://pengxianghao21.github.io/logic-wood-puzzle/?lang=en](https://pengxianghao21.github.io/logic-wood-puzzle/?lang=en)** in any modern desktop or mobile browser (iOS / Android / HarmonyOS) — runs 100% locally via pure-Rust WebAssembly (zero trackers, zero external CDN requests, works offline after load, auto-detects browser language).
+Open **[https://pengxianghao21.github.io/logic-wood-puzzle/?lang=en](https://pengxianghao21.github.io/logic-wood-puzzle/?lang=en)** in any modern desktop or mobile browser (iOS / Android / HarmonyOS) — runs 100% locally via pure-Rust WebAssembly, supports **Add to Home Screen** full-screen offline play via Service Worker, zero trackers, zero external CDN requests, and auto-detects browser language.
 
 ### Option 2: Download Prebuilt Desktop App (Full Experience)
 

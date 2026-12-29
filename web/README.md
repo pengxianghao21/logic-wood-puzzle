@@ -34,7 +34,7 @@ Instead, `web/wasm/` is an isolated standalone Cargo workspace (`[workspace]`, z
 | **Tiling Puzzle** | Curated 3 stages (Ladder Lv1 `6×4` 7 blocks, Ladder Lv2 `6×6` 10 blocks, Ch.3 Pegged `6×6` with 2 obstacle pegs & 8 blocks); `u128` bitmask backtracking solver with obstacle masks & identical-block symmetry pruning | `tiling_stages_json`, `tiling_hint_json` |
 | **Memory Match** | Deterministic upper-32-bit LCG Fisher-Yates deck shuffler supporting 4×3 (6 pairs) & 4×4 (8 pairs) for Solo and 2P Local Co-Play | `memory_new_deck_json` |
 
-The web shell (`web/index.html`, `web/style.css`, `web/app.js`) implements verbatim v0.5 **Sunlit Craft Workshop** palettes across all four desktop materials (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`), reuses the workshop SVG emblems, 15 carved wood nature totems, and wooden Foley `.wav` audio, and enforces zero external CDN/font/network calls.
+The web shell (`web/index.html`, `web/style.css`, `web/app.js`, `web/manifest.webmanifest`, `web/sw.js`) implements verbatim **Sunlit Craft Workshop** palettes across all four desktop materials (`SunlitBirch`, `WarmWalnut`, `SageFelt`, `HoneyCedar`), reuses the workshop SVG emblems, 15 carved wood nature totems, and wooden Foley `.wav` audio, supports **installable offline PWA (Add to Home Screen)** via a zero-dependency precaching Service Worker, and enforces zero external CDN/font/network calls.
 
 ## Measured Payload Budgets
 
@@ -42,17 +42,17 @@ Measured via `./scripts/build-web-demo.sh`:
 
 | Artifact | Raw Size | `gzip -9` Size | Budget |
 | --- | ---: | ---: | --- |
-| `logic_wood_wasm.wasm` | 82,760 B (80.82 KB) | **32,887 B (32.12 KB)** | `< 120 KB` |
-| `index.html` | 21,945 B (21.43 KB) | 4,179 B (4.08 KB) | — |
+| `logic_wood_wasm.wasm` | 82,760 B (80.82 KB) | **32,888 B (32.12 KB)** | `< 120 KB` |
+| `index.html` | 22,334 B (21.81 KB) | 4,296 B (4.20 KB) | — |
 | `style.css` | 38,371 B (37.47 KB) | 7,277 B (7.11 KB) | — |
-| `app.js` | 114,242 B (111.56 KB) | 26,465 B (25.84 KB) | — |
-| **Core Shell + WASM** | **257,318 B (251.29 KB)** | **70,808 B (69.15 KB)** | **`< 250 KB`** |
-| Total Bundle (`web/dist/`, incl. 32 SVGs + 7 WAVs) | 399,355 B (390.00 KB) | 179,341 B (175.14 KB) | 100% offline |
+| `app.js` | 115,543 B (112.83 KB) | 26,908 B (26.28 KB) | — |
+| **Core Shell + WASM** | **259,008 B (252.94 KB)** | **71,369 B (69.70 KB)** | **`< 250 KB`** |
+| Total Bundle (`web/dist/`, incl. 32 SVGs + 7 WAVs + PWA icons/SW) | 428,235 B (418.20 KB) | 201,516 B (196.79 KB) | 100% offline |
 
 ## Running Tests & Lints
 
 ```bash
-# Native Rust unit tests (11 tests covering all 4 engines, solvers, deadlocks & FFI edge cases)
+# Native Rust unit tests (12 tests covering all 4 engines, solvers, deadlocks & cross-platform parity)
 cargo test --manifest-path web/wasm/Cargo.toml
 
 # Zero-warning Clippy lint across native & WASM targets

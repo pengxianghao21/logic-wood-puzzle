@@ -522,11 +522,52 @@ mod tests {
             );
         }
 
-        // 3. Web build script stages every SVG + WAV + logo.svg + icon.svg, and all web/app.js totem files exist.
+        // 3. Web build script stages every SVG + WAV + PWA manifest/SW/icons, web/sw.js precaches all of them,
+        // and all web/app.js totem files exist.
+        let web_sw = include_str!("../../web/sw.js");
+        let web_manifest = include_str!("../../web/manifest.webmanifest");
         assert!(web_build_script.contains("cp assets/svg/*.svg"));
         assert!(web_build_script.contains("cp assets/audio/*.wav"));
-        assert!(web_build_script.contains("cp assets/logo.svg"));
         assert!(web_build_script.contains("cp assets/icon.svg"));
+        assert!(web_build_script.contains("cp web/manifest.webmanifest"));
+        assert!(web_build_script.contains("cp web/sw.js"));
+        assert!(web_build_script.contains("cp assets/icons/pwa/icon-192.png"));
+        assert!(web_build_script.contains("cp assets/icons/pwa/icon-512.png"));
+
+        for file in &svg_files {
+            assert!(
+                web_sw.contains(&format!("./svg/{file}")),
+                "web/sw.js PRECACHE_URLS missing ./svg/{file}"
+            );
+        }
+        for file in &wav_files {
+            assert!(
+                web_sw.contains(&format!("./audio/{file}")),
+                "web/sw.js PRECACHE_URLS missing ./audio/{file}"
+            );
+        }
+        for core in [
+            "./index.html",
+            "./style.css",
+            "./app.js",
+            "./logic_wood_wasm.wasm",
+            "./manifest.webmanifest",
+            "./svg/icon.svg",
+            "./icons/icon-192.png",
+            "./icons/icon-512.png",
+        ] {
+            assert!(web_sw.contains(core), "web/sw.js PRECACHE_URLS missing {core}");
+        }
+        let manifest_val: serde_json::Value =
+            serde_json::from_str(web_manifest).expect("web/manifest.webmanifest must be valid JSON");
+        assert_eq!(manifest_val["display"], "standalone");
+        assert_eq!(manifest_val["start_url"], "./");
+        assert!(
+            root.join("assets/icons/pwa/icon-192.png").is_file()
+                && root.join("assets/icons/pwa/icon-512.png").is_file(),
+            "PWA 192px and 512px PNG icons must exist under assets/icons/pwa/"
+        );
+
         for file in svg_files.iter().filter(|f| f.starts_with("totem_")) {
             assert!(
                 web_app_js.contains(file),

@@ -16,15 +16,15 @@
 
 - **4 款完整木质游戏，120+ 手工关卡与挑战**：木块拼图（24 关障碍棋盘 + 26 款剪影蓝图 + 蓝图编辑器 + 每日一题）、记忆翻牌（单人 + 双人同屏）、推箱仓库（54 关 + 外部关卡包）、木刻数独（4×4 / 6×6 / 9×9）。
 - **纯离线 · 零氪金 · 亲子友好**：零广告、零金币体力、零断签惩罚；全部游戏内置免费 4 级渐进提示、真实木块 Foley 音效、可撤销防误重置（`Shift+R`）与色盲安全木纹/缺口识别。
-- **开箱即玩**：提供 macOS / Windows / Linux 原生安装包，也支持纯 Rust WebAssembly 离线浏览器试玩（核心壳层 + WASM gzip 后仅约 `69 KiB`，全资源包约 `175 KiB`，零外部 CDN）。
+- **开箱即玩**：提供 macOS / Windows / Linux 原生安装包，也支持可「添加到主屏幕」真离线游玩的 PWA / 纯 Rust WebAssembly 浏览器试玩（核心壳层 + WASM gzip 后仅约 `70 KiB`，全资源包约 `197 KiB`，零外部 CDN）。
 
 ---
 
 ## 快速开始
 
-### 方式一：打开浏览器立即在线试玩（零安装）
+### 方式一：打开浏览器立即在线试玩（零安装 · 离线 PWA）
 
-直接访问 **[https://pengxianghao21.github.io/logic-wood-puzzle/?lang=zh](https://pengxianghao21.github.io/logic-wood-puzzle/?lang=zh)** —— 支持桌面与手机浏览器（iOS / Android / HarmonyOS），纯 Rust WebAssembly 本地运行（零追踪、零外部 CDN、加载后离线可玩、支持按浏览器语言自动识别）。
+直接访问 **[https://pengxianghao21.github.io/logic-wood-puzzle/?lang=zh](https://pengxianghao21.github.io/logic-wood-puzzle/?lang=zh)** —— 支持桌面与手机浏览器（iOS / Android / HarmonyOS），纯 Rust WebAssembly 本地运行；内置 Service Worker 完整缓存，支持**添加到主屏幕全屏离线游玩**（零追踪、零外部 CDN、按浏览器语言自动识别）。
 
 ### 方式二：下载桌面完整版（推荐完整体验）
 

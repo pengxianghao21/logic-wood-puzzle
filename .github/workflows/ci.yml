@@ -70,8 +70,10 @@ jobs:
       - name: Test WASM engine (native unit tests)
         run: cargo test --manifest-path web/wasm/Cargo.toml
 
-      - name: Check Web shell JavaScript syntax
-        run: node --check web/app.js
+      - name: Check Web shell & Service Worker JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --check web/sw.js
 
       - name: Build Web/WASM bundle & enforce zero-CDN + payload budgets
         run: ./scripts/build-web-demo.sh

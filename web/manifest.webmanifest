@@ -1,0 +1,32 @@
+{
+  "name": "Logic Wood Puzzle · 逻辑木拼",
+  "short_name": "Logic Wood",
+  "description": "Sunlit 100% offline wooden puzzle workshop — Tiling Puzzle, Memory Match, Sokoban, and Wood Sudoku powered by pure Rust WebAssembly.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6EFE2",
+  "theme_color": "#F6EFE2",
+  "categories": ["games", "puzzle", "education"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./svg/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

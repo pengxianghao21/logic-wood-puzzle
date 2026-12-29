@@ -45,6 +45,8 @@ class WasmStaticHandler(http.server.SimpleHTTPRequestHandler):
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         ".wasm": "application/wasm",
         ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".webmanifest": "application/manifest+json; charset=utf-8",
         ".js": "application/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8",
         ".wav": "audio/wav",
@@ -171,6 +173,68 @@ def run_browser_suite(pw, browser_name: str, base_url: str, shots_dir: Path | No
         page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
         assert page.evaluate("() => document.documentElement.lang") == "en"
         assert "Stamps" in page.locator("#btn-stamps").inner_text()
+
+        # Regression: PWA manifest, icons, and real offline Service Worker reload.
+        manifest_ok = page.evaluate(
+            """async () => {
+                const link = document.querySelector('link[rel="manifest"]');
+                if (!link) return { ok: false, reason: "missing manifest link" };
+                const resp = await fetch(link.href);
+                if (!resp.ok) return { ok: false, reason: `manifest HTTP ${resp.status}` };
+                const data = await resp.json();
+                for (const ic of data.icons || []) {
+                    const ir = await fetch(ic.src);
+                    if (!ir.ok) return { ok: false, reason: `icon ${ic.src} HTTP ${ir.status}` };
+                }
+                return { ok: data.display === "standalone" && (data.icons || []).length >= 3, display: data.display };
+            }"""
+        )
+        assert manifest_ok["ok"], f"{browser_name}: invalid PWA manifest/icons: {manifest_ok}"
+
+        if browser_name == "chromium":
+            sw_active = page.evaluate(
+                """async () => {
+                    if (!("serviceWorker" in navigator)) return false;
+                    const reg = await navigator.serviceWorker.ready;
+                    return Boolean(reg && reg.active);
+                }"""
+            )
+            assert sw_active, "Chromium PWA Service Worker must register and activate cleanly"
+
+            # Reload in true offline mode (ctx.set_offline) on a query-string URL (?lang=en)
+            # and verify WASM still boots & solves without any network connection!
+            offline_ctx = browser.new_context(viewport={"width": 1280, "height": 800}, locale="en-US")
+            offline_page = offline_ctx.new_page()
+            offline_errors: list[str] = []
+            offline_page.on("pageerror", lambda err: offline_errors.append(str(err)))
+            offline_page.goto(f"{base_url}?lang=en", wait_until="networkidle")
+            offline_page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
+            offline_page.evaluate(
+                """async () => {
+                    const reg = await navigator.serviceWorker.ready;
+                    if (navigator.serviceWorker.controller) return true;
+                    await new Promise((resolve) => {
+                        navigator.serviceWorker.addEventListener("controllerchange", () => resolve(true), { once: true });
+                        setTimeout(() => resolve(true), 1500);
+                    });
+                    return Boolean(reg && reg.active);
+                }"""
+            )
+            offline_ctx.set_offline(True)
+            offline_page.reload(wait_until="domcontentloaded")
+            offline_page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
+            assert offline_page.evaluate("() => document.documentElement.lang") == "en", (
+                "Offline PWA reload must preserve ?lang=en"
+            )
+            offline_page.click('.game-box-card[data-open-game="tiling"] .box-cta')
+            offline_page.wait_for_selector("#screen-tiling:not([hidden])")
+            offline_page.click('#tiling-grid .tiling-cell[data-r="0"][data-c="0"]')
+            assert offline_page.locator("#tiling-grid .tiling-cell.placed").count() > 0, (
+                "Offline PWA must remain 100% playable after network disconnect"
+            )
+            assert not offline_errors, f"Offline PWA reload threw page errors: {offline_errors}"
+            offline_ctx.set_offline(False)
+            offline_ctx.close()
 
         page.goto(base_url, wait_until="networkidle")
         page.wait_for_selector("#wasm-status-dot.ready", timeout=15_000)
