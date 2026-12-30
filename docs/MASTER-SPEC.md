@@ -458,3 +458,13 @@
 - [x] **L1 自动化哨兵 + L3 发版验收用例闭环**：
   - 新增自动化回归单测 `bilingual_readme_screenshots_logo_and_user_guide_stay_in_sync`（`src/ui/svg_assets.rs`）与 `window_title_localizes_cleanly_without_cjk_leak_in_english`（`src/ui/mod.rs`），并在 `scripts/web-e2e.py` 补齐 `?lang=en|zh`、`en-US` 自动识别与 `svg/icon.svg` 1:1 比例回归断言。
   - 在 `docs/RELEASE-SIGNING.md §6` 与 `AGENTS.md §4.3 (L3)` 固化发版前 5 条双语与视觉一致性验收用例（`TC-REL-01`–`TC-REL-05`），将截图新鲜度与跨语种目检纳入每次打 `v*` Tag 的必过门禁。
+
+### 6.14 v1.1.0 正式发版 · 离线 PWA、L2 WebKit/50k 深测与 L3 签核记录（2026-12-30）
+
+- [x] **零依赖离线 PWA（添加到主屏幕 + 真断网可玩）**：
+  - 新增 `web/manifest.webmanifest`（`display: "standalone"`、纯相对路径兼容 GitHub Pages 子路径）、`web/sw.js`（预缓存核心壳层、WASM、全部 31 份 SVG、7 份 WAV 与 `assets/icons/pwa/icon-{192,512}.png`，导航走 network-first 断网回退 `./index.html` 保留 `?lang=`，静态资源走 cache-first 后台刷新）、`<meta name="theme-color">` 随 4 材质实时变色。
+  - `src/ui/svg_assets.rs` 自动断言 `web/sw.js` 全覆盖零遗漏；`scripts/web-e2e.py` 新增真实断网重载测试（`ctx.set_offline(True)` + `?lang=en` 重载 + 断网拼图落子零报错）。
+- [x] **L1 + L2 + L3 全链路发版签核（零未关 Issue / 零跨端欠账）**：
+  - **L1 PR 门禁**：CI `#52543892469` 8/8 全绿（`ubuntu/macos/windows-latest`、WASM Parity、Chromium 离线 PWA E2E、12 项 Perf Guard）。
+  - **L2 深度巡检**：`Nightly & Pre-Release QA` `#52543901309` 3/3 全绿（**50,000 步深测 Monkey 3m23s 通过**、**Chromium + WebKit/iOS 引擎双浏览器 E2E 2m08s 通过**并上传截图产物、12 项性能守卫零回归告警 Issue）。
+  - **L3 发版用例（`TC-REL-01`–`TC-REL-05`）**：5/5 逐项通过；版本号同步升级至 `1.1.0` 并推送 `v1.1.0` 标签触发全平台 GitHub Release 自动构建与 `SHA256SUMS.txt` 发布。

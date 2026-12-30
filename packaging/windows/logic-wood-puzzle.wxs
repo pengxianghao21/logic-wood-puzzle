@@ -17,7 +17,7 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?ifndef AppVersion?>
-    <?define AppVersion = "1.0.1"?>
+    <?define AppVersion = "1.1.0"?>
   <?endif?>
   <?ifndef BinaryPath?>
     <?define BinaryPath = "..\..\target\release\logic-wood-puzzle.exe"?>

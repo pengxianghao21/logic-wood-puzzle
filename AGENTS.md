@@ -56,7 +56,7 @@ Synthesized from Don Norman (*The Design of Everyday Things*), Celia Hodent (*Th
 
 ## 4. Build, Test, Parity & Performance Governance
 
-- **Current Version & MSRV**: `v1.0.1` (`v1.1` desktop + QA/perf governance ready on `main`), Rust `1.87+` (`wasm32-unknown-unknown` target for `web/wasm/`).
+- **Current Version & MSRV**: `v1.1.0` (desktop P1–P6 parity, offline PWA Web/WASM, and L1–L3 QA/perf governance), Rust `1.87+` (`wasm32-unknown-unknown` target for `web/wasm/`).
 - **Zero Real Config Pollution**: Tests, Monkey fuzzers, perf benchmarks, and GUI QA MUST NEVER mutate the user's real OS data directory (`~/Library/Application Support/logic-wood-puzzle/`). Always use `MetaState::with_data_dir(None)` or isolated temporary `HOME` directories.
 
 ### 4.1 Mandatory Regression Test Rule & Test Lifecycle (No Fix Without Regression Test)
